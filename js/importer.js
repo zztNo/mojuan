@@ -390,6 +390,56 @@
     return { images, count: images.length };
   }
 
+  /* 重新分章：正文已经存进库里，手里只有 [{title, paras}]，拼回文本流再按新规则切。
+     rule 二选一：{ re: '章节行正则' } 或 { size: 每节字数 }。
+     用途是「默认规则没认出这个 TXT 的章节标记」时的补救——那时标记行还留在 paras 里。 */
+  function rechapter(chapters, rule) {
+    const list = Array.isArray(chapters) ? chapters : [];
+    const paras = [];
+    list.forEach((c) => {
+      /* 旧章名放回文本流：用户换正则时旧标题行还能参与匹配。
+         但「第一节 / 开篇 / 全文」是兜底切分自动起的名，不是原文内容，不能倒回去。 */
+      const t = clean(c && c.title ? c.title : '');
+      if (t && !/^(?:第\s*[0-9零〇一二三四五六七八九十百千]+\s*[节章]|开篇|全文)$/.test(t)) paras.push(t);
+      (c && c.paras || []).forEach((p) => { if (p) paras.push(p); });
+    });
+    if (!paras.length) throw new Error('这卷没有可重切的正文');
+
+    if (rule && rule.size) {
+      const size = Math.max(500, Math.min(20000, Math.round(Number(rule.size) || 4000)));
+      const out = [];
+      let cur = [], n = 0;
+      paras.forEach((p) => {
+        if (cur.length && n + p.length > size) { out.push(cur); cur = []; n = 0; }
+        cur.push(p); n += p.length;
+      });
+      if (cur.length) out.push(cur);
+      if (out.length < 2) throw new Error('正文太短，按 ' + size + ' 字只能切出一节');
+      return out.map((ps, i) => ({ title: '第 ' + (i + 1) + ' 节', paras: ps }));
+    }
+
+    const src = String((rule && rule.re) || '').trim();
+    if (!src) throw new Error('请填写章节正则，或改用按字数切分');
+    let re;
+    /* 只锚行首、不强制行尾：真实章节行常带章名（「正文 001 初入山门」），
+       逼用户写完整尾部等于让他把每条章名都写进正则。行首命中 + 60 字长度上限已够安全。 */
+    try { re = new RegExp('^(?:' + src + ')'); } catch (e) { throw new Error('正则写错了：' + e.message); }
+    const out = [];
+    let cur = null;
+    paras.forEach((p) => {
+      if (p.length <= 60 && re.test(p)) {
+        if (cur && cur.paras.length) out.push(cur);
+        cur = { title: p.slice(0, 40), paras: [] };
+        return;
+      }
+      if (!cur) cur = { title: '开篇', paras: [] };
+      cur.paras.push(p);
+    });
+    if (cur && cur.paras.length) out.push(cur);
+    if (out.length < 2) throw new Error('按这条规则只切出 ' + out.length + ' 章，换一条再试');
+    return out;
+  }
+
   global.MJ = global.MJ || {};
-  global.MJ.importer = { parseFile, clean, parseImages };
+  global.MJ.importer = { parseFile, clean, parseImages, rechapter };
 })(window);

@@ -3118,6 +3118,95 @@ const TTS_MOCK = () => {
     await p.close();
   }
 
+  /* ===== BG：重新分章（TXT 章节标记认不出时的补救） ===== */
+  {
+    const p = await newPage(browser, { shelf: [], settings: { pageMode: 'scroll' } }, errs);
+    await p.goto(FILE + '#/me');
+    await p.waitForTimeout(400);
+    /* 默认 CH_RE 不认「正文 001 初入山门」，整本会被兜底成一节 */
+    const body = '山中无甲子，寒尽不知年。'.repeat(60);
+    const txt = ['正文 001 初入山门', body, '正文 002 拜师学艺', body, '正文 003 下山行脚', body].join('\n');
+    await p.locator('#fileInput').setInputFiles([{ name: '怪章.txt', mimeType: 'text/plain', buffer: Buffer.from(txt, 'utf8') }]);
+    await p.waitForTimeout(1800);
+    const info = await p.evaluate(() => {
+      const s = JSON.parse(localStorage.getItem('mojuan.state.v1') || '{}');
+      const b = (s.localBooks || [])[0];
+      return b ? { id: b.id, n: b.chapters.length, titles: b.chapters.slice(0, 3) } : null;
+    });
+    ok('BG0 默认规则认不出「正文 001」', !!info && info.n < 3, JSON.stringify(info));
+
+    /* 导入成功会自动跳到书籍详情页，回墨斋才有「分章」入口 */
+    await p.goto(FILE + '#/me');
+    await p.waitForTimeout(500);
+    await p.click('[data-action="rechapter-open"]');
+    await p.waitForTimeout(300);
+    ok('BG1 分章弹层可打开', await p.evaluate(() => !!document.getElementById('rcRe')));
+
+    await p.locator('#rcRe').fill('正文\\s*\\d+');
+    await p.click('[data-action="rechapter-preview"]');
+    await p.waitForTimeout(300);
+    const pv = await p.evaluate(() => (document.querySelector('.rc-prev') || {}).textContent || '');
+    ok('BG2 预览切出 3 章', pv.indexOf('切出 3 章') >= 0, pv.slice(0, 80));
+    const pvTitles = await p.evaluate(() => [...document.querySelectorAll('.rc-prev li')].map((li) => li.textContent));
+    ok('BG3 预览列出章名', pvTitles.length === 3 && /正文 002/.test(pvTitles[1] || ''), JSON.stringify(pvTitles));
+
+    await p.click('[data-action="rechapter-apply"]');
+    await p.waitForTimeout(1000);
+    const after = await p.evaluate(() => {
+      const s = JSON.parse(localStorage.getItem('mojuan.state.v1') || '{}');
+      const b = (s.localBooks || [])[0];
+      return b ? { n: b.chapters.length, first: b.chapters[0], words: b.words } : null;
+    });
+    ok('BG4 应用后重切成 3 章并更新字数', !!after && after.n === 3 && /正文 001/.test(after.first), JSON.stringify(after));
+
+    await p.goto(FILE + '#/reader/' + info.id + '/2');
+    await p.waitForTimeout(1000);
+    const h1 = await p.evaluate(() => (document.querySelector('#readerPaper h1') || {}).textContent || '');
+    ok('BG5 重切后正文可正常翻到第 2 章', /正文 002/.test(h1), h1);
+
+    /* 目录里的剩余读时：读过的卷才显示 */
+    await p.click('[data-action="reader-catalog"]');
+    await p.waitForTimeout(400);
+    const eta = await p.evaluate(() => (document.querySelector('.cat-eta') || {}).textContent || '');
+    ok('BG6 目录显示「还剩 N 章 · 约 X」', /还剩\s*\d+\s*章\s*·\s*约/.test(eta), eta);
+    await p.keyboard.press('Escape');
+    await p.waitForTimeout(300);
+
+    /* 正则写错：只提示，不落盘 */
+    await p.goto(FILE + '#/me');
+    await p.waitForTimeout(500);
+    await p.click('[data-action="rechapter-open"]');
+    await p.waitForTimeout(300);
+    await p.locator('#rcRe').fill('(');
+    await p.click('[data-action="rechapter-preview"]');
+    await p.waitForTimeout(300);
+    const errTxt = await p.evaluate(() => {
+      const e = document.querySelector('.rc-err');
+      const applyBtn = document.querySelector('[data-action="rechapter-apply"]');
+      return { err: e ? e.textContent : '', disabled: !!(applyBtn && applyBtn.disabled) };
+    });
+    ok('BG7 正则写错时给提示且应用按钮不可用', /正则写错/.test(errTxt.err) && errTxt.disabled, JSON.stringify(errTxt));
+
+    /* 按字数均分：2160 字 ÷ 800 应得 3 节 */
+    await p.click('[data-action="rechapter-mode"][data-val="size"]');
+    await p.waitForTimeout(200);
+    await p.locator('#rcSize').fill('800');
+    await p.click('[data-action="rechapter-preview"]');
+    await p.waitForTimeout(300);
+    const pv2 = await p.evaluate(() => (document.querySelector('.rc-prev') || {}).textContent || '');
+    ok('BG8 按字数均分预览正常', /切出 \d 章/.test(pv2) && !/正则写错/.test(pv2), pv2.slice(0, 60));
+    await p.click('.ce-foot [data-action="rechapter-close"]');
+    await p.waitForTimeout(250);
+    ok('BG9 取消关闭弹层', await p.evaluate(() => !document.getElementById('rechModal')));
+
+    /* 重切后指纹要更新：同一文件再导入仍判重，不该多出一卷 */
+    await p.locator('#fileInput').setInputFiles([{ name: '怪章.txt', mimeType: 'text/plain', buffer: Buffer.from(txt, 'utf8') }]);
+    await p.waitForTimeout(1500);
+    const dupN = await p.evaluate(() => (JSON.parse(localStorage.getItem('mojuan.state.v1') || '{}').localBooks || []).length);
+    ok('BG10 重切后重复导入仍被去重', dupN === 1, String(dupN));
+    await p.close();
+  }
+
   ok('全程无控制台错误', errs.length === 0, errs.join(' | '));
   await browser.close();
   console.log('\n墨卷端到端回归：' + pass + ' PASS / ' + fail + ' FAIL');

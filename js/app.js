@@ -420,8 +420,12 @@
            对老备份里没有 fingerprint 字段的卷也能按同样规则重算比对。 */
         const words = chars >= 10000 ? (chars / 10000).toFixed(1) + '万' : chars + '字';
         const dupKey = localFingerprint(bookTitle, bookAuthor, words, chapters.map((c) => c.title));
+        /* 重新分章过的卷，主指纹已经按新章名重算；旧指纹留在 altFingerprints 里，
+           否则用户重切一次再拖同一个文件进来，就会多出一本一模一样的卷。 */
+        const fpOf = (old) => old.fingerprint || localFingerprint(old.title, old.author, old.words, old.chapters || []);
         const dup = (state.localBooks || []).find((old) => old.local
-          && (old.fingerprint || localFingerprint(old.title, old.author, old.words, old.chapters || [])) === dupKey);
+          && (fpOf(old) === dupKey
+            || (Array.isArray(old.altFingerprints) && old.altFingerprints.indexOf(dupKey) >= 0)));
         if (dup) {
           duplicate += 1;
           toast('《' + bookTitle + '》已在藏卷里，这次跳过了');
@@ -920,6 +924,114 @@
   function closeMetaEditor() {
     const m = $('#metaModal'); if (m) m.remove();
     ui.metaDraft = null;
+  }
+
+  /* ---------- 重新分章 ----------
+     有些 TXT 的章节标记不在默认规则里（「正文 001」「【第1章】」），导入时被当成
+     正文，一整本并成一章。这里把正文拼回文本流，按新规则重切，先预览再落盘。 */
+  function openRechapter(id) {
+    const b = getBook(id);
+    if (!b || !b.local) { toast('只有本地导入的卷可以重新分章'); return; }
+    const rec = contentCache[id];
+    if (!rec || !Array.isArray(rec.chapters)) { toast('正文还没读出来，稍后再试'); return; }
+    ui.rechapter = { id, mode: 're', re: '', size: 4000, preview: null, err: '' };
+    renderRechapter();
+  }
+  function closeRechapter() {
+    const m = $('#rechModal'); if (m) m.remove();
+    ui.rechapter = null;
+  }
+  function rechapterReadInputs() {
+    const t = ui.rechapter; if (!t) return;
+    const reEl = $('#rcRe'), szEl = $('#rcSize');
+    if (reEl) t.re = reEl.value;
+    if (szEl) t.size = Math.max(500, Math.min(20000, Number(szEl.value) || 4000));
+  }
+  function renderRechapter() {
+    const t = ui.rechapter; if (!t) return;
+    const b = getBook(t.id); if (!b) { closeRechapter(); return; }
+    const chs = (contentCache[t.id] || {}).chapters || [];
+    const chars = chs.reduce((a, c) => a + (c.paras || []).join('').length, 0);
+    const avg = chs.length ? Math.round(chars / chs.length) : 0;
+    let root = $('#rechModal');
+    if (!root) { root = document.createElement('div'); root.id = 'rechModal'; document.body.appendChild(root); }
+    const pv = t.preview;
+    root.innerHTML = `<div class="modal-backdrop" data-action="rechapter-close"></div>
+      <div class="cover-editor mini-modal">
+        <div class="ce-head"><h3>重新分章 · 《${esc(b.title)}》</h3>
+          <button class="icon-btn" data-action="rechapter-close" title="关闭">${icon('close')}</button></div>
+        <div class="mm-body">
+          <p class="mm-hint">当前 ${chs.length} 章 · 共 ${chars} 字${avg ? ' · 平均每章 ' + avg + ' 字' : ''}。若章节没认出来，可换一条规则重切。</p>
+          <div class="rc-tabs">
+            <button class="${t.mode === 're' ? 'active' : ''}" data-action="rechapter-mode" data-val="re">按章节标题</button>
+            <button class="${t.mode === 'size' ? 'active' : ''}" data-action="rechapter-mode" data-val="size">按字数均分</button>
+          </div>
+          ${t.mode === 're'
+            ? `<label>章节行正则<input id="rcRe" value="${esc(t.re)}" placeholder="例：正文\\s*\\d+ 或 第[0-9一二三四五六七八九十百千]+[章节]" autocomplete="off" spellcheck="false"></label>
+               <p class="mm-hint">行首命中就算章节（不超过 60 字），^ 会自动补上，行尾不用写。正则里想用反斜杠（\\d、\\s）照写即可。</p>`
+            : `<label>每节字数<input id="rcSize" type="number" min="500" max="20000" step="500" value="${t.size}" autocomplete="off"></label>
+               <p class="mm-hint">按段落边界切，不会把一段话劈成两半；太长或太短的卷可以调大调小。</p>`}
+          <div class="rc-prev">${t.err
+            ? `<div class="rc-err">${esc(t.err)}</div>`
+            : pv
+              ? `<b>切出 ${pv.length} 章</b><ol>${pv.slice(0, 6).map((c) => `<li>${esc(c.title)}<i>${c.paras.join('').length} 字</i></li>`).join('')}</ol>${pv.length > 6 ? `<span class="muted">…共 ${pv.length} 章</span>` : ''}`
+              : '<span class="muted">先点「预览」看看会切成什么样，确认无误再应用。</span>'}</div>
+        </div>
+        <div class="ce-foot"><div></div>
+          <button class="btn btn-ghost" data-action="rechapter-close">取消</button>
+          <button class="btn btn-ghost" data-action="rechapter-preview">预览</button>
+          <button class="btn btn-primary" data-action="rechapter-apply" ${pv ? '' : 'disabled'}>应用并重切</button>
+        </div>
+      </div>`;
+  }
+  async function applyRechapter() {
+    const t = ui.rechapter; if (!t) return;
+    const b = getBook(t.id);
+    const rec = contentCache[t.id];
+    if (!b || !rec) { toast('正文不在了，请重新导入'); closeRechapter(); return; }
+    let next;
+    try {
+      next = MJ.importer.rechapter(rec.chapters || [], t.mode === 'size' ? { size: t.size } : { re: t.re });
+    } catch (e) { t.err = e.message || '规则不可用'; t.preview = null; renderRechapter(); return; }
+    const n = next.length;
+    const rec2 = Object.assign({}, rec, { chapters: next });
+    try { await saveContent(t.id, rec2); } catch (e) {
+      toast('保存失败：浏览器存储可能已满，先删掉几卷再试');
+      return;
+    }
+    contentCache[t.id] = rec2;
+    /* 元数据跟着走：章数、字数、指纹（否则同一文件再导入会当成新卷） */
+    const chars = next.reduce((a, c) => a + (c.paras || []).join('').length, 0);
+    const words = chars >= 10000 ? (chars / 10000).toFixed(1) + '万' : chars + '字';
+    /* 旧指纹留在别名校验表里：重切后主指纹按新章名重算，老指纹还能认出同一个文件 */
+    const oldFp = b.fingerprint || localFingerprint(b.title, b.author, b.words, (rec.chapters || []).map((c) => c.title));
+    if (oldFp) b.altFingerprints = (Array.isArray(b.altFingerprints) ? b.altFingerprints : []).concat([oldFp]).slice(-5);
+    b.chapters = next.map((c) => c.title);
+    b.words = words;
+    b.fingerprint = localFingerprint(b.title, b.author, words, b.chapters);
+    b.desc = '由本地文件导入，共 ' + n + ' 章。' + ((next[0].paras[0] || '').slice(0, 60) || '');
+    /* 章号变了：超出新章数的进度、卷签、批注会指到不存在的位置，清掉并如实告知 */
+    let dropBm = 0, dropAn = 0, moved = false;
+    const pr = state.progress[t.id];
+    if (pr && (Number(pr.ch) || 0) > n) { pr.ch = n; pr.pct = 0; moved = true; }
+    if (state.bookmarks[t.id]) {
+      const keep = state.bookmarks[t.id].filter((m) => (Number(m.ch) || 1) <= n);
+      dropBm = state.bookmarks[t.id].length - keep.length;
+      state.bookmarks[t.id] = keep;
+    }
+    if (state.annotations[t.id]) {
+      const keep = state.annotations[t.id].filter((a) => (Number(a.ch) || 1) <= n);
+      dropAn = state.annotations[t.id].length - keep.length;
+      state.annotations[t.id] = keep;
+    }
+    if (state.listenPos) delete state.listenPos[t.id];
+    pageCache.clear();
+    save();
+    closeRechapter();
+    const extra = [dropBm ? '清理 ' + dropBm + ' 条越界卷签' : '', dropAn ? '清理 ' + dropAn + ' 条越界批注' : '',
+      moved ? '进度已移到末章' : ''].filter(Boolean).join('，');
+    toast('已重切为 ' + n + ' 章' + (extra ? ' · ' + extra : ''));
+    rerender();
   }
 
   /* ---------- 书源：自定义插件 ---------- */
@@ -2536,6 +2648,21 @@ MJ.sources.register({
     return html;
   }
 
+  /* 剩余读时估算：按剩余字数 ÷ 400 字每分（中文默读的常见速度）。
+     字数取卷的 words 字段；没打开过的卷不显示，免得一开目录就是「还剩 40 小时」。 */
+  function readEta(b, total, cur, pr) {
+    const m = String((b && b.words) || '').match(/([\d.]+)\s*(万|千)?/);
+    if (!m || !pr || !pr.ch) return '';
+    const chars = Math.round(Number(m[1]) * (m[2] === '万' ? 10000 : m[2] === '千' ? 1000 : 1));
+    if (!chars) return '';
+    const prog = ((Math.max(1, Number(pr.ch) || 1) - 1) + Math.max(0, Math.min(1, Number(pr.pct) || 0))) / Math.max(1, total);
+    const min = Math.round(chars * Math.max(0, 1 - prog) / 400);
+    if (min < 1) return '';
+    const h = Math.floor(min / 60), mm = min % 60;
+    const span = h ? h + ' 小时' + (mm ? ' ' + mm + ' 分' : '') : mm + ' 分钟';
+    return '还剩 ' + Math.max(0, total - cur + 1) + ' 章 · 约 ' + span;
+  }
+
   function readLogHtml() {
     const goal = Math.max(1, Number(state.dailyGoal) || 30);
     const log = state.readLog || {};
@@ -2689,6 +2816,7 @@ MJ.sources.register({
           ${state.localBooks.map((b) => `<div class="setting-row">
             <div class="local-thumb" style="background:${b.color}">${esc(b.seal)}</div>
             <div class="st" style="cursor:pointer" data-action="open-book" data-id="${b.id}">《${esc(b.title)}》<small>${b.chapters.length} 章 · ${esc(b.words || '')} · ${esc(b.author || '')}</small></div>
+            ${b.kind === 'comic' ? '' : `<button class="btn btn-ghost btn-sm" data-action="rechapter-open" data-id="${b.id}" title="章节没认出来时可以重新切分">分章</button>`}
             <button class="btn btn-ghost btn-sm" data-action="export-volume" data-id="${b.id}" title="导出成墨卷包，可换设备导入">导出</button>
             <button class="btn btn-ghost btn-sm btn-danger" data-action="delete-local" data-id="${b.id}">删除</button>
           </div>`).join('')}
@@ -6073,8 +6201,9 @@ MJ.sources.register({
       const filt = ui.catalogFilter || 'all';
       const unreadN = Math.max(0, chs.length - (cur - 1));
       const notedN = Object.keys(noteMap).length;
+      const eta = readEta(b, chs.length, cur, resume);
       const content = kind === 'catalog'
-        ? `${resumeHtml}<div class="cat-search">${icon('search', 'ic-sm')}<input id="catalogSearch" placeholder="搜章节名，或直接输入第几章" autocomplete="off"></div>
+        ? `${resumeHtml}${eta ? `<div class="cat-eta">${icon('clock', 'ic-sm')}${esc(eta)}</div>` : ''}<div class="cat-search">${icon('search', 'ic-sm')}<input id="catalogSearch" placeholder="搜章节名，或直接输入第几章" autocomplete="off"></div>
           <div class="cat-filters">
             ${[['all', '全部 ' + chs.length], ['unread', '未读 ' + unreadN], ['noted', '有笔记 ' + notedN]].map(([k, l]) =>
               `<button class="${filt === k ? 'active' : ''}" data-action="cat-filter" data-val="${k}" ${k === 'noted' && !notedN ? 'disabled' : ''}>${l}</button>`).join('')}
@@ -6610,6 +6739,32 @@ MJ.sources.register({
       case 'export-volume': exportVolume(id); break;
       case 'delete-local': deleteLocalBook(id); break;
       case 'edit-local': openMetaEditor(id); break;
+      case 'rechapter-open': openRechapter(id); break;
+      case 'rechapter-close': closeRechapter(); break;
+      case 'rechapter-mode': {
+        const t = ui.rechapter; if (!t) break;
+        rechapterReadInputs();
+        t.mode = val === 'size' ? 'size' : 're';
+        t.preview = null; t.err = '';
+        renderRechapter();
+        break;
+      }
+      case 'rechapter-preview': {
+        const t = ui.rechapter; if (!t) break;
+        rechapterReadInputs();
+        try {
+          t.preview = MJ.importer.rechapter((contentCache[t.id] || {}).chapters || [],
+            t.mode === 'size' ? { size: t.size } : { re: t.re });
+          t.err = '';
+        } catch (e) { t.preview = null; t.err = e.message || '规则不可用'; }
+        renderRechapter();
+        break;
+      }
+      case 'rechapter-apply': {
+        rechapterReadInputs();
+        applyRechapter();
+        break;
+      }
       case 'meta-close': closeMetaEditor(); break;
       case 'meta-save': {
         const bid = ui.metaDraft; if (!bid) break;

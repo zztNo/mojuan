@@ -484,6 +484,10 @@ img, svg { display: block; }
 .setting-row .ic { color: var(--cinnabar); }
 .setting-row .st { flex: 1; font-size: 13.5px; }
 .setting-row .st small { display: block; color: var(--ink-3); font-size: 11px; }
+/* 本地卷一行里有「分章 / 导出 / 删除」三个按钮：卷名再长也别把元信息挤成三行 */
+#localList .setting-row .st { min-width: 0; }
+#localList .setting-row .st small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#localList .setting-row .btn { flex: none; }
 /* 只给读屏看的播报区：不占位、不参与布局，但保持可被辅助技术读取
    （不能用 display:none / visibility:hidden，那两样会把内容一起藏掉） */
 .sr-announce { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
@@ -754,6 +758,30 @@ img, svg { display: block; }
 .mm-body textarea:focus { border-color: var(--cinnabar); }
 .mini-modal .ce-foot { flex-wrap: wrap; }
 .mm-hint { margin: 0; font-size: 11.5px; line-height: 1.75; color: var(--ink-3); }
+/* 目录里的「还剩几章 · 约多久」：一行小字，紧跟在继续读按钮下方 */
+.cat-eta {
+  display: flex; align-items: center; gap: 5px; margin: 0 0 10px 2px;
+  font-size: 11.5px; color: var(--ink-3);
+}
+.cat-eta .ic { width: 12px; height: 12px; }
+/* 重新分章：两个模式切换 + 预览结果 */
+/* 弹层内滚动放在正文区，别让「应用」被顶到可视区外 */
+#rechModal .cover-editor { overflow: hidden; }
+#rechModal .mm-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }.rc-tabs { display: flex; gap: 8px; }
+.rc-tabs button {
+  flex: 1; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: none; color: var(--ink-2); font: inherit; font-size: 12.5px; cursor: pointer;
+}
+.rc-tabs button.active { border-color: var(--cinnabar); color: var(--cinnabar); background: var(--cinnabar-soft); }
+.rc-prev {
+  border: 1px dashed var(--line); border-radius: 10px; padding: 12px 14px;
+  font-size: 12px; line-height: 1.8; color: var(--ink-2); max-height: 190px; overflow-y: auto;
+}
+.rc-prev b { color: var(--ink); }
+.rc-prev ol { margin: 6px 0 0; padding-left: 18px; }
+.rc-prev li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rc-prev li i { font-style: normal; color: var(--ink-3); margin-left: 8px; font-size: 11px; }
+.rc-err { color: var(--cinnabar); }
 /* 可视化书源表单字段多，弹层内部滚动，别把保存按钮挤出屏幕 */
 .source-form { display: flex; flex-direction: column; min-height: 0; }
 .source-form .mm-body { overflow-y: auto; min-height: 0; gap: 12px; }
