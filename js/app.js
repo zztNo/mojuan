@@ -4521,8 +4521,27 @@ MJ.sources.register({
     return best || null;
   }
   /* 分角色朗读：引号里的话换另一个音色念。
-     对话音色丢了（换设备 / 卸载语音包）就退回旁白音色，不至于突然没声。 */
-  function listenDialogueOn() { return !!listen.voice2URI; }
+     本地看 voice2URI，在线看配置里的 voice2（两边各存各的，切换服务商不会互相覆盖）。
+     对话音色丢了（换设备 / 卸载语音包 / 与旁白撞嗓）就退回旁白音色，不至于突然没声。 */
+  function listenOnlinePair() {
+    const v = VOICE();
+    if (!v || !v.voicePair) return null;
+    return v.voicePair();
+  }
+  function listenDialogueOn() {
+    if (listenRemoteOn()) {
+      const p = listenOnlinePair();
+      return !!(p && p.dia && p.dia !== p.main);
+    }
+    return !!listen.voice2URI;
+  }
+  /* 在线模式下「这一句该用哪个音色」：对白且配了对话音色才换嗓 */
+  function listenRemoteVoiceId(dia) {
+    const p = listenOnlinePair();
+    if (!p) return '';
+    if (dia && p.dia && p.dia !== p.main) return p.dia;
+    return p.main;
+  }
   function listenVoiceFor(dia) {
     if (!dia || !listen.voice2URI) return listenPickVoice();
     const vs = listenVoices();
@@ -4763,10 +4782,14 @@ MJ.sources.register({
     }
     if (remoteUrl) { try { URL.revokeObjectURL(remoteUrl); } catch (e) { /* 忽略 */ } remoteUrl = null; }
   }
-  function listenCacheKey(text) {
+  /* 缓存键必须带音色：分角色开着时同一句话旁白、对白各合成一遍，
+     键里不带音色会让一句对白复用旁白那份音频（听着就是没换嗓）。 */
+  function listenCacheKey(text, vid) {
     const v = VOICE();
     const c = v && v.active();
-    const who = c ? (c.provider === 'azure' ? 'az:' + c.azure.voice : 'oai:' + c.openai.voice) : 'local';
+    let who = 'local';
+    if (c) who = (c.provider === 'azure' ? 'az:' : 'oai:') + (vid || (c.provider === 'azure' ? c.azure.voice : c.openai.voice));
+    else if (vid) who = 'sys:' + vid;
     return who + '|' + listen.rate + '|' + text;
   }
   /* 合成的句子音频存进 IndexedDB：同一句不重复计费，听过的章节断网也能重听 */
@@ -4835,8 +4858,9 @@ MJ.sources.register({
       cur.onerror = () => { try { db.close(); } catch (_) {} };
     }).catch(() => { /* IDB 不可用时直接跳过清理 */ });
   }
-  async function listenSynth(text) {
-    const key = listenCacheKey(text);
+  async function listenSynth(text, dia) {
+    const vid = listenRemoteVoiceId(dia);
+    const key = listenCacheKey(text, vid);
     const mem = audioCache.get(key);
     if (mem) return mem;
     const p = (async () => {
@@ -4844,7 +4868,7 @@ MJ.sources.register({
       if (rec && rec.blob) return rec.blob;
       const v = VOICE();
       if (!v || !v.active()) throw new Error('没有在线音色');
-      const blob = await v.synth(text, { rate: listen.rate });
+      const blob = await v.synth(text, { rate: listen.rate, voice: vid });
       audioCachedPut(key, blob);
       return blob;
     })();
@@ -4863,7 +4887,7 @@ MJ.sources.register({
     if (!listenRemoteOn()) return;
     const s = listen.sents[idx];
     if (!s) return;
-    listenSynth(s.t).catch(() => { /* 预取失败不吵，播到那句再处理 */ });
+    listenSynth(s.t, !!s.dia).catch(() => { /* 预取失败不吵，播到那句再处理 */ });
   }
   /* 在线音色失败：说一声，然后本次听卷改用系统语音继续念，别让用户卡住 */
   function listenRemoteFallback(msg) {
@@ -4942,7 +4966,7 @@ MJ.sources.register({
     listenRenderDynamic();
     let blob;
     try {
-      blob = await listenSynth(s.t);
+      blob = await listenSynth(s.t, !!s.dia);
     } catch (e) {
       if (gen !== ttsGen || !listen.active) return;
       listenRemoteFallback(e && e.message);
@@ -5423,7 +5447,17 @@ MJ.sources.register({
         return hit ? voiceLabel(hit) : '未选';
       };
       const dualReady = vs.length >= 2;
-      const slotBar = dualReady
+      /* 在线音色没有「设备语音包」这一层，对话音色存在配置里（voice2），
+         所以这一栏换成「关 / 打开设置」，别把系统音色的三档直接搬过来。 */
+      const pair = listenOnlinePair();
+      const pairOn = !!(pair && pair.dia && pair.dia !== pair.main);
+      const slotBar = onlineLabel
+        ? `<div class="lp-group">分角色朗读</div><div class="rs-pills lp-slots lp-slots-2">
+            <button class="rs-pill ${pairOn ? '' : 'active'}" data-action="listen-slot-online" data-val="off">关闭<small>一个音色念全篇</small></button>
+            <button class="rs-pill ${pairOn ? 'active' : ''}" data-action="listen-slot-online" data-val="pick">对话换嗓<small>${pairOn ? esc(vv.labelOf(pair.provider, pair.dia).split(' · ')[0]) : '未选音色'}</small></button>
+          </div>
+          <div class="lp-empty">对白音色在「在线音色」里选；选了之后引号里的话自动换那个嗓子，旁白不变。</div>`
+        : dualReady
         ? `<div class="lp-group">分角色朗读</div><div class="rs-pills lp-slots">
             <button class="rs-pill ${!listen.voice2URI ? 'active' : ''}" data-action="listen-slot" data-val="off">关闭<small>一个音色念全篇</small></button>
             <button class="rs-pill ${listen.voice2URI && slot === 'nar' ? 'active' : ''}" data-action="listen-slot" data-val="nar">旁白<small>${esc(nameOf(listen.voiceURI))}</small></button>
@@ -5494,6 +5528,9 @@ MJ.sources.register({
     const v = VOICE(); if (!v) return '';
     const c = v.getConfig();
     const p = c.provider;
+    /* 对话音色：留空＝不分角色。和旁白选同一个时按单音色念，保存后会提示。 */
+    const v2sel = (cur, list) => `<select id="vfVoice2"><option value="">不启用 · 一个音色念全篇</option>${
+      list.map(([id, label]) => `<option value="${id}" ${cur === id ? 'selected' : ''}>${label}</option>`).join('')}</select>`;
     let body = '';
     if (p === 'local') {
       body = '<p class="vf-note">用设备自带的语音，零流量、离线可用。音色取决于系统装了什么语音包。想在听卷界面看这台设备具体有哪几个音色，打开「音色」面板就行。</p>';
@@ -5501,14 +5538,16 @@ MJ.sources.register({
       body = voiceField('区域', `<select id="vfRegion">${['eastasia', 'southeastasia', 'eastus', 'westus2', 'japaneast', 'northeurope'].map((r) => `<option ${c.azure.region === r ? 'selected' : ''}>${r}</option>`).join('')}</select>`)
         + voiceField('密钥', `<input id="vfKey" type="password" autocomplete="off" placeholder="Azure 语音服务的密钥" value="${esc(c.azure.key)}">`)
         + voiceField('音色', `<select id="vfVoice">${v.AZURE_VOICES.map(([id, label]) => `<option value="${id}" ${c.azure.voice === id ? 'selected' : ''}>${label}</option>`).join('')}</select>`)
-        + '<p class="vf-note">Azure 每月 50 万字符免费，按一章八千字算够听六十多章。密钥只存在这台设备的浏览器里，不会上传到任何地方。</p>'
+        + voiceField('对话音色', v2sel(c.azure.voice2, v.AZURE_VOICES))
+        + '<p class="vf-note">Azure 每月 50 万字符免费，按一章八千字算够听六十多章。选一个「对话音色」，引号里的话就换那个嗓子念；分角色时每句单独合成，同一个句子旁白与对白各算一次字符。密钥只存在这台设备的浏览器里，不会上传到任何地方。</p>'
         + voiceCacheRow();
     } else {
       body = voiceField('接口地址', `<input id="vfBase" type="url" placeholder="https://api.openai.com/v1" value="${esc(c.openai.base)}">`)
         + voiceField('密钥', `<input id="vfKey" type="password" autocomplete="off" placeholder="sk-..." value="${esc(c.openai.key)}">`)
         + voiceField('模型', `<input id="vfModel" placeholder="tts-1" value="${esc(c.openai.model)}">`)
         + voiceField('音色', `<select id="vfVoice">${v.OPENAI_VOICES.map(([id, label]) => `<option value="${id}" ${c.openai.voice === id ? 'selected' : ''}>${label}</option>`).join('')}</select>`)
-        + '<p class="vf-note">任何兼容 OpenAI <code>/audio/speech</code> 的服务都能填，接口地址写到 <code>/v1</code> 那一层。密钥只存在这台设备上。</p>'
+        + voiceField('对话音色', v2sel(c.openai.voice2, v.OPENAI_VOICES))
+        + '<p class="vf-note">任何兼容 OpenAI <code>/audio/speech</code> 的服务都能填，接口地址写到 <code>/v1</code> 那一层。选一个「对话音色」，引号里的话就换那个嗓子念；分角色时每句单独合成，按句计费。密钥只存在这台设备上。</p>'
         + voiceCacheRow();
     }
     return `<div class="as-head"><b>听卷音色</b><button class="icon-btn" data-action="close-voice-config" title="关闭">${icon('close')}</button></div>
@@ -5545,9 +5584,20 @@ MJ.sources.register({
     const c = v.getConfig();
     const g = (id) => { const el = document.getElementById(id); return el ? String(el.value || '').trim() : ''; };
     const patch = { provider: c.provider };
-    if (c.provider === 'azure') patch.azure = { region: g('vfRegion') || 'eastasia', key: g('vfKey'), voice: g('vfVoice') || 'zh-CN-XiaoxiaoNeural' };
-    else if (c.provider === 'openai') patch.openai = { base: g('vfBase') || 'https://api.openai.com/v1', key: g('vfKey'), model: g('vfModel') || 'tts-1', voice: g('vfVoice') || 'alloy' };
+    if (c.provider === 'azure') {
+      const main = g('vfVoice') || 'zh-CN-XiaoxiaoNeural';
+      patch.azure = { region: g('vfRegion') || 'eastasia', key: g('vfKey'), voice: main, voice2: g('vfVoice2') };
+    } else if (c.provider === 'openai') {
+      const main = g('vfVoice') || 'alloy';
+      patch.openai = { base: g('vfBase') || 'https://api.openai.com/v1', key: g('vfKey'), model: g('vfModel') || 'tts-1', voice: main, voice2: g('vfVoice2') };
+    }
     v.setConfig(patch);
+    /* 对话音色与旁白撞成同一个，等于没分角色：说一声，别让用户以为坏了 */
+    const now = v.getConfig();
+    const cfg = now.provider === 'azure' ? now.azure : now.openai;
+    if (cfg.voice2 && cfg.voice2 === cfg.voice) {
+      toast('对话音色与旁白相同，仍按一个音色念');
+    }
   }
   /* 「听到哪儿」面板里那一行说明：每秒跟着走，别让「还剩 14:31」定在那儿不动 */
   function listenTimerLeftText() {
@@ -7642,6 +7692,26 @@ MJ.sources.register({
         if (listen.playing) listenSpeak(true);
         break;
       }
+      /* 在线音色的分角色：音色存在 voice 配置里，所以「关闭」是清掉 voice2，
+         「选对话音色」是打开配置面板并定位到那一行。 */
+      case 'listen-slot-online': {
+        const vv = VOICE();
+        if (!vv) { toast('语音模块没加载'); break; }
+        const cfg = vv.getConfig();
+        if (val === 'off') {
+          vv.setConfig(cfg.provider === 'azure' ? { azure: { voice2: '' } } : { openai: { voice2: '' } });
+          toast('已改回一个音色念全篇');
+          listenPanel('voice');
+          break;
+        }
+        openVoiceConfig();
+        setTimeout(() => {
+          const el = document.getElementById('vfVoice2');
+          if (el) { el.focus(); el.classList.add('vf-flash'); setTimeout(() => el.classList.remove('vf-flash'), 1200); }
+        }, 80);
+        break;
+      }
+
       /* 试听：只念一句短的，不选中、不动朗读进度 */
       case 'listen-voice-try': {
         if (!speechOK()) { toast('这台设备不支持语音朗读'); break; }

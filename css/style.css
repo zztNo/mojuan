@@ -1560,6 +1560,8 @@ body[data-theme="night"] .rank-tab.active { background: #333c3e; color: #e8a08d;
 .lp-where-scope .rs-pill.active small { color: var(--lmark); }
 /* 分角色朗读：三个并排的选择（关闭 / 旁白 / 对话），每个下面挂当前音色 */
 .listen-panel .rs-pills.lp-slots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+/* 在线音色只有「关 / 开」两档，按三列排会空出一格、文字被挤成两行 */
+.listen-panel .rs-pills.lp-slots-2 { grid-template-columns: repeat(2, 1fr); }
 .lp-slots .rs-pill { padding: 7px 6px; text-align: center; }
 .lp-slots .rs-pill small {
   display: block; margin-top: 2px; font-size: 10px; line-height: 1.4;
@@ -1607,6 +1609,12 @@ body[data-theme="night"] .rank-tab.active { background: #333c3e; color: #e8a08d;
 .vf-row input, .vf-row select { padding: 9px 11px; border-radius: 9px; border: 1px solid var(--line);
   background: var(--paper); font-size: 13px; color: var(--ink); font-family: inherit; }
 .vf-row input:focus, .vf-row select:focus { outline: none; border-color: var(--cinnabar); }
+/* 从「对话换嗓」跳进来时，把该选的那一行闪一下，省得在四个字段里找 */
+.vf-row select.vf-flash { animation: vfFlash 1.2s ease; }
+@keyframes vfFlash {
+  0%, 100% { border-color: var(--line); box-shadow: none; }
+  25%, 65% { border-color: var(--cinnabar); box-shadow: 0 0 0 3px color-mix(in srgb, var(--cinnabar) 18%, transparent); }
+}
 .vf-note { margin: 2px 0 4px; font-size: 11.5px; line-height: 1.8; color: var(--ink-3); }
 .vf-note code { font-size: 11px; padding: 1px 4px; border-radius: 4px; background: var(--paper-3); }
 .vf-cache { display: flex; align-items: center; justify-content: space-between; gap: 10px;

@@ -3307,6 +3307,136 @@ const TTS_MOCK = () => {
     await p.close();
   }
 
+  /* ===== BI：在线音色（Azure / OpenAI 兼容）的分角色朗读 ===== */
+  {
+    const p = await newPage(browser, { shelf: [], settings: { pageMode: 'scroll' } }, errs);
+    await p.goto(FILE + '#/me');
+    await p.waitForTimeout(500);
+    /* 真服务要 key、要计费、要联网，这里把音色层与 Audio 都换成假的：
+       只验「每句该用哪个嗓子」这件事，不验云端音质。 */
+    await p.evaluate(() => {
+      window.__req = [];
+      const C = {
+        provider: 'azure',
+        azure: { region: 'eastasia', key: 'k', voice: 'zh-CN-XiaoxiaoNeural', voice2: 'zh-CN-YunjianNeural' },
+        openai: { base: 'https://api.openai.com/v1', key: '', model: 'tts-1', voice: 'alloy', voice2: '' }
+      };
+      window.__cfg = C;
+      window.MJ.voice = Object.assign({}, window.MJ.voice, {
+        getConfig: () => JSON.parse(JSON.stringify(window.__cfg)),
+        setConfig: (patch) => {
+          if (patch.azure) Object.assign(window.__cfg.azure, patch.azure);
+          if (patch.openai) Object.assign(window.__cfg.openai, patch.openai);
+          return JSON.parse(JSON.stringify(window.__cfg));
+        },
+        active: () => window.__cfg,
+        activeLabel: () => 'Azure · 晓晓',
+        voicePair: () => ({ provider: 'azure', main: window.__cfg.azure.voice, dia: window.__cfg.azure.voice2 }),
+        synth: (text, opts) => {
+          window.__req.push({ text, voice: (opts && opts.voice) || window.__cfg.azure.voice });
+          return Promise.resolve(new Blob([new Uint8Array(400)], { type: 'audio/mpeg' }));
+        }
+      });
+      /* 假音频：play() 立刻成功，30ms 后自己报「念完了」，好让队列往下走 */
+      class FakeAudio {
+        constructor(url) { this.src = url; this.duration = 1; this.currentTime = 0; this.paused = true; this.ended = false; this.dataset = {}; }
+        play() {
+          this.paused = false;
+          setTimeout(() => { this.paused = true; this.ended = true; if (this.onended) this.onended(); }, 30);
+          return Promise.resolve();
+        }
+        pause() { this.paused = true; }
+      }
+      window.Audio = FakeAudio;
+      window.URL.createObjectURL = () => 'blob:fake';
+      window.URL.revokeObjectURL = () => {};
+    });
+
+    const pack = {
+      app: 'mojuan-volume', version: 1,
+      book: { title: '在线分角色卷', author: '测试', kind: 'text' },
+      chapters: [{ title: '第一章 夜雨', paras: ['天还没亮，窗纸已经湿了。', '他抬头看了看天，说道：「今日有雨，别出门了。」', '「那我就在家读书。」她笑着说。'] }]
+    };
+    await p.locator('#fileInput').setInputFiles([{
+      name: '在线分角色.mjz', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(pack), 'utf8')
+    }]);
+    await p.waitForTimeout(1600);
+    const bid = await p.evaluate(() => {
+      const b = (JSON.parse(localStorage.getItem('mojuan.state.v1') || '{}').localBooks || [])[0];
+      return b ? b.id : '';
+    });
+    ok('BI0 长出在线朗读测试卷', !!bid, String(bid));
+
+    await p.goto(FILE + '#/reader/' + bid + '/1');
+    await p.waitForTimeout(900);
+    await p.click('[data-action="toggle-tts"]');
+    await p.waitForTimeout(1800);
+    const req = await p.evaluate(() => window.__req || []);
+    const voiceOf = (kw) => (req.find((r) => r.text.indexOf(kw) >= 0) || {}).voice || '';
+    ok('BI1 旁白句用主音色', voiceOf('窗纸已经湿了') === 'zh-CN-XiaoxiaoNeural', JSON.stringify(req.map((r) => r.voice)));
+    ok('BI2 对白句换成对话音色', voiceOf('今日有雨') === 'zh-CN-YunjianNeural', JSON.stringify(req.map((r) => r.voice)));
+    ok('BI3 分角色时两种音色都真的请求过',
+      req.some((r) => r.voice === 'zh-CN-XiaoxiaoNeural') && req.some((r) => r.voice === 'zh-CN-YunjianNeural'),
+      JSON.stringify(req));
+
+    /* 音色面板：在线模式给的是「关闭 / 对话换嗓」两档，不是本地那三档 */
+    await p.click('[data-action="listen-panel"][data-val="voice"]');
+    await p.waitForTimeout(350);
+    const bar = await p.evaluate(() => ({
+      online: !!document.querySelector('.lp-slots [data-action="listen-slot-online"][data-val="pick"]'),
+      local: !!document.querySelector('.lp-slots [data-action="listen-slot"][data-val="nar"]'),
+      tip: (document.querySelector('.lp-slots + .lp-empty') || {}).textContent || ''
+    }));
+    ok('BI4 在线模式显示专用分角色两档', bar.online && !bar.local, JSON.stringify(bar));
+    ok('BI5 面板说明对话音色在哪选', /对白音色/.test(bar.tip), bar.tip);
+
+    await p.click('.lp-slots [data-action="listen-slot-online"][data-val="pick"]');
+    await p.waitForTimeout(500);
+    const modal = await p.evaluate(() => {
+      const root = document.getElementById('voiceModal');
+      const sel = document.getElementById('vfVoice2');
+      return {
+        open: !!root && !root.hidden,
+        hasSelect: !!sel,
+        val: sel ? sel.value : '',
+        opts: sel ? [...sel.options].map((o) => o.value) : []
+      };
+    });
+    ok('BI6 对话换嗓打开配置并定位对话音色', modal.open && modal.hasSelect && modal.val === 'zh-CN-YunjianNeural', JSON.stringify(modal));
+    ok('BI7 对话音色可「不启用」', modal.opts[0] === '', JSON.stringify(modal.opts));
+
+    /* 关掉分角色：配置里的 voice2 清空，下一句起全部用主音色。
+       保存时若正在朗读，会自己从当前章重念一遍，正好拿来验「不再换嗓」。 */
+    await p.selectOption('#vfVoice2', '');
+    await p.evaluate(() => { window.__req = []; });
+    await p.click('[data-action="voice-save"]');
+    await p.waitForTimeout(1600);
+    const offCfg = await p.evaluate(() => window.__cfg.azure.voice2);
+    ok('BI8 关闭后配置里的对话音色清空', offCfg === '', JSON.stringify(offCfg));
+
+    /* 保存后听卷面板会重绘，不用再点一次入口 */
+    await p.waitForTimeout(200);
+    const after = await p.evaluate(() => {
+      const b = document.querySelector('.lp-slots [data-action="listen-slot-online"][data-val="pick"]');
+      return { txt: b ? b.textContent : '', active: b ? b.classList.contains('active') : null };
+    });
+    ok('BI9 关闭后面板不再高亮、显示未选音色', after.active === false && /未选音色/.test(after.txt), JSON.stringify(after));
+
+    /* 听卷层盖住了底栏，重播要从层内走：目录里点第 1 章就会从头念 */
+    await p.click('.lp-head [data-action="listen-panel-close"]');
+    await p.waitForTimeout(300);
+    await p.click('[data-action="listen-panel"][data-val="catalog"]');
+    await p.waitForTimeout(300);
+    await p.evaluate(() => { window.__req = []; });
+    await p.click('[data-action="listen-chapter"][data-val="1"]');
+    await p.waitForTimeout(1700);
+    const req2 = await p.evaluate(() => window.__req || []);
+    ok('BI10 单音色模式下对白不再换嗓',
+      req2.length > 0 && req2.every((r) => r.voice === 'zh-CN-XiaoxiaoNeural'),
+      JSON.stringify(req2.map((r) => r.voice)));
+    await p.close();
+  }
+
   ok('全程无控制台错误', errs.length === 0, errs.join(' | '));
   await browser.close();
   console.log('\n墨卷端到端回归：' + pass + ' PASS / ' + fail + ' FAIL');

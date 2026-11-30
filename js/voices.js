@@ -13,8 +13,9 @@
 
   const DEF = {
     provider: 'local',            // local | azure | openai
-    azure: { region: 'eastasia', key: '', voice: 'zh-CN-XiaoxiaoNeural' },
-    openai: { base: 'https://api.openai.com/v1', key: '', model: 'tts-1', voice: 'alloy' }
+    /* voice 是旁白音色，voice2 是「分角色朗读」里对白用的音色；留空＝不分角色 */
+    azure: { region: 'eastasia', key: '', voice: 'zh-CN-XiaoxiaoNeural', voice2: '' },
+    openai: { base: 'https://api.openai.com/v1', key: '', model: 'tts-1', voice: 'alloy', voice2: '' }
   };
 
   /* Azure 常用中文音色：晓晓/云希适合白话，云健偏低沉、念史书更稳 */
@@ -125,16 +126,35 @@
     return r.blob();
   }
 
-  /* 一句话 -> 一段音频。没配置就抛错，让上层回退到系统语音。 */
+  /* 一句话 -> 一段音频。没配置就抛错，让上层回退到系统语音。
+     opts.voice 可覆盖配置里的音色：分角色朗读靠它给对白换嗓。 */
   async function synth(text, opts) {
     const c = active();
     if (!c) throw new Error('没有配置在线音色');
     const rate = (opts && opts.rate) || 1;
     const signal = opts && opts.signal;
-    if (c.provider === 'azure') return azureSpeak(text, c.azure, rate, signal);
-    return openaiSpeak(text, c.openai, rate, signal);
+    const want = (opts && opts.voice) || '';
+    if (c.provider === 'azure') {
+      const cfg = want && want !== c.azure.voice ? Object.assign({}, c.azure, { voice: want }) : c.azure;
+      return azureSpeak(text, cfg, rate, signal);
+    }
+    const cfg = want && want !== c.openai.voice ? Object.assign({}, c.openai, { voice: want }) : c.openai;
+    return openaiSpeak(text, cfg, rate, signal);
+  }
+  /* 给 UI 用：把音色 id 翻成人话，取不到就把 id 原样给回去 */
+  function labelOf(provider, id) {
+    const list = provider === 'azure' ? AZURE_VOICES : OPENAI_VOICES;
+    const hit = list.find((v) => v[0] === id);
+    return hit ? hit[1] : (id || '');
+  }
+  /* 当前服务商的音色对：主音色 + 分角色音色（没配就是空） */
+  function voicePair() {
+    const c = active();
+    if (!c) return null;
+    const cfg = c.provider === 'azure' ? c.azure : c.openai;
+    return { provider: c.provider, main: cfg.voice || '', dia: cfg.voice2 || '' };
   }
 
   window.MJ = window.MJ || {};
-  window.MJ.voice = { getConfig, setConfig, active, activeLabel, synth, AZURE_VOICES, OPENAI_VOICES };
+  window.MJ.voice = { getConfig, setConfig, active, activeLabel, synth, labelOf, voicePair, AZURE_VOICES, OPENAI_VOICES };
 })();
