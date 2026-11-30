@@ -831,6 +831,7 @@
     autoPage: false, autoPageMs: 6000,
     searchHits: [], searchIdx: -1, searchNavOn: false, searchBook: '',
     searchRange: 'all', searchRegex: false, searchErr: '',
+    catRegex: false,
     bmNote: -1, panelFrom: null, searchFrom: null, modalFrom: null,
     tocLoading: false, tocFailed: false, tocOffline: false, storageFull: false,
     srcHealth: {}, srcChecking: false, comicPer: 1,
@@ -6911,7 +6912,8 @@ MJ.sources.register({
         ? `${resumeHtml}${eta ? `<div class="cat-eta">${icon('clock', 'ic-sm')}${esc(eta)}</div>` : ''}${(() => {
           const off = b.local ? null : offlineInfo(b.id);
           return off ? `<div class="cat-eta cat-off">${icon('book', 'ic-sm')}已存本机 ${off.done}/${off.total} 章${off.failed ? ' · ' + off.failed + ' 章待补' : ' · 断网可读'}</div>` : '';
-        })()}<div class="cat-search">${icon('search', 'ic-sm')}<input id="catalogSearch" placeholder="搜章节名，或直接输入第几章" autocomplete="off"></div>
+        })()}<div class="cat-search${ui.catRegex ? ' re-on' : ''}">${icon('search', 'ic-sm')}<input id="catalogSearch" placeholder="${ui.catRegex ? '正则匹配章名，如 第\\d+章|楔子' : '搜章节名，或直接输入第几章'}" autocomplete="off"><button class="cat-re-btn${ui.catRegex ? ' active' : ''}" data-action="toggle-cat-regex" title="按正则匹配章名" aria-pressed="${ui.catRegex ? 'true' : 'false'}">.*</button></div>
+          <div class="cat-re-err" id="catReErr" hidden></div>
           <div class="cat-filters">
             ${[['all', '全部 ' + chs.length], ['unread', '未读 ' + unreadN], ['noted', '有笔记 ' + notedN]].map(([k, l]) =>
               `<button class="${filt === k ? 'active' : ''}" data-action="cat-filter" data-val="${k}" ${k === 'noted' && !notedN ? 'disabled' : ''}>${l}</button>`).join('')}
@@ -8340,6 +8342,34 @@ MJ.sources.register({
         break;
       }
       case 'cat-filter': setCatalogFilter(String(val) || 'all'); break;
+      case 'toggle-cat-regex': {
+        /* 就地切换，不重画抽屉：重画会丢掉已经输入的关键词，也把焦点甩出去 */
+        ui.catRegex = !ui.catRegex;
+        const btn = $('.cat-re-btn');
+        if (btn) {
+          btn.classList.toggle('active', ui.catRegex);
+          btn.setAttribute('aria-pressed', ui.catRegex ? 'true' : 'false');
+        }
+        const box = $('.cat-search');
+        if (box) box.classList.toggle('re-on', ui.catRegex);
+        const inp = $('#catalogSearch');
+        if (inp) {
+          inp.placeholder = ui.catRegex ? '正则匹配章名，如 第\\d+章|楔子' : '搜章节名，或直接输入第几章';
+          inp.focus({ preventScroll: true });
+        }
+        const n = applyCatalogFilter(inp);
+        toast(ui.catRegex ? '目录按正则匹配章名' : '目录回到普通搜索');
+        /* 开关状态只有颜色和一个小按钮，读屏用户看不出来，得说一声 */
+        const live = $('#readerAnnounce');
+        if (live) {
+          live.textContent = '';
+          const say = ui.catRegex
+            ? '正则匹配已打开' + (n >= 0 ? '，命中 ' + n + ' 章' : '，表达式有误')
+            : '正则匹配已关闭';
+          setTimeout(() => { const l2 = $('#readerAnnounce'); if (l2) l2.textContent = say; }, 30);
+        }
+        break;
+      }
       case 'toggle-bookmark': toggleBookmark(); break;
       case 'toggle-tts':
         openListen(readerRoot.dataset.currentBook, Number(readerRoot.dataset.currentCh) || 1);
@@ -8726,23 +8756,40 @@ MJ.sources.register({
     }, 20);
   });
   /* 目录过滤：按章名匹配，或直接输入章号；「未读 / 有笔记」是叠在搜索之上的第二层条件。
-     走 DOM hidden、不重建列表，输入焦点和滚动位置都稳；上千章也只跑一遍 forEach。 */
+     走 DOM hidden、不重建列表，输入焦点和滚动位置都稳；上千章也只跑一遍 forEach。
+     打开「.*」后按正则匹配章名（`第\d+章`、`(楔子|序章)` 这种一次覆盖多种写法）；
+     表达式写错时不清空列表、只原地报错，改对了自动重跑——清空会让人不知道从哪改起。 */
   function applyCatalogFilter(input) {
     const el = input || $('#catalogSearch');
     if (!el) return 0;
-    const q = el.value.trim().toLowerCase();
+    const q = el.value.trim();
+    const lq = q.toLowerCase();
     const num = parseInt(q, 10);
     const filt = ui.catalogFilter || 'all';
+    let re = null, bad = '';
+    if (ui.catRegex && q) {
+      try { re = new RegExp(q, 'i'); } catch (e) { bad = (e && e.message) || '写法有误'; }
+    }
+    const errBox = $('#catReErr');
+    if (errBox) {
+      errBox.hidden = !bad;
+      if (bad) errBox.textContent = '正则写错了：' + bad;
+    }
     let shown = 0;
     $$('#catalogList li').forEach((li) => {
       const liNum = parseInt(li.dataset.ch, 10);
       /* 只比章名：li 里还挂着「读过 / ✎N / 序号」，混进来会让搜「读」命中一大片 */
       const t = li.querySelector('.cl-title');
-      const name = (t ? t.textContent : li.textContent).toLowerCase();
+      const name = t ? t.textContent : li.textContent;
       const pass = filt === 'all' ? true
         : filt === 'unread' ? !li.classList.contains('read')
         : !!li.querySelector('.ch-note');
-      const hit = pass && (!q || name.includes(q) || (!isNaN(num) && liNum === num));
+      let match;
+      if (bad) match = true;                 /* 表达式坏了就先原样展示，别让列表凭空消失 */
+      else if (re) match = re.test(name);
+      else if (!q) match = true;
+      else match = name.toLowerCase().includes(lq) || (!isNaN(num) && liNum === num);
+      const hit = pass && match;
       li.hidden = !hit;
       if (hit) shown += 1;
     });
@@ -8750,16 +8797,18 @@ MJ.sources.register({
        空态提示会被顶到抽屉最底部 */
     const no = $('#catNoMatch');
     const list = $('#catalogList');
+    const noTip = no && no.querySelector('small');
+    if (noTip) noTip.textContent = ui.catRegex ? '换个表达式试试，或点「.*」关掉正则' : '试试章名里的关键词，或直接输入第几章';
     /* 筛选也算「有条件」：切到「有笔记」时一条没有，同样要给出空态而不是一片空白 */
     const cond = !!q || filt !== 'all';
-    const empty = cond && shown === 0;
+    const empty = !bad && cond && shown === 0;
     if (no) no.hidden = !empty;
     if (list) {
       list.hidden = empty;
       /* 有关键词或换了筛选才回到顶部（结果从第一条看起）；清空时保留原滚动位置 */
       if (cond) list.scrollTop = 0;
     }
-    return shown;
+    return bad ? -1 : shown;
   }
   /* 切筛选：只改状态、换高亮，列表走 hidden 复用，不重建 DOM */
   function setCatalogFilter(kind) {
