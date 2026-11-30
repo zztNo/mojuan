@@ -3439,12 +3439,131 @@ MJ.sources.register({
               : `<i class="${cls}" title="${tip}"></i>`;
           }).join('')}</div>`).join('')}
         </div>
-        ${evDays.size ? `<div class="hm-hint">点任一格，看那天翻过的章节</div>` : ''}
+        <div class="hm-foot">
+          ${evDays.size ? '<span class="hm-hint">点任一格，看那天翻过的章节</span>' : '<span class="hm-hint">半年的格子太挤，按月看更清楚</span>'}
+          <button class="hm-month-btn" data-action="open-month-cal">按月看 ${icon('right', 'ic-sm')}</button>
+        </div>
         ${rank.length ? `<div class="hm-rank"><div class="hm-rank-title">翻得最多的几卷</div>
           ${rank.map((r) => `<div class="hm-rank-row"><span class="hm-rank-name">《${esc(r.b.title)}》</span>
             <span class="hm-rank-bar"><i style="width:${Math.max(6, Math.round(r.n / rankMax * 100))}%"></i></span>
             <span class="hm-rank-n">${r.n} 章</span></div>`).join('')}</div>` : ''}
       </div></div>`;
+  }
+
+  /* ---------- 读墨月历（整月一格一天，可翻月） ----------
+     半年热力图每格只有几个像素，看「哪天读得多」可以，看「这个月到底哪天歇了」太费眼。
+     月历按整月铺开：一格里写日期和当天时长，颜色沿用同一套深浅，点日子还是走当天明细。 */
+  function ymOf(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); }
+  /* 能翻到哪几个月：从最早有记录的那月起，到本月止。中间没记录的月份也留着，
+     翻过去是一片空白 —— 那本身就是「那个月没读」的信息，比跳过更诚实。 */
+  function calMonthRange() {
+    const set = new Set();
+    Object.keys(state.readLog || {}).forEach((k) => { if (/^\d{4}-\d{2}/.test(k)) set.add(k.slice(0, 7)); });
+    (state.readEvents || []).forEach((e) => { if (e && e.t) set.add(ymOf(new Date(e.t))); });
+    const cur = ymOf(new Date());
+    set.add(cur);
+    const all = Array.from(set).filter((k) => /^\d{4}-\d{2}$/.test(k)).sort();
+    return { first: all[0], last: cur };
+  }
+  function shiftYm(ym, d) {
+    const y = Number(ym.slice(0, 4)), m = Number(ym.slice(5, 7));
+    const t = new Date(y, m - 1 + d, 1);
+    return ymOf(t);
+  }
+  function monthStats(ym) {
+    const log = state.readLog || {};
+    const y = Number(ym.slice(0, 4)), m = Number(ym.slice(5, 7));
+    const days = new Date(y, m, 0).getDate();
+    let sec = 0, readDays = 0, best = 0, run = 0, prevT = 0;
+    for (let d = 1; d <= days; d += 1) {
+      const k = ym + '-' + String(d).padStart(2, '0');
+      const s = Math.max(0, Number(log[k]) || 0);
+      if (!s) { run = 0; prevT = 0; continue; }
+      sec += s; readDays += 1;
+      const t = new Date(k + 'T00:00:00').getTime();
+      run = (prevT && Math.round((t - prevT) / 86400000) === 1) ? run + 1 : 1;
+      prevT = t;
+      if (run > best) best = run;
+    }
+    return { sec, readDays, best, days };
+  }
+  function fmtDur(sec) {
+    const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
+    if (!h) return m + ' 分钟';
+    return m ? h + ' 小时 ' + m + ' 分' : h + ' 小时';
+  }
+  function openMonthCal(ym) {
+    let root = $('#monthCal');
+    if (!root) { root = document.createElement('div'); root.id = 'monthCal'; document.body.appendChild(root); }
+    mjExitCancel(root);
+    ui.calYm = /^\d{4}-\d{2}$/.test(String(ym || '')) ? ym : (ui.calYm || ymOf(new Date()));
+    paintMonthCal();
+    syncModalInert();
+  }
+  function paintMonthCal() {
+    const root = $('#monthCal');
+    if (!root) return;
+    const ym = ui.calYm || ymOf(new Date());
+    const y = Number(ym.slice(0, 4)), m = Number(ym.slice(5, 7));
+    const range = calMonthRange();
+    const log = state.readLog || {};
+    const evDays = new Set();
+    (state.readEvents || []).forEach((e) => { if (e && e.t) evDays.add(ymd(new Date(e.t))); });
+    const days = new Date(y, m, 0).getDate();
+    const lead = new Date(y, m - 1, 1).getDay();
+    const tkey = today();
+    const cells = [];
+    for (let i = 0; i < lead; i += 1) cells.push('<i class="mc-day blank" aria-hidden="true"></i>');
+    for (let d = 1; d <= days; d += 1) {
+      const key = ym + '-' + String(d).padStart(2, '0');
+      const min = Math.round((log[key] || 0) / 60);
+      const on = !(key > tkey) && (min > 0 || evDays.has(key));
+      const lv = !on ? 0 : (min < 15 ? 1 : (min < 40 ? 2 : (min < 90 ? 3 : 4)));
+      const cls = 'mc-day lv' + lv + (key === tkey ? ' today' : '') + (key > tkey ? ' future' : '');
+      const label = m + ' 月 ' + d + ' 日 · ' + (min ? min + ' 分钟' : (key > tkey ? '还没到' : '未读'))
+        + (on ? ' · 点击看细节' : '');
+      const inner = '<i>' + d + '</i><span>' + (min ? min + ' 分' : '') + '</span>';
+      cells.push(on
+        ? '<button type="button" class="' + cls + '" data-action="hm-day" data-val="' + key + '" title="' + label + '" aria-label="' + label + '">' + inner + '</button>'
+        : '<div class="' + cls + '" title="' + label + '">' + inner + '</div>');
+    }
+    const st = monthStats(ym);
+    const sum = st.readDays
+      ? '本月读过 <b>' + st.readDays + '</b> 天 · 共 <b>' + esc(fmtDur(st.sec)) + '</b> · 最长连读 <b>' + st.best + '</b> 天'
+      : (ym === range.last ? '这个月还没有读墨记录' : '这个月一页没翻');
+    const canPrev = ym > range.first, canNext = ym < range.last;
+    root.innerHTML = `<div class="sh-backdrop" data-action="close-month-cal"></div>
+      <div class="sh-card mc-card" role="dialog" aria-label="读墨月历">
+        <div class="sh-head mc-head">
+          <div class="mc-title"><b>${y} 年 ${m} 月</b>${ym === range.last ? '<em>本月</em>' : ''}</div>
+          <div class="mc-acts">
+            <button class="icon-btn" data-action="mc-step" data-val="-1" ${canPrev ? '' : 'disabled'} aria-label="上一月">‹</button>
+            <button class="icon-btn" data-action="mc-step" data-val="1" ${canNext ? '' : 'disabled'} aria-label="下一月">›</button>
+            <button class="icon-btn" data-action="close-month-cal" title="关闭">${icon('close', 'ic-sm')}</button>
+          </div>
+        </div>
+        <div class="sh-body mc-body">
+          <div class="mc-sum">${sum}</div>
+          <div class="mc-week" aria-hidden="true">${'日一二三四五六'.split('').map((w) => `<span>${w}</span>`).join('')}</div>
+          <div class="mc-grid">${cells.join('')}</div>
+          <div class="mc-hint">${st.readDays ? '点有记录的日子，看那天翻过的章节' : (ym === range.last ? '读一会儿再回来看' : '')}</div>
+        </div>
+      </div>`;
+  }
+  function stepMonthCal(d) {
+    if (!d || !ui.calYm) return;
+    const range = calMonthRange();
+    const next = shiftYm(ui.calYm, d);
+    /* 不翻到未来的月份，也不越过最早有记录的那月：再往前全是空白，翻着只剩失望 */
+    if (next < range.first || next > range.last) return;
+    ui.calYm = next;
+    paintMonthCal();
+    const btn = $('#monthCal [data-action="mc-step"][data-val="' + d + '"]');
+    if (btn && !btn.disabled) btn.focus();
+  }
+  function closeMonthCal() {
+    const r = $('#monthCal');
+    if (r) mjExitDo(r, 'mj-fade-out', () => r.remove());
   }
 
   /* ---------- 页面：我的 ---------- */
@@ -3485,7 +3604,10 @@ MJ.sources.register({
      按卷归拢、卷内按章去重，点任一条直接接着读。 */
   function openDayDetail(day) {
     let root = $('#dayDetail');
-    if (!root) { root = document.createElement('div'); root.id = 'dayDetail'; document.body.appendChild(root); }
+    if (!root) { root = document.createElement('div'); root.id = 'dayDetail'; }
+    /* 每次打开都挪到 body 末尾：月历里点日子时，先开着的月历与它同级 z-index，
+       不靠后插入就会被压住，点出明细却看不见 */
+    document.body.appendChild(root);
     mjExitCancel(root);
     const min = Math.round(((state.readLog || {})[day] || 0) / 60);
     const evs = (state.readEvents || []).filter((e) => e && e.t && ymd(new Date(e.t)) === day);
@@ -7569,7 +7691,7 @@ MJ.sources.register({
      键盘 Tab 几下就跑到后面的书卡上了，读屏也会把整页再念一遍。
      这里按「有没有弹窗」统一给主干设 inert，弹窗一关就还回去。
      弹窗是 append / remove 的，用 body 的 childList 观察最省事，不必每处开关都改。 */
-  const MODAL_SELS = ['#shortcutHelp', '#dayDetail', '#yearReport', '#yearCard', '#quoteCard', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
+  const MODAL_SELS = ['#shortcutHelp', '#dayDetail', '#monthCal', '#yearReport', '#yearCard', '#quoteCard', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
   let modalWasOpen = false;
   function findOpenModal() {
     for (let i = 0; i < MODAL_SELS.length; i++) {
@@ -8730,6 +8852,7 @@ MJ.sources.register({
         const [bid, bch] = String(val).split('|');
         if (!bid) break;
         closeDayDetail();
+        if ($('#monthCal')) closeMonthCal();
         go('reader/' + bid + '/' + (Number(bch) || 1));
         break;
       }
@@ -9416,6 +9539,9 @@ MJ.sources.register({
         break;
       }
       case 'open-panel': openPanel(val); break;
+      case 'open-month-cal': openMonthCal(); break;
+      case 'mc-step': stepMonthCal(Number(val) || 0); break;
+      case 'close-month-cal': closeMonthCal(); break;
       case 'open-notes': openPanel('notes'); break;
       case 'fn-open': openFnPop(el); break;
       case 'fn-step': stepFnPop(Number(val) || 0); break;
@@ -9809,6 +9935,7 @@ MJ.sources.register({
       if (closeFnPop(true)) return;
       if ($('#shortcutHelp')) { closeShortcutHelp(); return; }
       if ($('#dayDetail')) { closeDayDetail(); return; }
+      if ($('#monthCal')) { closeMonthCal(); return; }
       if ($('#yearCard')) { closeYearCard(); return; }
       if ($('#yearReport')) { closeYearReport(); return; }
       if ($('#quoteCard')) { closeQuoteCard(); return; }
@@ -9854,6 +9981,13 @@ MJ.sources.register({
         if (history.length > 1) history.back(); else go('book/' + readerRoot.dataset.currentBook);
         return;
       }
+    }
+    /* 月历开着时左右键翻月：跟年报的年份箭头是同一套手感 */
+    if ($('#monthCal') && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
+      e.preventDefault();
+      stepMonthCal(e.key === 'ArrowLeft' ? -1 : 1);
+      return;
     }
     if (e.key === '?' || e.key === 'F1') {
       if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;

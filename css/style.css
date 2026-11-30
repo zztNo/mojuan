@@ -546,6 +546,78 @@ button.hm-cell:hover { z-index: 2; transform: scale(1.35); box-shadow: 0 0 0 1px
 button.hm-cell:active { transform: scale(1.1); }
 button.hm-cell:focus-visible { outline: 2px solid var(--cinnabar); outline-offset: 1px; }
 .hm-hint { margin-top: 9px; font-size: 11px; color: var(--ink-3); letter-spacing: .02em; }
+/* 半年格子下面这行：左边一句提示，右边「按月看」的入口 */
+.hm-foot { display: flex; align-items: center; gap: 10px; margin-top: 9px; }
+.hm-foot .hm-hint { margin-top: 0; flex: 1; min-width: 0; }
+.hm-month-btn {
+  flex: none; display: inline-flex; align-items: center; gap: 1px;
+  padding: 4px 8px; border: 1px solid var(--line); border-radius: 999px; background: none;
+  font-family: var(--font-ui); font-size: 11px; color: var(--ink-2); cursor: pointer;
+  transition: color .16s, border-color .16s, background .16s;
+}
+.hm-month-btn .ic { width: 11px; height: 11px; }
+.hm-month-btn:hover, .hm-month-btn:focus-visible {
+  color: var(--cinnabar); border-color: color-mix(in srgb, var(--cinnabar) 34%, transparent);
+  background: var(--cinnabar-soft); outline: none;
+}
+/* ---------- 读墨月历 ---------- */
+#monthCal { position: fixed; inset: 0; z-index: 300; display: flex; align-items: center; justify-content: center; }
+.mc-card { width: min(400px, calc(100vw - 32px)); }
+.mc-head { gap: 10px; }
+.mc-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.mc-title b { font-size: 15px; letter-spacing: .08em; }
+.mc-title em {
+  font-style: normal; padding: 0 6px; border-radius: 999px; letter-spacing: .04em;
+  font-size: 10px; color: var(--cinnabar); background: var(--cinnabar-soft);
+  border: 1px solid color-mix(in srgb, var(--cinnabar) 22%, transparent);
+}
+.mc-acts { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+.mc-acts .icon-btn { font-size: 17px; line-height: 1; }
+.mc-acts .icon-btn:last-child { margin-left: 6px; }
+.mc-acts .icon-btn:disabled { opacity: .26; cursor: default; }
+.mc-body { padding-top: 2px; }
+.mc-sum { padding: 10px 0 12px; font-size: 12px; color: var(--ink-3); }
+.mc-sum b { font-family: var(--font-serif); font-size: 14px; color: var(--ink); margin: 0 1px; }
+.mc-week {
+  display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px;
+  margin-bottom: 5px; text-align: center; font-size: 10px; color: var(--ink-3);
+}
+.mc-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; }
+.mc-day {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 1px; aspect-ratio: 1 / 1; min-height: 40px; padding: 0 1px;
+  border: 0; border-radius: 7px; background: var(--paper-3);
+  font: inherit; font-size: 12px; line-height: 1; color: var(--ink);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.mc-day i { font-style: normal; }
+.mc-day span {
+  font-size: 8.5px; letter-spacing: -.02em;
+  color: color-mix(in srgb, var(--ink) 60%, transparent);
+}
+.mc-day.blank { background: none; box-shadow: none; }
+.mc-day.future { background: none; box-shadow: inset 0 0 0 1px var(--line-2); color: var(--ink-3); }
+.mc-day.today { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 52%, transparent); font-weight: 700; }
+.mc-day.lv1 { background: color-mix(in srgb, var(--cinnabar) 20%, var(--paper-3)); }
+.mc-day.lv2 { background: color-mix(in srgb, var(--cinnabar) 42%, var(--paper-3)); }
+.mc-day.lv3 { background: color-mix(in srgb, var(--cinnabar) 68%, transparent); }
+.mc-day.lv4 { background: var(--cinnabar); }
+/* 深底反白：日间主题的朱砂够深，白字读得清；夜墨主题的朱砂偏亮，改用深墨字 */
+.mc-day.lv3, .mc-day.lv4 { color: #fdf8ef; }
+.mc-day.lv3 span, .mc-day.lv4 span { color: rgba(253, 248, 239, .82); }
+/* 夜墨主题的朱砂本身偏亮，lv1–lv3 与深纸混出来仍是暗底，浅字才对；
+   只有最深的 lv4 是纯朱砂亮底，得换成深墨字 */
+body[data-theme="night"] .mc-day.lv1, body[data-theme="night"] .mc-day.lv2,
+body[data-theme="night"] .mc-day.lv3 { color: var(--ink); }
+body[data-theme="night"] .mc-day.lv1 span, body[data-theme="night"] .mc-day.lv2 span,
+body[data-theme="night"] .mc-day.lv3 span { color: color-mix(in srgb, var(--ink) 70%, transparent); }
+body[data-theme="night"] .mc-day.lv4 { color: #1a1614; }
+body[data-theme="night"] .mc-day.lv4 span { color: rgba(26, 22, 20, .72); }
+button.mc-day { cursor: pointer; transition: transform .14s ease, box-shadow .14s ease; }
+button.mc-day:hover { transform: translateY(-1px); box-shadow: 0 3px 10px rgba(40, 30, 20, .16); }
+button.mc-day:focus-visible { outline: 2px solid var(--cinnabar); outline-offset: 1px; }
+.mc-hint { margin-top: 11px; font-size: 11px; color: var(--ink-3); letter-spacing: .02em; }
+.mc-hint:empty { display: none; }
 /* ---------- 年历当天明细 ---------- */
 #dayDetail, #quoteCard { position: fixed; inset: 0; z-index: 300; display: flex; align-items: center; justify-content: center; }
 .dd-card { width: min(460px, calc(100vw - 32px)); }
