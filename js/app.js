@@ -3397,7 +3397,7 @@ MJ.sources.register({
       .sort((a, b) => b.n - a.n)
       .slice(0, 5);
     const rankMax = rank.length ? rank[0].n : 1;
-    return `<div class="section">${sectionHead('读墨年历', '', '')}
+    return `<div class="section">${sectionHead('读墨年历', '回望', 'open-year-report')}
       <div class="read-log heat">
         <div class="hm-top">
           <div>近半年累计 <b>${totalTxt}</b> · 读过 <b>${readDays}</b> 天 · 最长连读 <b>${best}</b> 天</div>
@@ -3519,6 +3519,134 @@ MJ.sources.register({
   }
   function closeDayDetail() {
     const r = $('#dayDetail');
+    if (r) mjExitDo(r, 'mj-fade-out', () => r.remove());
+  }
+
+  /* 岁末回望：用已有的 readLog（每日秒数）与 readEvents（翻章事件）算一年的读墨账。
+     不做长期记账、不上传任何东西，每个数字都能在年历与时间轴上对上。 */
+  const YEAR_SLOTS = [
+    ['深夜 23–5 点', (h) => h >= 23 || h < 5],
+    ['清晨 5–8 点', (h) => h >= 5 && h < 8],
+    ['上午 8–12 点', (h) => h >= 8 && h < 12],
+    ['午后 12–18 点', (h) => h >= 12 && h < 18],
+    ['夜里 18–23 点', (h) => h >= 18 && h < 23]
+  ];
+  function yearList() {
+    const ys = new Set();
+    Object.keys(state.readLog || {}).forEach((k) => { if (/^\d{4}-/.test(k)) ys.add(k.slice(0, 4)); });
+    (state.readEvents || []).forEach((e) => { if (e && e.t) ys.add(String(new Date(e.t).getFullYear())); });
+    return Array.from(ys).sort().reverse();
+  }
+  function yearStats(year) {
+    const y = String(year);
+    const log = state.readLog || {};
+    const byMonth = new Array(12).fill(0);
+    const daySec = {};
+    let sec = 0;
+    Object.keys(log).forEach((k) => {
+      if (k.slice(0, 4) !== y) return;
+      const s = Math.max(0, Number(log[k]) || 0);
+      if (!s) return;
+      sec += s; daySec[k] = s;
+      const m = Number(k.slice(5, 7));
+      if (m >= 1 && m <= 12) byMonth[m - 1] += s;
+    });
+    /* 连读只在这一年里算：跨年的连续天数归后一年，免得两边各吹一遍 */
+    const keys = Object.keys(daySec).sort();
+    let best = 0, run = 0, prevT = 0;
+    keys.forEach((k) => {
+      const t = new Date(k + 'T00:00:00').getTime();
+      run = (prevT && Math.round((t - prevT) / 86400000) === 1) ? run + 1 : 1;
+      prevT = t;
+      if (run > best) best = run;
+    });
+    const evs = (state.readEvents || []).filter((e) => e && e.t && new Date(e.t).getFullYear() === Number(y));
+    const byBook = new Map(), byDay = new Map(), slots = new Array(YEAR_SLOTS.length).fill(0);
+    evs.forEach((e) => {
+      const d = new Date(e.t);
+      if (e.id) byBook.set(e.id, (byBook.get(e.id) || 0) + 1);
+      const k = ymd(d);
+      byDay.set(k, (byDay.get(k) || 0) + 1);
+      const h = d.getHours();
+      YEAR_SLOTS.forEach(([, f], i) => { if (f(h)) slots[i] += 1; });
+    });
+    const topSlot = slots.reduce((a, n, i) => (n > slots[a] ? i : a), 0);
+    const topByBook = Array.from(byBook.entries())
+      .map(([id, n]) => ({ b: getBook(id), n }))
+      .filter((x) => x.b).sort((a, b) => b.n - a.n).slice(0, 3);
+    const topByDay = Array.from(byDay.entries()).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? 1 : -1)).slice(0, 2);
+    return {
+      sec, days: keys.length, byMonth, best, evs,
+      topSlot, slotPct: evs.length ? Math.round(slots[topSlot] / evs.length * 100) : 0,
+      topByBook, topByDay, slots
+    };
+  }
+  /* 分钟数写成「3 小时 20 分」，不足一分钟也老实说 0 分钟 */
+  function minText(sec) {
+    const min = Math.round(Math.max(0, sec) / 60);
+    const h = Math.floor(min / 60), m = min % 60;
+    return h ? h + ' 小时' + (m ? ' ' + m + ' 分' : '') : m + ' 分钟';
+  }
+  function openYearReport(year) {
+    const years = yearList();
+    const fallback = years[0] || String(new Date().getFullYear());
+    const cur = String(year || ui.yearReport || fallback);
+    ui.yearReport = cur;
+    let root = $('#yearReport');
+    if (!root) { root = document.createElement('div'); root.id = 'yearReport'; document.body.appendChild(root); }
+    mjExitCancel(root);
+    const st = yearStats(cur);
+    const hh = Math.floor(st.sec / 3600), mm = Math.round((st.sec % 3600) / 60);
+    const monthMax = Math.max(1, ...st.byMonth);
+    const monthNow = Number(cur) === new Date().getFullYear() ? new Date().getMonth() : -1;
+    const idx = years.indexOf(cur);
+    const nav = years.length > 1 ? `<div class="yr-nav">
+      <button class="icon-btn" data-action="year-step" data-val="-1" title="上一年" ${idx <= 0 ? 'disabled' : ''}>${icon('left', 'ic-sm')}</button>
+      <button class="icon-btn" data-action="year-step" data-val="1" title="下一年" ${idx < 0 || idx >= years.length - 1 ? 'disabled' : ''}>${icon('right', 'ic-sm')}</button>
+    </div>` : '';
+    const empty = !st.sec && !st.evs.length;
+    const bars = `<div class="yr-months" role="img" aria-label="${esc(cur)} 年每月读墨时长">
+      ${st.byMonth.map((s, i) => {
+        const on = s > 0;
+        return `<div class="yr-mbar${on ? ' on' : ''}${i === monthNow ? ' now' : ''}" title="${i + 1} 月 · ${on ? minText(s) : '未读'}">
+          <i style="height:${on ? Math.max(4, Math.round(s / monthMax * 100)) : 0}%"></i><span>${i + 1}</span></div>`;
+      }).join('')}</div>`;
+    const rows = [];
+    if (st.evs.length) {
+      rows.push(['最常开卷', YEAR_SLOTS[st.topSlot][0] + ' · 占 ' + st.slotPct + '%']);
+      if (st.topByDay.length) {
+        const [d, n] = st.topByDay[0];
+        rows.push(['翻得最多的一天', Number(d.slice(5, 7)) + ' 月 ' + Number(d.slice(8, 10)) + ' 日 · ' + n + ' 次翻章']);
+      }
+    }
+    const books = st.topByBook.length ? `<div class="yr-books"><div class="yr-books-title">今年翻得最多的几卷</div>
+      ${st.topByBook.map((r) => `<div class="yr-book-row"><span class="yr-book-name">《${esc(r.b.title)}》</span>
+        <span class="yr-book-n">${r.n} 章</span></div>`).join('')}</div>` : '';
+    const body = empty
+      ? `<div class="yr-empty">${icon('clock')}<p>${esc(cur)} 年还没有翻过一页。<br><small>读上几页，这里会自己攒出成绩。</small></p></div>`
+      : `<div class="yr-hero"><b>${hh ? hh : mm}</b><span>${hh ? '小时' + (mm ? ' ' + mm + ' 分' : '') : '分钟'}</span>
+          <small>${esc(cur)} 年累计读墨</small></div>
+        <div class="yr-grid">
+          <div><b>${st.days}</b><span>读过天数</span></div>
+          <div><b>${st.best}</b><span>最长连读</span></div>
+          <div><b>${st.evs.length}</b><span>翻章次数</span></div>
+          <div><b>${st.topByBook.length}</b><span>翻过的卷</span></div>
+        </div>
+        ${bars}
+        ${rows.length ? `<div class="yr-rows">${rows.map(([k, v]) =>
+          `<div class="yr-row"><i>${esc(k)}</i><span>${esc(v)}</span></div>`).join('')}</div>` : ''}
+        ${books}
+        <div class="yr-foot">按本机的读墨记录统计${st.evs.length >= 480 ? '；翻章只留最近 500 条，次数会偏少' : ''}，不上传任何数据。</div>`;
+    root.innerHTML = `<div class="sh-backdrop" data-action="close-year-report"></div>
+      <div class="sh-card yr-card" role="dialog" aria-label="${esc(cur)} 年读墨回望">
+        <div class="sh-head"><b>${esc(cur)} · 岁末回望</b>${nav}
+          <button class="icon-btn" data-action="close-year-report" title="关闭">${icon('close', 'ic-sm')}</button></div>
+        <div class="sh-body">${body}</div>
+      </div>`;
+    syncModalInert();
+  }
+  function closeYearReport() {
+    const r = $('#yearReport');
     if (r) mjExitDo(r, 'mj-fade-out', () => r.remove());
   }
 
@@ -7101,7 +7229,7 @@ MJ.sources.register({
      键盘 Tab 几下就跑到后面的书卡上了，读屏也会把整页再念一遍。
      这里按「有没有弹窗」统一给主干设 inert，弹窗一关就还回去。
      弹窗是 append / remove 的，用 body 的 childList 观察最省事，不必每处开关都改。 */
-  const MODAL_SELS = ['#shortcutHelp', '#dayDetail', '#quoteCard', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
+  const MODAL_SELS = ['#shortcutHelp', '#dayDetail', '#yearReport', '#quoteCard', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
   let modalWasOpen = false;
   function findOpenModal() {
     for (let i = 0; i < MODAL_SELS.length; i++) {
@@ -8238,6 +8366,15 @@ MJ.sources.register({
       case 'close-shortcut-help': closeShortcutHelp(); break;
       case 'hm-day': openDayDetail(val); break;
       case 'close-day-detail': closeDayDetail(); break;
+      case 'open-year-report': openYearReport(val); break;
+      case 'close-year-report': closeYearReport(); break;
+      case 'year-step': {
+        const ys = yearList();
+        const i = ys.indexOf(String(ui.yearReport || ys[0] || ''));
+        const nx = ys[i + Number(val)];
+        if (nx) openYearReport(nx);
+        break;
+      }
       case 'day-open': {
         const [bid, bch] = String(val).split('|');
         if (!bid) break;
@@ -9315,6 +9452,7 @@ MJ.sources.register({
     if (e.key === 'Escape') {
       if ($('#shortcutHelp')) { closeShortcutHelp(); return; }
       if ($('#dayDetail')) { closeDayDetail(); return; }
+      if ($('#yearReport')) { closeYearReport(); return; }
       if ($('#quoteCard')) { closeQuoteCard(); return; }
       /* append 到 body 的模态弹层优先关：它们开着时主干是 inert，键盘用户出不去。
          放在搜索框清空之前，否则焦点恰好在藏卷搜索框时会只清词、面板还留着。 */

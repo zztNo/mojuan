@@ -570,6 +570,42 @@ button.hm-cell:focus-visible { outline: 2px solid var(--cinnabar); outline-offse
 .dd-ch-go { flex: none; font-style: normal; font-size: 11px; color: var(--cinnabar); opacity: 0; transition: opacity .14s; }
 .dd-ch:hover .dd-ch-go, .dd-ch:focus-visible .dd-ch-go { opacity: 1; }
 @media (hover: none) { .dd-ch-go { opacity: .65; } }
+/* ---------- 岁末回望 ---------- */
+#yearReport { position: fixed; inset: 0; z-index: 300; display: flex; align-items: center; justify-content: center; }
+.yr-card { width: min(500px, calc(100vw - 32px)); }
+.yr-nav { display: flex; gap: 2px; margin-left: auto; margin-right: 4px; }
+.yr-nav .icon-btn[disabled] { opacity: .26; cursor: default; }
+.yr-hero { padding: 16px 0 2px; text-align: center; }
+.yr-hero b { font-family: var(--font-serif); font-size: 42px; line-height: 1.1; color: var(--cinnabar); font-weight: 600; }
+.yr-hero span { margin-left: 6px; font-size: 13px; color: var(--ink-2); }
+.yr-hero small { display: block; margin-top: 6px; font-size: 11px; color: var(--ink-3); letter-spacing: .06em; }
+.yr-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; margin: 15px 0 18px;
+  background: var(--line-2); border: 1px solid var(--line-2); border-radius: 10px; overflow: hidden; }
+.yr-grid > div { background: var(--paper-2); padding: 11px 3px; text-align: center; }
+.yr-grid b { display: block; font-family: var(--font-serif); font-size: 18px; color: var(--ink); }
+.yr-grid span { font-size: 10.5px; color: var(--ink-3); }
+.yr-months { display: flex; align-items: flex-end; gap: 4px; height: 86px; padding-top: 4px; border-bottom: 1px solid var(--line-2); }
+.yr-mbar { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column;
+  justify-content: flex-end; align-items: center; gap: 3px; }
+.yr-mbar i { width: 100%; border-radius: 2px 2px 0 0; background: var(--paper-3); }
+.yr-mbar.on i { background: color-mix(in srgb, var(--cinnabar) 58%, var(--paper-3)); }
+.yr-mbar.now i { background: var(--cinnabar); }
+.yr-mbar span { font-size: 9px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.yr-rows { margin-top: 13px; }
+.yr-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+  padding: 7px 0; border-bottom: 1px dashed var(--line-2); font-size: 12.5px; }
+.yr-row i { font-style: normal; font-size: 11.5px; color: var(--ink-3); }
+.yr-row span { color: var(--ink); text-align: right; }
+.yr-books { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line-2); }
+.yr-books-title { margin-bottom: 8px; font-size: 11.5px; color: var(--ink-3); letter-spacing: .04em; }
+.yr-book-row { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; font-size: 12.5px; }
+.yr-book-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-serif); }
+.yr-book-n { flex: none; font-size: 11px; color: var(--ink-3); }
+.yr-foot { margin-top: 16px; font-size: 10.5px; line-height: 1.7; color: var(--ink-3); }
+.yr-empty { padding: 34px 10px 38px; text-align: center; font-size: 13px; line-height: 1.9; color: var(--ink-3); }
+.yr-empty .ic { width: 26px; height: 26px; opacity: .45; }
+.yr-empty p { margin-top: 8px; }
+.yr-empty small { font-size: 11.5px; opacity: .85; }
 .setting-list { background: var(--paper-2); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .setting-row { display: flex; align-items: center; gap: 13px; padding: 15px 20px; border-bottom: 1px solid var(--line-2); }
 .setting-row:last-child { border-bottom: 0; }
