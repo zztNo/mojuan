@@ -852,7 +852,7 @@
     shelfFilter: 'all', shelfSort: 'recent', shelfVisibleIds: [], shelfSearch: '',
     noteSearch: '', noteBook: '', noteColor: '', hlColor: 'red', seekDragAt: 0, metaDraft: null,
     noteMulti: false, notePicked: new Set(), noteLimit: 200, paraGroup: 0,
-    sheetItems: [], sheetTheme: 'day',
+    sheetItems: [], sheetTheme: 'day', mediaKey: '', mediaPosAt: 0,
     autoPage: false, autoPageMs: 6000,
     searchHits: [], searchIdx: -1, searchNavOn: false, searchBook: '',
     searchRange: 'all', searchRegex: false, searchErr: '',
@@ -6388,6 +6388,10 @@ MJ.sources.register({
     const t = $('#ttsBtn'); if (t) t.classList.toggle('tts-on', listen.active);
     if ('mediaSession' in navigator) {
       try { navigator.mediaSession.playbackState = listen.playing ? 'playing' : 'paused'; } catch (e) { /* 忽略 */ }
+      /* 换章之后锁屏标题得跟着换：原来只在 renderListen 时设过一次，
+         一路念下去，锁屏永远停在开卷那一章 */
+      listenMediaMeta();
+      listenMediaPos();
     }
     /* 边听边读：翻页模式自动翻到朗读段所在页；滚动模式收起时才滚动跟随。
        正在取下一章时正文还是旧的，跟随只会把眼睛带到错的地方。 */
@@ -6990,11 +6994,107 @@ MJ.sources.register({
     listenSyncReaderCh();
     listenSpeak(false);
   }
+  /* ---------- 锁屏 / 通知栏卡片 ----------
+     手机听书时真正的遥控器是锁屏那一块：标题、封面、进度、上一章下一章。
+     没有这层，一锁屏就只能掏出手机重新打开；有了却只写个书名，跟没写差不多。 */
+  const mediaArt = {};   /* 'bookId|day' / 'bookId|night' -> PNG dataURL */
+  /* 一张 512×512 的小书封：纸色、细内框、书名首字、卷名、朱印。
+     锁屏只给它 64–128 像素，画太细的东西一律看不见，所以只留住「哪一卷」这件事。 */
+  function mediaArtwork(b) {
+    if (!b) return null;
+    const day = state.settings.theme !== 'night';
+    const key = b.id + (day ? '|day' : '|night');
+    if (mediaArt[key] !== undefined) return mediaArt[key] || null;
+    try {
+      const cv = document.createElement('canvas');
+      cv.width = 512; cv.height = 512;
+      const g = cv.getContext('2d');
+      const serif = '"Songti SC","SimSun","Noto Serif CJK SC",serif';
+      const bg = day ? '#f4ecdd' : '#191716';
+      const ink = day ? '#2a2622' : '#e9e2d4';
+      const sub = day ? '#8b8173' : '#8c8478';
+      const seal = day ? '#a8382c' : '#b8503f';
+      g.fillStyle = bg; g.fillRect(0, 0, 512, 512);
+      g.strokeStyle = day ? 'rgba(42,38,34,.16)' : 'rgba(233,226,212,.18)';
+      g.lineWidth = 3; g.strokeRect(26, 26, 460, 460);
+      const title = String(b.title || '墨卷');
+      const first = title.replace(/[《》〈〉\s]/g, '').slice(0, 1) || '墨';
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillStyle = ink; g.font = '230px ' + serif;
+      g.fillText(first, 256, 212);
+      g.fillStyle = sub; g.font = '32px ' + serif;
+      g.fillText(quoteFit(g, title, 392), 256, 352);
+      g.fillStyle = seal; g.fillRect(222, 388, 68, 68);
+      /* 印里的字用纸色：夜墨若沿用它自己的深底同色，压在朱砂上只剩 3:1，
+         锁屏缩到 64 像素时印心就是一块空的 */
+      g.fillStyle = day ? '#f6f0e4' : '#f2ebdd'; g.font = '36px ' + serif;
+      g.fillText('墨', 256, 423);
+      mediaArt[key] = cv.toDataURL('image/png');
+    } catch (e) { mediaArt[key] = ''; }
+    return mediaArt[key] || null;
+  }
+  /* 字/秒：与进度条的估算共用一套，别一个说 4.6 一个字、另一个说 5.6 */
+  function listenCharsPerSec() { return Math.max(1, (clampRate(listen.rate) || 1) * 4.6); }
+  /* 元数据只在换章、换卷时重建：每句都 new 一次 MediaMetadata，
+     安卓上会把锁屏卡片刷得直闪。 */
+  function listenMediaMeta() {
+    if (!('mediaSession' in navigator)) return;
+    const b = getBook(listen.bookId); if (!b) return;
+    const key = listen.bookId + ':' + listen.ch;
+    if (ui.mediaKey === key) return;
+    const list = chapterList(b);
+    const ch = list[Math.max(0, Math.min(list.length - 1, listen.ch - 1))] || {};
+    const art = mediaArtwork(b);
+    try {
+      /* artwork 只能在构造时传：MediaMetadata.artwork 是只读的，
+         构造完再赋值会被静默丢掉，锁屏上仍然是空白方块 */
+      const init = {
+        title: ch.title || ('第 ' + listen.ch + ' 章'),
+        artist: b.author || '佚名',
+        album: b.title || '墨卷'
+      };
+      if (art) init.artwork = [{ src: art, sizes: '512x512', type: 'image/png' }];
+      navigator.mediaSession.metadata = new MediaMetadata(init);
+      ui.mediaKey = key;
+    } catch (e) { /* 老浏览器没有 MediaMetadata，就当没这层 */ }
+  }
+  /* 锁屏进度条：按「已念字数 / 全章字数」报位置。语速是估的，
+     只求一个大致的位置感，不准也无妨——句子边缘的精确跳转在面板里。 */
+  function listenMediaPos(force) {
+    const ms = navigator.mediaSession;
+    if (!ms || !ms.setPositionState) return;
+    const total = listen.text ? listen.text.length : 0;
+    if (!total) return;
+    const now = Date.now();
+    /* 每秒都报一次没意义，锁屏也不会画得那么勤；4 秒一次够用 */
+    if (!force && now - (ui.mediaPosAt || 0) < 4000) return;
+    ui.mediaPosAt = now;
+    const cps = listenCharsPerSec();
+    const dur = Math.max(2, total / cps);
+    const pos = Math.min(dur, Math.max(0, (listen.charIndex || 0) / cps));
+    try {
+      ms.setPositionState({ duration: dur, position: pos, playbackRate: clampRate(listen.rate) || 1 });
+    } catch (e) { /* 参数不合规就算了，锁屏进度条不重要到要打断朗读 */ }
+  }
+  /* 锁屏的「后退 15 秒」是时长，朗读里只有字符位置：按语速折成字数再找句首 */
+  function listenSeekByChars(delta) {
+    if (!listen.text || !listen.sents.length) return;
+    const want = Math.max(0, Math.min(listen.text.length - 1, (listen.charIndex || 0) + delta));
+    let hit = 0;
+    listen.sents.forEach((sn, k) => { if (sn.start <= want) hit = k; });
+    listen.sentIndex = hit;
+    const hs = listen.sents[hit];
+    listen.charIndex = hs ? hs.start : 0;
+    listen.paraIndex = hs ? hs.para : 0;
+    listenMediaPos(true);
+    if (listen.playing) listenSpeak(true); else listenRenderDynamic();
+  }
   /* 锁屏 / 通知栏 / 耳机按键：没有这层，手机一锁屏就断，还得掏出来点播放 */
   function listenMediaSession(on) {
     if (!('mediaSession' in navigator)) return;
     const ms = navigator.mediaSession;
     if (!on) {
+      ui.mediaKey = ''; ui.mediaPosAt = 0;
       try { ms.playbackState = 'paused'; ms.metadata = null; } catch (e) { /* 忽略 */ }
       ['play', 'pause', 'stop', 'previoustrack', 'nexttrack', 'seekbackward', 'seekforward'].forEach((k) => {
         try { ms.setActionHandler(k, null); } catch (e) { /* 忽略 */ }
@@ -7002,22 +7102,29 @@ MJ.sources.register({
       return;
     }
     const b = getBook(listen.bookId); if (!b) return;
+    listenMediaMeta();
+    listenMediaPos(true);
     try {
-      ms.metadata = new MediaMetadata({
-        title: chapterList(b)[listen.ch - 1].title,
-        artist: b.author || '佚名',
-        album: b.title
-      });
       ms.setActionHandler('play', () => { if (!listen.playing) listenSpeak(true); });
       ms.setActionHandler('pause', () => listenPause());
       ms.setActionHandler('stop', () => listenStopAll());
       ms.setActionHandler('previoustrack', () => { if (listen.ch > 1) listenGoChapter(listen.ch - 1, true); });
+      /* 下一章：最后一章上按「下一首」时，若听的是「连卷」，就顺着书架接下一卷——
+         跟念完一章自动续章是同一套规矩，别让锁屏和面板各说各话。 */
       ms.setActionHandler('nexttrack', () => {
-        const bb = getBook(listen.bookId);
-        if (bb && listen.ch < chapterList(bb).length) listenGoChapter(listen.ch + 1, true);
+        const bb = getBook(listen.bookId); if (!bb) return;
+        if (listen.ch < chapterList(bb).length) { listenGoChapter(listen.ch + 1, true); return; }
+        if (listen.scope === 'series') { const nb = listenNextBook(listen.bookId); if (nb) listenGoBook(nb); }
       });
-      ms.setActionHandler('seekbackward', () => listenSentStep(-1));
-      ms.setActionHandler('seekforward', () => listenSentStep(1));
+      /* 系统给的按钮写的是「15 秒」，那就真退 15 秒；原来一句一句挪，按一次只回去四秒 */
+      ms.setActionHandler('seekbackward', (d) => {
+        const sec = (d && Number(d.seekOffset)) || 15;
+        listenSeekByChars(-Math.round(sec * listenCharsPerSec()));
+      });
+      ms.setActionHandler('seekforward', (d) => {
+        const sec = (d && Number(d.seekOffset)) || 15;
+        listenSeekByChars(Math.round(sec * listenCharsPerSec()));
+      });
     } catch (e) { /* 忽略 */ }
   }
   /* 静音循环音轨：让系统认为页面正在放音，隐藏标签页/锁屏时不容易被挂起 */
