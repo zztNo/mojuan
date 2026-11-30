@@ -307,6 +307,122 @@
     try { await task; } finally { delete chapterInFlight[inflightKey]; }
   }
 
+  /* ---------- 在线书整本缓存 ----------
+     在线源平时只取当前章与下一章，断网就只剩翻过的部分。「离线全书」按 3 路
+     并发把整本取回来写进 IndexedDB；打开在线书时先回读这份正文，没网也能读。
+     缓存进度挂在页面底部，切到别的页面也看得见，随时能停。 */
+  const idbChecked = new Set();
+  let cacheJob = null;
+
+  function offlineInfo(id) {
+    const o = (state.offline || {})[id];
+    return o && Number(o.total) > 0 ? o : null;
+  }
+
+  function paintCacheBar(job) {
+    let el = document.getElementById('cacheBar');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'cacheBar';
+      el.className = 'cache-bar';
+      el.innerHTML = '<div class="cb-line"><span class="cb-txt"></span>'
+        + '<button class="cb-stop" type="button">取消</button></div>'
+        + '<div class="cb-track"><i></i></div>';
+      el.querySelector('.cb-stop').addEventListener('click', () => {
+        if (!cacheJob) return;
+        cacheJob.cancel = true;
+        const t = el.querySelector('.cb-txt');
+        if (t) t.textContent = '正在停下…';
+      });
+      document.body.appendChild(el);
+    }
+    const seen = job.done + job.failed;
+    const t = el.querySelector('.cb-txt');
+    if (t) t.textContent = '离线缓存 ' + seen + '/' + job.total
+      + (job.failed ? ' · 失败 ' + job.failed : '');
+    const bar = el.querySelector('.cb-track i');
+    if (bar) bar.style.width = Math.max(1, Math.round((seen / job.total) * 100)) + '%';
+  }
+
+  function dropCacheBar() {
+    const el = document.getElementById('cacheBar');
+    if (el) el.remove();
+  }
+
+  async function cacheWholeBook(id) {
+    const b = getBook(id);
+    if (!b) return;
+    if (b.local) { toast('本地卷本来就在本机，不用缓存'); return; }
+    if (cacheJob && cacheJob.id === id) { cacheJob.cancel = true; return; }
+    if (cacheJob) { toast('正在缓存另一卷，等它跑完再来'); return; }
+    if (b.kind === 'comic') { toast('漫画卷的图片暂不参与整本缓存'); return; }
+    const total = chapterList(b).length;
+    if (total <= 1) { toast('章目还没取回，先打开一次目录再试'); return; }
+    const job = { id, total, done: 0, failed: 0, cancel: false };
+    cacheJob = job;
+    /* 单独攒一份正文表：contentCache 有 LRU 淘汰，几百章跑下来早期章节
+       可能已经被挤出去，直接拿它落盘会漏章。 */
+    const prevRec = contentCache[id] || {};
+    const store = Array.isArray(prevRec.chapters) ? prevRec.chapters.slice() : [];
+    for (let i = 0; i < total; i++) if (!store[i]) store[i] = { title: '', paras: null };
+    paintCacheBar(job);
+    const flush = async () => {
+      try { await saveContent(id, { id, chapters: store, kind: prevRec.kind }); return true; }
+      catch (e) { return false; }
+    };
+    let cursor = 1;
+    const worker = async () => {
+      while (!job.cancel) {
+        const no = cursor++;
+        if (no > total) return;
+        await ensureChapter(b, no);
+        const rec = contentCache[id];
+        const c = rec && rec.chapters && rec.chapters[no - 1];
+        if (c && c.paras && c.paras.length) {
+          store[no - 1] = { title: c.title || '', paras: c.paras.slice() };
+          job.done += 1;
+        } else {
+          job.failed += 1;
+        }
+        paintCacheBar(job);
+        if ((job.done + job.failed) % 8 === 0) await flush();
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(3, total) }, worker));
+    const saved = await flush();
+    dropCacheBar();
+    cacheJob = null;
+    state.offline = state.offline || {};
+    state.offline[id] = { done: job.done, failed: job.failed, total, at: Date.now() };
+    save();
+    const head = '《' + b.title + '》';
+    if (job.cancel) {
+      toast('已停下：' + job.done + '/' + total + ' 章存在本机，已取回的部分可以离线读');
+    } else if (job.failed) {
+      toast(head + '存下 ' + job.done + '/' + total + ' 章 · ' + job.failed
+        + ' 章没取回，联网后可以再点一次补齐');
+    } else {
+      toast(head + '已全部存到本机，' + total + ' 章断网也能读');
+    }
+    if (!saved) toast('本机空间不足，缓存结果可能没能长期保存');
+    return job.done;
+  }
+
+  /* 打开在线书前先把本机存过的正文回读一次（每卷一次），
+     否则断网时 contentCache 是空的，明明缓存过也打不开。 */
+  async function hydrateOffline(id) {
+    if (idbChecked.has(id)) return;
+    idbChecked.add(id);
+    let rec;
+    try { rec = await loadContent(id); } catch (e) { return; }
+    if (!rec || !Array.isArray(rec.chapters) || !rec.chapters.length) return;
+    const cur = contentCache[id] || (contentCache[id] = { id, chapters: [] });
+    rec.chapters.forEach((c, i) => {
+      if (c && c.paras && c.paras.length && !(cur.chapters[i] && cur.chapters[i].paras)) cur.chapters[i] = c;
+    });
+    cacheTouch(id);
+  }
+
   /* 读到一章就顺手把下一章取回来：真翻到下一章时是「翻过去就有字」，
      而不是先看一屏「正在取回」。只在空闲时发一次请求，离线、后台标签、
      正在全书检索、已经离开这一卷时都不做。 */
@@ -535,6 +651,8 @@
     subRead: {},
     /* 自定义书单：用户自己命名的书 grouping */
     lists: [],
+    /* 在线书整本缓存的结果：{[id]: {done, failed, total, at}} */
+    offline: {},
     /* WebDAV 备份配置：密码存在本机浏览器里，请勿在公用设备使用 */
     webdav: { url: '', user: '', pass: '' },
     /* 本地代理地址：配合 tools/local_server.py，让书源能取回跨域网页 */
@@ -6160,6 +6278,12 @@ MJ.sources.register({
         go('shelf'); return;
       }
     }
+    /* 在线书：先把之前「离线全书」存下的正文回读进来，没网也能接着读。
+       内置卷走同步分片，不碰 IndexedDB。 */
+    if (!b.local && b.online) {
+      await hydrateOffline(id);
+      if (token !== readerToken) return;
+    }
     /* 正文不在内存里：内置书要加载整本分片，在线源逐章取回 */
     if (!b.local) {
       const src = SRC.get(b.sourceId);
@@ -6409,6 +6533,10 @@ MJ.sources.register({
         <div class="rs-row"><label>存档</label><div class="rs-pills">
           <button class="rs-pill" data-action="export-chapter">导出本章 TXT</button>
           <button class="rs-pill" data-action="export-epub-book">整卷 EPUB</button>
+          ${b.local || b.kind === 'comic' ? '' : `<button class="rs-pill" data-action="cache-book">${(() => {
+            const o = offlineInfo(b.id);
+            return o ? '已存 ' + o.done + '/' + o.total + ' 章' : '离线全书';
+          })()}</button>`}
         </div></div>
       </div>`;
     } else if (kind === 'notes') {
@@ -6446,7 +6574,10 @@ MJ.sources.register({
       const notedN = Object.keys(noteMap).length;
       const eta = readEta(b, chs.length, cur, resume);
       const content = kind === 'catalog'
-        ? `${resumeHtml}${eta ? `<div class="cat-eta">${icon('clock', 'ic-sm')}${esc(eta)}</div>` : ''}<div class="cat-search">${icon('search', 'ic-sm')}<input id="catalogSearch" placeholder="搜章节名，或直接输入第几章" autocomplete="off"></div>
+        ? `${resumeHtml}${eta ? `<div class="cat-eta">${icon('clock', 'ic-sm')}${esc(eta)}</div>` : ''}${(() => {
+          const off = b.local ? null : offlineInfo(b.id);
+          return off ? `<div class="cat-eta cat-off">${icon('book', 'ic-sm')}已存本机 ${off.done}/${off.total} 章${off.failed ? ' · ' + off.failed + ' 章待补' : ' · 断网可读'}</div>` : '';
+        })()}<div class="cat-search">${icon('search', 'ic-sm')}<input id="catalogSearch" placeholder="搜章节名，或直接输入第几章" autocomplete="off"></div>
           <div class="cat-filters">
             ${[['all', '全部 ' + chs.length], ['unread', '未读 ' + unreadN], ['noted', '有笔记 ' + notedN]].map(([k, l]) =>
               `<button class="${filt === k ? 'active' : ''}" data-action="cat-filter" data-val="${k}" ${k === 'noted' && !notedN ? 'disabled' : ''}>${l}</button>`).join('')}
@@ -7765,7 +7896,17 @@ MJ.sources.register({
         exportEpub(b.id);
         break;
       }
-      case 'reader-settings': openPanel('settings'); break;      case 'panel-close': closePanel(); break;
+      case 'cache-book': {
+        const b = getBook(readerRoot.dataset.currentBook);
+        if (!b) break;
+        if (cacheJob && cacheJob.id === b.id) { cacheWholeBook(b.id); break; }
+        /* 收起设置面板：进度条浮在正文上，别让它压住刚点的那一行 */
+        closePanel();
+        cacheWholeBook(b.id);
+        break;
+      }
+      case 'reader-settings': openPanel('settings'); break;
+      case 'panel-close': closePanel(); break;
       case 'reader-search': openReaderSearch(); break;
       case 'search-close': closeReaderSearch(); break;
       case 'search-range': {

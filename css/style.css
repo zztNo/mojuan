@@ -780,6 +780,22 @@ img, svg { display: block; }
   font-size: 11.5px; color: var(--ink-3);
 }
 .cat-eta .ic { width: 12px; height: 12px; }
+.cat-eta.cat-off { color: var(--cinnabar); opacity: .9; margin: 1px 0 10px 2px; }
+/* 离线缓存进度：切到别的页面也要看得见，所以挂在 body 上；压在底栏之上、吐司之下 */
+.cache-bar {
+  position: fixed; left: 50%; bottom: calc(104px + env(safe-area-inset-bottom));
+  transform: translateX(-50%); z-index: 198; width: min(340px, calc(100vw - 40px));
+  /* 固定深色：亮色下是墨底，夜墨下也不会翻成一张刺眼的白卡 */
+  background: #1d2320; color: #f5f0e4; border-radius: 14px;
+  padding: 11px 14px 10px; box-shadow: 0 10px 30px rgba(0, 0, 0, .32); font-size: 12.5px;
+}
+.cache-bar .cb-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.cache-bar .cb-stop {
+  flex: none; background: none; border: 1px solid rgba(245, 240, 228, .42);
+  color: inherit; font: inherit; font-size: 11.5px; padding: 2px 10px; border-radius: 99px; cursor: pointer;
+}
+.cache-bar .cb-track { margin-top: 8px; height: 3px; border-radius: 99px; background: rgba(245, 240, 228, .2); overflow: hidden; }
+.cache-bar .cb-track i { display: block; height: 100%; width: 1%; background: var(--cinnabar); transition: width .2s; }
 /* 重新分章：两个模式切换 + 预览结果 */
 /* 弹层内滚动放在正文区，别让「应用」被顶到可视区外 */
 #rechModal .cover-editor { overflow: hidden; }
