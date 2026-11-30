@@ -646,6 +646,8 @@ button.mc-day:focus-visible { outline: 2px solid var(--cinnabar); outline-offset
 #yearReport { position: fixed; inset: 0; z-index: 300; display: flex; align-items: center; justify-content: center; }
 /* 年报图叠在年报之上，z-index 要比它高一层 */
 #yearCard { position: fixed; inset: 0; z-index: 320; display: flex; align-items: center; justify-content: center; }
+/* 读竟卡从阅读器里直接弹出，得压住底下的正文与底栏 */
+#finishCard { position: fixed; inset: 0; z-index: 320; display: flex; align-items: center; justify-content: center; }
 .yr-card { width: min(500px, calc(100vw - 32px)); }
 .yr-nav { display: flex; gap: 2px; margin-left: auto; margin-right: 4px; }
 .yr-nav .icon-btn[disabled] { opacity: .26; cursor: default; }
@@ -1140,10 +1142,26 @@ body[data-theme="night"] .lp-sent {
   box-shadow: 0 1px 4px rgba(0, 0, 0, .25);
 }
 .unread-badge.reading { background: var(--cinnabar); }
+/* 读完的卷：封面上盖一枚斜斜的朱砂小印。不做成圆点角标——
+   圆点说的是「有几章没读」，方印说的是「这卷已经合上了」，两种话不能用同一个形状讲 */
+.finish-stamp {
+  position: absolute; left: 50%; bottom: 13px; z-index: 3;
+  padding: 1px 5px; border-radius: 3px;
+  font: 500 10.5px var(--font-serif, serif); letter-spacing: .08em;
+  color: #f6f0e4; background: color-mix(in srgb, var(--cinnabar) 88%, transparent);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .22);
+  transform: translateX(-50%) rotate(-2deg);
+  pointer-events: none;
+}
+.tag-done { color: #f6f0e4; border-color: transparent; background: color-mix(in srgb, var(--cinnabar) 78%, transparent); }
+.rb-finish { color: var(--cinnabar) !important; font-weight: 500; }
+.rb-finish.is-done { opacity: .62; }
 /* 书架密度：舒适=大封面，紧凑=宽屏更多列 */
 .book-grid.density-compact { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 14px 10px; }
 .book-grid.density-compact .cover-title { font-size: 11px; }
 .book-grid.density-compact .book-name { font-size: 12.5px; }
+/* 紧凑密度下封面只有 96px 宽，印得再窄一点，免得压到作者与藏书印 */
+.book-grid.density-compact .finish-stamp { font-size: 9.5px; padding: 0 4px; letter-spacing: 0; }
 .density-toggle button { min-width: 26px; font-size: 11.5px; padding: 4px 6px; }
 /* 书架自动分组行 */
 .shelf-autogroup { align-items: center; gap: 6px; margin-top: -6px; }

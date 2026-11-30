@@ -612,6 +612,7 @@
       delete state.bookmarks[x];
       delete state.annotations[x];
       delete state.bookTags[x];
+      delete state.finished[x];
     }
     state.pinned = state.pinned.filter((p) => !ids.includes(p));
     state.localBooks = state.localBooks.filter((b) => !ids.includes(b.id));
@@ -661,6 +662,8 @@
     covers: {},
     bookmarks: {},
     annotations: {},
+    /* 合卷记录：{[id]: {at, ch}}，只记第一次读完的那一刻；再点「读完」不覆盖它 */
+    finished: {},
     listenScope: 'book',
     /* 听书续听位置单独存句子下标，别再和阅读进度 progress.pct 混用：
        后者在滚动模式是 scrollTop 比例、翻页模式是页码比例，不是字符进度。 */
@@ -755,6 +758,25 @@
         covers: Object.assign({}, DEFAULTS.covers, (raw || {}).covers || {}),
         bookmarks: Object.assign({}, DEFAULTS.bookmarks, (raw || {}).bookmarks || {}),
         annotations: Object.assign({}, DEFAULTS.annotations, (raw || {}).annotations || {}),
+        /* 读完的标记：挡掉「at 是个字符串/NaN」这类脏值，否则读竟卡会显示 1970 年。
+           顺手挡掉没 id 的键，并在表涨到 300 卷时只留最近的 300 条。 */
+        finished: (() => {
+          const src = (raw || {}).finished;
+          const out = {};
+          if (!src || typeof src !== 'object') return out;
+          Object.keys(src).forEach((k) => {
+            const v = src[k];
+            if (!k || !v || typeof v !== 'object') return;
+            const at = Number(v.at);
+            if (!(at > 0) || !Number.isFinite(at)) return;
+            const ch = Math.max(1, Math.round(Number(v.ch) || 1));
+            out[k] = { at, ch };
+          });
+          const keys = Object.keys(out).sort((a, b) => out[b].at - out[a].at).slice(0, 300);
+          const keep = {};
+          keys.forEach((k) => { keep[k] = out[k]; });
+          return keep;
+        })(),
         bookTags: Object.assign({}, DEFAULTS.bookTags, (raw || {}).bookTags || {}),
         bookNotes: Object.assign({}, DEFAULTS.bookNotes, (raw || {}).bookNotes || {}),
         listenPos: Object.assign({}, DEFAULTS.listenPos, (raw || {}).listenPos || {}),
@@ -870,6 +892,7 @@
     noteSearch: '', noteBook: '', noteColor: '', hlColor: 'red', seekDragAt: 0, metaDraft: null,
     noteMulti: false, notePicked: new Set(), noteLimit: 200, paraGroup: 0,
     sheetItems: [], sheetTheme: 'day', sheetMode: 'roll', mediaKey: '', mediaPosAt: 0,
+    finishBook: '', finishTheme: '',
     autoPage: false, autoPageMs: 6000,
     searchHits: [], searchIdx: -1, searchNavOn: false, searchBook: '',
     searchRange: 'all', searchRegex: false, searchErr: '',
@@ -2102,6 +2125,15 @@ MJ.sources.register({
     Object.keys(inc.bookTags || {}).forEach((id) => { if (!out.bookTags[id]) out.bookTags[id] = inc.bookTags[id]; });
     (inc.pinned || []).forEach((id) => { if (id && out.pinned.indexOf(id) < 0) out.pinned.push(id); });
 
+    /* 读完的标记：两边都记着时取更早的那次——第一次读完的时间才是真的，
+       另一台设备上再点一次「合卷」不该把它往后推 */
+    Object.keys(inc.finished || {}).forEach((id) => {
+      const a = out.finished[id], b = inc.finished[id];
+      if (!b) return;
+      if (!a) { out.finished[id] = b; return; }
+      if ((Number(b.at) || 0) < (Number(a.at) || 0)) out.finished[id] = b;
+    });
+
     /* 阅读统计：时长取较大者 —— 相加会把「同一份备份合并两次」算成双倍。
        每日时长按天取大，事件流按 时间+书+章 去重后留最近 500 条。 */
     out.seconds = Math.max(Number(out.seconds) || 0, Number(inc.seconds) || 0);
@@ -2326,6 +2358,9 @@ MJ.sources.register({
     const unread = Math.max(0, total - (pr ? Math.max(1, Number(pr.ch) || 1) : 1));
     const unreadBadge = opts.shelf && unread > 0
       ? `<span class="unread-badge ${pr ? 'reading' : ''}" title="未读 ${unread} 章">${unread > 99 ? '99+' : unread}</span>` : '';
+    /* 读完的卷在封面上盖一枚小小的「读竟」，扫一眼书架就知道哪几卷已经合上了 */
+    const fin = (state.finished || {})[b.id];
+    const finStamp = fin && opts.shelf ? `<span class="finish-stamp" title="已读完 · ${esc(cnDay(fin.at))}">读竟</span>` : '';
     const picked = ui.selected.has(b.id);
     const pick = opts.edit
       ? `<div class="pick-box ${picked ? 'on' : ''}" data-action="pick-book" data-id="${b.id}">${picked ? icon('check', 'ic-sm') : ''}</div>`
@@ -2342,7 +2377,7 @@ MJ.sources.register({
       : '';
     return `<div class="book-card ${opts.edit ? 'editable' : ''} ${picked ? 'picked' : ''}" data-action="${tap}" data-id="${b.id}" ${opts.shelf ? 'data-shelf-card="1"' : ''} data-st="${esc(b.title.toLowerCase())}" data-sa="${esc((b.author || '').toLowerCase())}" data-sc="${esc((b.category || '').toLowerCase())}">
       ${grip}
-      <div class="cover-wrap">${coverHtml(b)}${badge}${unreadBadge}${pick}${quick}</div>
+      <div class="cover-wrap">${coverHtml(b)}${badge}${unreadBadge}${finStamp}${pick}${quick}</div>
       <div class="book-name">${esc(b.title)}</div>
       <div class="book-meta"><span class="bm-text">${esc(b.author)} · ${esc(b.category)}</span>${miniTags(b)}</div>
       ${prog}
@@ -2375,7 +2410,7 @@ MJ.sources.register({
         <h3 role="heading" aria-level="2">${markText(b.title, opts.mark)} <span class="muted" style="font-size:11px;font-weight:400">/ ${markText(b.author, opts.mark)}</span></h3>
         <p>${opts.hint ? `<b style="color:var(--cinnabar);font-weight:500">${esc(opts.hint)}</b> ` : ''}${esc(b.desc || '')}</p>
         <div class="row-tags"><span class="tag tag-red">${esc(b.status)}</span><span class="tag">${esc(b.category)}</span>
-          <span class="tag">${esc(b.words)}</span><span class="tag">${chapNum(b)} 篇</span>${miniTags(b)}</div>
+          <span class="tag">${esc(b.words)}</span><span class="tag">${chapNum(b)} 篇</span>${(state.finished || {})[b.id] ? '<span class="tag tag-done">读竟</span>' : ''}${miniTags(b)}</div>
       </div>
     </div>`;
   }
@@ -4058,6 +4093,209 @@ MJ.sources.register({
     else toast('这个浏览器存不了图片');
   }
 
+  /* ---------- 合卷：读完一卷，留一张读竟卡 ----------
+     这几个数全从已有记录里算出来：readEvents 记着每次翻章、批注与卷签本来就有、
+     字数取卷的 words。不新增任何采集，也不上传。
+     「读了几天」用的是读墨记录里真有这一卷的日子，不是从开卷到合卷的自然日——
+     六月开卷、十二月才读完的书，说「读了两百天」是假话。 */
+  const FINISH_CARD_W = 1080;
+  function cnDay(ts) {
+    const d = new Date(Number(ts) || Date.now());
+    return d.getFullYear() + ' 年 ' + (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日';
+  }
+  function finishStats(b) {
+    if (!b) return null;
+    const mark = (state.finished || {})[b.id] || null;
+    const total = Math.max(1, chapterList(b).length);
+    const evs = (state.readEvents || []).filter((e) => e && e.id === b.id && Number(e.t) > 0);
+    const daySet = new Set(evs.map((e) => ymd(new Date(Number(e.t)))));
+    let firstAt = 0;
+    evs.forEach((e) => { const t = Number(e.t); if (t > 0 && (!firstAt || t < firstAt)) firstAt = t; });
+    const at = mark ? Number(mark.at) || 0 : 0;
+    /* 老用户可能没有 readEvents（事件流是后来才有的）：退回用完卷那一刻，不编日期 */
+    const startAt = firstAt || at || Date.now();
+    const d0 = new Date(startAt); d0.setHours(0, 0, 0, 0);
+    const d1 = new Date(at || Date.now()); d1.setHours(0, 0, 0, 0);
+    const span = Math.max(0, Math.round((d1 - d0) / 86400000)) + 1;
+    const ann = annotationList(b.id) || [];
+    return {
+      at, startAt, total,
+      chapters: mark ? Math.max(1, Math.round(Number(mark.ch) || total)) : total,
+      days: Math.max(1, daySet.size),
+      span,
+      quotes: ann.filter((x) => x && x.text).length,
+      noted: ann.filter((x) => x && String(x.note || '').trim()).length,
+      marks: (bookmarkList(b.id) || []).length,
+      chars: charNum(b)
+    };
+  }
+  function paintFinishCard(canvas, b) {
+    if (!canvas || !b) return;
+    const st = finishStats(b);
+    const night = ui.finishTheme === 'night';
+    const C = night
+      ? { bg: '#191716', ink: '#e9e2d4', sub: '#8c8478', line: 'rgba(233,226,212,.16)', seal: '#b8503f' }
+      : { bg: '#f4ecdd', ink: '#2a2622', sub: '#8b8173', line: 'rgba(42,38,34,.14)', seal: '#a8382c' };
+    const serif = '"Songti SC","SimSun","Noto Serif CJK SC",serif';
+    const W = FINISH_CARD_W, padX = 96, innerW = W - padX * 2;
+    const H = 920;
+    canvas.width = W; canvas.height = H;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = C.line; ctx.lineWidth = 2;
+    ctx.strokeRect(36, 36, W - 72, H - 72);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+
+    /* 抬头 + 右上角一枚「竟」印 */
+    ctx.fillStyle = C.sub; ctx.font = '26px ' + serif;
+    ctx.fillText('墨 卷 · 合 卷', padX, 140);
+    const sealS = 116, sealX = W - padX - sealS, sealY = 96;
+    ctx.fillStyle = C.seal;
+    ctx.fillRect(sealX, sealY, sealS, sealS);
+    ctx.fillStyle = night ? '#191716' : '#f6f0e4';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = '58px ' + serif;
+    ctx.fillText('竟', sealX + sealS / 2, sealY + sealS / 2 + 3);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+
+    /* 书名 + 作者 + 规模：书名太长就收一档字号，绝不截断到认不出 */
+    ctx.fillStyle = C.ink;
+    let fs = 72;
+    ctx.font = fs + 'px ' + serif;
+    const title = '《' + b.title + '》';
+    while (fs > 40 && ctx.measureText(title).width > innerW - sealS - 30) {
+      fs -= 4; ctx.font = fs + 'px ' + serif;
+    }
+    ctx.fillText(quoteFit(ctx, title, innerW - sealS - 30), padX, 258);
+    ctx.fillStyle = C.sub; ctx.font = '28px ' + serif;
+    ctx.fillText(quoteFit(ctx, b.author || '佚名', innerW), padX, 306);
+    const wan = st.chars >= 10000 ? (Math.round(st.chars / 1000) / 10) + ' 万字' : (st.chars ? st.chars + ' 字' : '');
+    ctx.font = '24px ' + serif;
+    ctx.fillText('共 ' + st.total + ' 章' + (wan ? ' · ' + wan : ''), padX, 344);
+
+    /* 四格：读完的账 */
+    const gy = 392;
+    ctx.strokeStyle = C.line;
+    ctx.beginPath(); ctx.moveTo(padX, gy); ctx.lineTo(padX + innerW, gy); ctx.stroke();
+    const cells = [[st.days, '读了天数'], [st.span, '跨度天数'], [st.quotes, '摘记'], [st.noted || st.marks, st.noted ? '批注' : '卷签']];
+    const cw = innerW / 4;
+    cells.forEach(([n, l], i) => {
+      const cx = padX + cw * i + cw / 2;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = C.ink; ctx.font = '52px ' + serif;
+      ctx.fillText(String(n), cx, gy + 72);
+      ctx.fillStyle = C.sub; ctx.font = '22px ' + serif;
+      ctx.fillText(l, cx, gy + 108);
+      if (i) {
+        ctx.strokeStyle = C.line;
+        ctx.beginPath(); ctx.moveTo(padX + cw * i, gy + 26); ctx.lineTo(padX + cw * i, gy + 118); ctx.stroke();
+      }
+    });
+    ctx.textAlign = 'left';
+    ctx.beginPath(); ctx.moveTo(padX, gy + 140); ctx.lineTo(padX + innerW, gy + 140); ctx.stroke();
+
+    /* 两句日期：开卷与读完 */
+    ctx.fillStyle = C.sub; ctx.font = '26px ' + serif;
+    ctx.fillText('开卷', padX, gy + 208);
+    ctx.fillStyle = C.ink; ctx.font = '32px ' + serif;
+    ctx.fillText(cnDay(st.startAt), padX + 108, gy + 208);
+    ctx.fillStyle = C.sub; ctx.font = '26px ' + serif;
+    ctx.fillText('读完', padX, gy + 262);
+    ctx.fillStyle = C.ink; ctx.font = '32px ' + serif;
+    ctx.fillText(st.at ? cnDay(st.at) : '今日', padX + 108, gy + 262);
+
+    /* 落款：短横线 + 朱印 + 一行小字 */
+    const yRule = H - 176;
+    ctx.strokeStyle = C.line; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(padX, yRule); ctx.lineTo(padX + 136, yRule); ctx.stroke();
+    const ss = 88, sy = yRule + 34;
+    ctx.fillStyle = C.seal; ctx.fillRect(padX, sy, ss, ss);
+    ctx.fillStyle = night ? '#191716' : '#f6f0e4';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = '46px ' + serif;
+    ctx.fillText('墨', padX + ss / 2, sy + ss / 2 + 2);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    const tx = padX + ss + 34;
+    ctx.fillStyle = C.ink; ctx.font = '36px ' + serif;
+    ctx.fillText('墨卷', tx, sy + 38);
+    ctx.fillStyle = C.sub; ctx.font = '26px ' + serif;
+    ctx.fillText('卷末合卷 · ' + cnDay(st.at || Date.now()), tx, sy + 78);
+  }
+  /* 记为读完：第一次点才落时间，之后再点只把卡重看一遍。
+     顺手把进度推到末章 100%——既然说读完了，架上就不该还挂「已读 78%」。 */
+  function finishBook(b) {
+    if (!b) return;
+    if (!state.finished) state.finished = {};
+    const total = Math.max(1, chapterList(b).length);
+    if (!state.finished[b.id]) {
+      state.finished[b.id] = { at: Date.now(), ch: total };
+      state.progress[b.id] = { ch: total, pct: 1, updated: Date.now() };
+      save();
+      /* 入口就地改口：不重排正文，只在按钮上把「记为读完」换成「再看卡」 */
+      $$('[data-action="finish-book"]').forEach((btn) => {
+        btn.classList.add('is-done');
+        btn.textContent = '已读竟 · 再看卡';
+      });
+      toast('已记为读完 ·《' + b.title + '》');
+    }
+    openFinishCard(b);
+  }
+  function unfinishBook(b) {
+    if (!b || !(state.finished || {})[b.id]) return;
+    delete state.finished[b.id];
+    save();
+    toast('已取消读完标记');
+    closeFinishCard();
+    rerender();
+  }
+  function openFinishCard(b) {
+    if (!b) return;
+    ui.finishBook = b.id;
+    if (!ui.finishTheme) ui.finishTheme = state.settings.theme === 'night' ? 'night' : 'day';
+    let root = $('#finishCard');
+    if (!root) { root = document.createElement('div'); root.id = 'finishCard'; document.body.appendChild(root); }
+    mjExitCancel(root);
+    const done = !!(state.finished || {})[b.id];
+    /* 卡上画的是数，读屏只看得见标签：把概要写进 aria-label，不然视障用户只听到「一张图」 */
+    const st = finishStats(b);
+    const sum = '《' + b.title + '》读竟卡：共 ' + st.total + ' 章，读了 ' + st.days + ' 天，摘记 '
+      + st.quotes + ' 条，批注 ' + st.noted + ' 条，卷签 ' + st.marks + ' 枚';
+    root.innerHTML = `<div class="sh-backdrop" data-action="finish-close"></div>
+      <div class="sh-card qc-card" role="dialog" aria-label="${esc(sum)}">
+        <div class="sh-head"><b>读 竟</b>
+          <button class="icon-btn" data-action="finish-close" title="关闭">${icon('close', 'ic-sm')}</button></div>
+        <div class="sh-body">
+          <canvas id="finishCanvas" class="qc-canvas" role="img" aria-label="${esc(sum)}${done ? '（已记为读完）' : ''}"></canvas>
+          <div class="qc-acts">
+            <button class="btn btn-ghost btn-sm" data-action="finish-theme">换纸色</button>
+            <button class="btn btn-primary btn-sm" data-action="finish-save">保存图片</button>
+            ${done ? '<button class="btn btn-ghost btn-sm btn-danger" data-action="finish-undo">取消读完</button>' : ''}
+          </div>
+          <div class="qc-tip">这一卷的账：读了几天、留下几条摘记，都在卡上。存成图片可以留着，也可以发出去。</div>
+        </div>
+      </div>`;
+    syncModalInert();
+    paintFinishCard($('#finishCanvas'), b);
+  }
+  function closeFinishCard() {
+    const r = $('#finishCard');
+    if (r) mjExitDo(r, 'mj-fade-out', () => r.remove());
+  }
+  function saveFinishCard() {
+    const cv = $('#finishCanvas');
+    if (!cv || !cv.width) { toast('图片还没画好'); return; }
+    const b = getBook(ui.finishBook);
+    const name = ('墨卷读竟-' + ((b && b.title) || '一卷') + '-' + today() + '.png').replace(/[\\/:*?"<>|\s]+/g, '-');
+    const done = (blob) => {
+      if (!blob) { toast('生成图片失败'); return; }
+      if (downloadBlob(name, blob)) toast('读竟卡已存下');
+      else toast('这个浏览器存不了图片');
+    };
+    if (cv.toBlob) cv.toBlob(done, 'image/png');
+    else toast('这个浏览器存不了图片');
+  }
+
+
   /* 阅读记录时间轴：按天聚合读墨时长与翻章事件，展示最近有记录的 7 天。
      数据来自已有的 state.readLog（每日秒数）与 state.readEvents（翻章事件）。 */
   function readTimelineHtml() {
@@ -4365,7 +4603,9 @@ MJ.sources.register({
           <div class="reader-chapter-nav">
             <button data-action="reader-prev" ${ch <= 1 ? 'disabled' : ''}>${icon('left', 'ic-sm')} 上一章</button>
             <button data-action="reader-catalog">目录</button>
-            <button data-action="reader-next" ${ch >= chapters.length ? 'disabled' : ''}>下一章 ${icon('right', 'ic-sm')}</button>
+            ${ch >= chapters.length
+              ? `<button class="rb-finish${(state.finished || {})[b.id] ? ' is-done' : ''}" data-action="finish-book" data-val="${b.id}">${(state.finished || {})[b.id] ? '已读竟 · 再看卡' : '合卷 · 记为读完'}</button>`
+              : `<button data-action="reader-next">下一章 ${icon('right', 'ic-sm')}</button>`}
           </div>
         </div>`;
     const inShelf = state.shelf.includes(b.id);
@@ -8452,7 +8692,7 @@ MJ.sources.register({
      键盘 Tab 几下就跑到后面的书卡上了，读屏也会把整页再念一遍。
      这里按「有没有弹窗」统一给主干设 inert，弹窗一关就还回去。
      弹窗是 append / remove 的，用 body 的 childList 观察最省事，不必每处开关都改。 */
-  const MODAL_SELS = ['#shortcutHelp', '#dayDetail', '#monthCal', '#yearReport', '#yearCompare', '#yearCard', '#quoteCard', '#quoteSheet', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
+  const MODAL_SELS = ['#shortcutHelp', '#dayDetail', '#monthCal', '#yearReport', '#yearCompare', '#yearCard', '#finishCard', '#quoteCard', '#quoteSheet', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
   let modalWasOpen = false;
   function findOpenModal() {
     for (let i = 0; i < MODAL_SELS.length; i++) {
@@ -8662,7 +8902,9 @@ MJ.sources.register({
           <div class="cat-nav">
             <button class="btn btn-ghost btn-sm" data-action="reader-prev" ${cur <= 1 ? 'disabled' : ''}>${icon('left', 'ic-sm')} 上一章</button>
             <button class="btn btn-ghost btn-sm" data-action="copy-chapter" title="复制本章正文">${icon('brush', 'ic-sm')} 复制本章</button>
-            <button class="btn btn-ghost btn-sm" data-action="reader-next" ${cur >= chs.length ? 'disabled' : ''}>下一章 ${icon('right', 'ic-sm')}</button>
+            ${cur >= chs.length
+              ? `<button class="btn btn-primary btn-sm" data-action="finish-book" data-val="${b.id}">${(state.finished || {})[b.id] ? '已读竟 · 再看卡' : '合卷 · 记为读完'}</button>`
+              : `<button class="btn btn-ghost btn-sm" data-action="reader-next">下一章 ${icon('right', 'ic-sm')}</button>`}
           </div>`
         : kind === 'annotation' ? annotationHtml(b)
         : `<div class="catalog-list bookmark-list">${marks.length ? marks.map((m, i) => (ui.bmNote === i ? `
@@ -9625,6 +9867,14 @@ MJ.sources.register({
       case 'year-card-theme':
         ui.yearCardTheme = ui.yearCardTheme === 'night' ? 'day' : 'night';
         paintYearCard($('#yearCanvas'), ui.yearReport);
+        break;
+      case 'finish-book': finishBook(getBook(val || state.lastRead)); break;
+      case 'finish-close': closeFinishCard(); break;
+      case 'finish-save': saveFinishCard(); break;
+      case 'finish-undo': unfinishBook(getBook(ui.finishBook || val || state.lastRead)); break;
+      case 'finish-theme':
+        ui.finishTheme = ui.finishTheme === 'night' ? 'day' : 'night';
+        paintFinishCard($('#finishCanvas'), getBook(ui.finishBook || state.lastRead));
         break;
       case 'year-step': {
         const ys = yearList();
@@ -10783,6 +11033,7 @@ MJ.sources.register({
       if ($('#dayDetail')) { closeDayDetail(); return; }
       if ($('#monthCal')) { closeMonthCal(); return; }
       if ($('#yearCard')) { closeYearCard(); return; }
+      if ($('#finishCard')) { closeFinishCard(); return; }
       if ($('#yearCompare')) { closeYearCompare(); return; }
       if ($('#yearReport')) { closeYearReport(); return; }
       if ($('#quoteSheet')) { closeQuoteSheet(); return; }
