@@ -3766,7 +3766,8 @@ MJ.sources.register({
       ${st.topByBook.map((r) => `<div class="yr-book-row"><span class="yr-book-name">《${esc(r.b.title)}》</span>
         <span class="yr-book-n">${r.n} 章</span></div>`).join('')}</div>` : '';
     const body = empty
-      ? `<div class="yr-empty">${icon('clock')}<p>${esc(cur)} 年还没有翻过一页。<br><small>读上几页，这里会自己攒出成绩。</small></p></div>`
+      ? `<div class="yr-empty">${icon('clock')}<p>${esc(cur)} 年还没有翻过一页。<br><small>读上几页，这里会自己攒出成绩。</small></p></div>
+        ${years.length > 1 ? `<div class="yr-acts yr-acts-c"><button class="btn btn-sm" data-action="year-compare">${icon('clock', 'ic-sm')} 往年的账还在 · 逐年对照</button></div>` : ''}`
       : `<div class="yr-hero"><b>${hh ? hh : mm}</b><span>${hh ? '小时' + (mm ? ' ' + mm + ' 分' : '') : '分钟'}</span>
           <small>${esc(cur)} 年累计读墨</small></div>
         <div class="yr-grid">
@@ -3780,7 +3781,7 @@ MJ.sources.register({
           `<div class="yr-row"><i>${esc(k)}</i><span>${esc(v)}</span></div>`).join('')}</div>` : ''}
         ${books}
         <div class="yr-foot">按本机的读墨记录统计${st.evs.length >= 480 ? '；翻章只留最近 500 条，次数会偏少' : ''}，不上传任何数据。</div>
-        <div class="yr-acts"><button class="btn btn-primary btn-sm" data-action="year-card">${icon('brush', 'ic-sm')} 存成图片</button></div>`;
+        <div class="yr-acts">${years.length > 1 ? `<button class="btn btn-sm" data-action="year-compare">${icon('clock', 'ic-sm')} 逐年对照</button>` : ''}<button class="btn btn-primary btn-sm" data-action="year-card">${icon('brush', 'ic-sm')} 存成图片</button></div>`;
     root.innerHTML = `<div class="sh-backdrop" data-action="close-year-report"></div>
       <div class="sh-card yr-card" role="dialog" aria-label="${esc(cur)} 年读墨回望">
         <div class="sh-head"><b>${esc(cur)} · 岁末回望</b>${nav}
@@ -3792,6 +3793,72 @@ MJ.sources.register({
   function closeYearReport() {
     const r = $('#yearReport');
     if (r) mjExitDo(r, 'mj-fade-out', () => r.remove());
+  }
+  /* 逐年对照：把有记录的年份排成一张年表。
+     柱形只比总量，行里才给同比；同比只跟上一年算，断年就老实留白，
+     免得「较两年前」被读成「较去年」。仍然只读本机 readLog。 */
+  function yearCompareRows() {
+    return yearList().slice().reverse().map((y) => {
+      const st = yearStats(y);
+      return { y, sec: st.sec, days: st.days, best: st.best, evs: st.evs.length, books: st.topByBook.length };
+    });
+  }
+  function openYearCompare() {
+    const rows = yearCompareRows();
+    let root = $('#yearCompare');
+    if (!root) { root = document.createElement('div'); root.id = 'yearCompare'; document.body.appendChild(root); }
+    mjExitCancel(root);
+    const max = Math.max(1, ...rows.map((r) => r.sec));
+    const total = rows.reduce((n, r) => n + r.sec, 0);
+    const cur = String(ui.yearReport || (rows.length ? rows[rows.length - 1].y : new Date().getFullYear()));
+    const bestRow = rows.reduce((a, r) => (r.sec > (a ? a.sec : -1) ? r : a), null);
+    const bars = rows.length ? `<div class="yc-bars" role="img" aria-label="逐年读墨时长">
+      ${rows.map((r) => {
+        const h = r.sec > 0 ? Math.max(6, Math.round(r.sec / max * 100)) : 0;
+        return `<div class="yc-bar${r.y === cur ? ' now' : ''}${r.sec ? ' on' : ''}" title="${esc(r.y)} 年 · ${r.sec ? esc(minText(r.sec)) : '未读'}">
+          <i style="height:${h}%"></i><span>${esc(r.y)}</span></div>`;
+      }).join('')}</div>` : '';
+    const list = rows.map((r, i) => {
+      const prev = rows[i - 1];
+      /* 隔年（上一年压根没记）就不算百分比：跨两年的涨幅容易被读成同比 */
+      const adjacent = prev && String(Number(r.y) - 1) === prev.y;
+      let cmp = '<span class="yc-cmp none">—</span>';
+      if (prev && prev.sec > 0) {
+        if (!adjacent) {
+          cmp = `<span class="yc-cmp gap" title="上一年没有记录">隔年 · 较 ${esc(prev.y)}</span>`;
+        } else {
+          const d = Math.round((r.sec - prev.sec) / prev.sec * 100);
+          cmp = d > 0 ? `<span class="yc-cmp up" title="较 ${esc(prev.y)} 年">▲ ${d}%</span>`
+            : d < 0 ? `<span class="yc-cmp down" title="较 ${esc(prev.y)} 年">▼ ${Math.abs(d)}%</span>`
+              : `<span class="yc-cmp flat" title="较 ${esc(prev.y)} 年">持平</span>`;
+        }
+      }
+      const w = r.sec > 0 ? Math.max(3, Math.round(r.sec / max * 100)) : 0;
+      const sub = [r.days + ' 天', '连读 ' + r.best + ' 天', r.evs + ' 次翻章', r.books + ' 卷'].join(' · ');
+      return `<button class="yc-row${r.y === cur ? ' now' : ''}" data-action="yc-year" data-val="${esc(r.y)}" title="看 ${esc(r.y)} 年的岁末回望">
+        <span class="yc-row-top"><b>${esc(r.y)}</b>${cmp}<em>${r.sec ? esc(minText(r.sec)) : '未读'}</em></span>
+        <span class="yc-row-bar"><i style="width:${w}%"></i></span>
+        <span class="yc-row-bot">${esc(sub)}</span>
+      </button>`;
+    }).join('');
+    const body = rows.length
+      ? `<div class="yc-head"><b>${rows.length} 年 · 累计 ${esc(minText(total))}</b>
+          <small>${bestRow && bestRow.sec ? '最好的一年是 ' + esc(bestRow.y) + '（' + esc(minText(bestRow.sec)) + '）' : '这几年都还没有翻开过'}</small></div>
+        ${bars}
+        <div class="yc-list">${list}</div>
+        <div class="yc-foot">按本机的读墨记录统计，只算有记录的年份；断年不硬算同比，只标出跟上一次记账的年份。不上传任何数据。</div>`
+      : `<div class="yr-empty">${icon('clock')}<p>还没有任何一年的账。<br><small>读上几页，明年今日就有得比了。</small></p></div>`;
+    root.innerHTML = `<div class="sh-backdrop" data-action="close-year-compare"></div>
+      <div class="sh-card yc-card" role="dialog" aria-label="逐年读墨对照">
+        <div class="sh-head"><b>逐 年 对 照</b>
+          <button class="icon-btn" data-action="close-year-compare" title="关闭">${icon('close', 'ic-sm')}</button></div>
+        <div class="sh-body">${body}</div>
+      </div>`;
+    syncModalInert();
+  }
+  function closeYearCompare() {
+    const r = $('#yearCompare');
+    if (r) r.remove();
   }
   /* 年报图：把岁末回望排成一张 1080 宽的图，跟书摘卡共用纸色与朱印。
      整张 Canvas 手绘，不引图片库，断网与离线单文件都能存。 */
@@ -8110,7 +8177,7 @@ MJ.sources.register({
      键盘 Tab 几下就跑到后面的书卡上了，读屏也会把整页再念一遍。
      这里按「有没有弹窗」统一给主干设 inert，弹窗一关就还回去。
      弹窗是 append / remove 的，用 body 的 childList 观察最省事，不必每处开关都改。 */
-  const MODAL_SELS = ['#shortcutHelp', '#dayDetail', '#monthCal', '#yearReport', '#yearCard', '#quoteCard', '#quoteSheet', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
+  const MODAL_SELS = ['#shortcutHelp', '#dayDetail', '#monthCal', '#yearReport', '#yearCompare', '#yearCard', '#quoteCard', '#quoteSheet', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
   let modalWasOpen = false;
   function findOpenModal() {
     for (let i = 0; i < MODAL_SELS.length; i++) {
@@ -9253,6 +9320,9 @@ MJ.sources.register({
       case 'close-day-detail': closeDayDetail(); break;
       case 'open-year-report': openYearReport(val); break;
       case 'close-year-report': closeYearReport(); break;
+      case 'year-compare': openYearCompare(); break;
+      case 'close-year-compare': closeYearCompare(); break;
+      case 'yc-year': closeYearCompare(); openYearReport(val); break;
       case 'year-card': openYearCard(); break;
       case 'year-card-close': closeYearCard(); break;
       case 'year-card-save': saveYearCard(); break;
@@ -10386,6 +10456,7 @@ MJ.sources.register({
       if ($('#dayDetail')) { closeDayDetail(); return; }
       if ($('#monthCal')) { closeMonthCal(); return; }
       if ($('#yearCard')) { closeYearCard(); return; }
+      if ($('#yearCompare')) { closeYearCompare(); return; }
       if ($('#yearReport')) { closeYearReport(); return; }
       if ($('#quoteSheet')) { closeQuoteSheet(); return; }
       if ($('#quoteCard')) { closeQuoteCard(); return; }

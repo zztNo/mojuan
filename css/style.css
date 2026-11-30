@@ -676,7 +676,46 @@ button.mc-day:focus-visible { outline: 2px solid var(--cinnabar); outline-offset
 .yr-book-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-serif); }
 .yr-book-n { flex: none; font-size: 11px; color: var(--ink-3); }
 .yr-foot { margin-top: 16px; font-size: 10.5px; line-height: 1.7; color: var(--ink-3); }
-.yr-acts { margin-top: 16px; display: flex; justify-content: flex-end; }
+.yr-acts { margin-top: 16px; display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
+.yr-acts-c { justify-content: center; }
+/* ---------- 逐年对照 ---------- */
+/* 从年报里再开一层：z-index 要压过年报（300），但仍低于年报图（320） */
+#yearCompare { position: fixed; inset: 0; z-index: 310; display: flex; align-items: center; justify-content: center; }
+.yc-card { width: min(440px, calc(100vw - 32px)); }
+.yc-head { padding: 2px 0 14px; text-align: center; }
+.yc-head b { display: block; font-family: var(--font-serif); font-size: 19px; font-weight: 600; color: var(--ink); letter-spacing: .02em; }
+.yc-head small { display: block; margin-top: 5px; font-size: 11px; color: var(--ink-3); }
+/* 柱形各自撑满容器的内容高（130 - 24 的年份留白），百分比才跟数值成正比 */
+.yc-bars { display: flex; align-items: flex-end; gap: 10px; height: 130px; padding: 0 2px 24px; border-bottom: 1px solid var(--line-2); }
+.yc-bar { position: relative; flex: 1; min-width: 0; height: 100%; display: flex;
+  align-items: flex-end; justify-content: center; }
+.yc-bar i { width: min(46px, 100%); border-radius: 3px 3px 0 0; background: var(--paper-3);
+  transition: height .3s cubic-bezier(.2, .8, .3, 1); }
+.yc-bar.on i { background: color-mix(in srgb, var(--cinnabar) 52%, var(--paper-3)); }
+.yc-bar.now i { background: var(--cinnabar); }
+.yc-bar span { position: absolute; bottom: -22px; left: 0; right: 0; text-align: center;
+  font-size: 10px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.yc-bar.now span { color: var(--cinnabar); }
+.yc-list { margin-top: 15px; display: grid; gap: 8px; }
+.yc-row { display: block; width: 100%; text-align: left; padding: 10px 12px; border-radius: 10px;
+  background: var(--paper-2); border: 1px solid var(--line-2); transition: border-color .16s, background .16s; }
+.yc-row:hover, .yc-row:focus-visible { border-color: var(--line); background: var(--paper-3); }
+.yc-row.now { border-color: color-mix(in srgb, var(--cinnabar) 32%, transparent); }
+.yc-row-top { display: flex; align-items: baseline; gap: 8px; }
+.yc-row-top b { font-family: var(--font-serif); font-size: 16px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+.yc-row.now .yc-row-top b { color: var(--cinnabar); }
+.yc-row-top em { margin-left: auto; font-style: normal; font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+/* 涨用朱砂、跌用青，跟纸上的圈点一个色系；持平与没得比都退成灰 */
+.yc-cmp { font-size: 10.5px; font-variant-numeric: tabular-nums; letter-spacing: .02em;
+  padding: 1px 5px; border-radius: 5px; }
+.yc-cmp.up { color: var(--cinnabar); background: var(--cinnabar-soft); }
+.yc-cmp.down { color: var(--jade); background: color-mix(in srgb, var(--jade) 12%, transparent); }
+.yc-cmp.flat, .yc-cmp.none, .yc-cmp.gap { color: var(--ink-3); background: var(--line-2); }
+.yc-row-bar { display: block; height: 3px; margin: 7px 0 6px; border-radius: 3px; background: var(--line-2); overflow: hidden; }
+.yc-row-bar i { display: block; height: 100%; border-radius: 3px; background: color-mix(in srgb, var(--cinnabar) 42%, var(--paper-3)); }
+.yc-row.now .yc-row-bar i { background: var(--cinnabar); }
+.yc-row-bot { display: block; font-size: 10.5px; color: var(--ink-3); }
+.yc-foot { margin-top: 15px; font-size: 10.5px; line-height: 1.7; color: var(--ink-3); }
 .yr-empty { padding: 34px 10px 38px; text-align: center; font-size: 13px; line-height: 1.9; color: var(--ink-3); }
 .yr-empty .ic { width: 26px; height: 26px; opacity: .45; }
 .yr-empty p { margin-top: 8px; }
