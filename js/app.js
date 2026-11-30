@@ -3171,9 +3171,11 @@ MJ.sources.register({
     const totalTxt = hh ? hh + ' 小时 ' + mm + ' 分' : mm + ' 分钟';
     /* 按卷排行：拿翻章事件数当「读得多」的粗略指标，够了，也不额外记账 */
     const byBook = new Map();
+    const evDays = new Set();
     (state.readEvents || []).forEach((e) => {
       if (!e || !e.id) return;
       byBook.set(e.id, (byBook.get(e.id) || 0) + 1);
+      if (e.t) evDays.add(ymd(new Date(e.t)));
     });
     const rank = Array.from(byBook.entries())
       .map(([id, n]) => ({ b: getBook(id), n }))
@@ -3192,10 +3194,18 @@ MJ.sources.register({
           const prev = i ? Number(cols[i - 1][0].key.slice(5, 7)) : -1;
           return `<span>${m !== prev ? m + '月' : ''}</span>`;
         }).join('')}</div>
-        <div class="hm-grid" role="img" aria-label="近半年每日读墨时长热力图">
-          ${cols.map((cells) => `<div class="hm-col">${cells.map((c) =>
-            `<i class="hm-cell lv${c.lv < 0 ? 0 : c.lv}${c.future ? ' future' : ''}${c.today ? ' today' : ''}" title="${c.key}${c.future ? '' : ' · ' + (c.min ? c.min + ' 分钟' : '未读')}"></i>`).join('')}</div>`).join('')}
+        <div class="hm-grid" aria-label="近半年每日读墨时长热力图">
+          ${cols.map((cells) => `<div class="hm-col">${cells.map((c) => {
+            /* 有记录的日子可以点开看当天翻了哪几章；空白日与未来日只是装饰 */
+            const on = !c.future && (c.min > 0 || evDays.has(c.key));
+            const cls = `hm-cell lv${c.lv < 0 ? 0 : c.lv}${c.future ? ' future' : ''}${c.today ? ' today' : ''}${on ? ' on' : ''}`;
+            const tip = c.key + (c.future ? '' : ' · ' + (c.min ? c.min + ' 分钟' : '未读')) + (on ? ' · 点击看细节' : '');
+            return on
+              ? `<button class="${cls}" data-action="hm-day" data-val="${c.key}" title="${tip}" aria-label="${tip}"></button>`
+              : `<i class="${cls}" title="${tip}"></i>`;
+          }).join('')}</div>`).join('')}
         </div>
+        ${evDays.size ? `<div class="hm-hint">点任一格，看那天翻过的章节</div>` : ''}
         ${rank.length ? `<div class="hm-rank"><div class="hm-rank-title">翻得最多的几卷</div>
           ${rank.map((r) => `<div class="hm-rank-row"><span class="hm-rank-name">《${esc(r.b.title)}》</span>
             <span class="hm-rank-bar"><i style="width:${Math.max(6, Math.round(r.n / rankMax * 100))}%"></i></span>
@@ -3237,6 +3247,67 @@ MJ.sources.register({
     if (r) mjExitDo(r, 'mj-fade-out', () => r.remove());
   }
 
+  /* 年历点某天：列出那天翻了哪几章。数据全在 readEvents（每次翻章一条，带时间戳），
+     按卷归拢、卷内按章去重，点任一条直接接着读。 */
+  function openDayDetail(day) {
+    let root = $('#dayDetail');
+    if (!root) { root = document.createElement('div'); root.id = 'dayDetail'; document.body.appendChild(root); }
+    mjExitCancel(root);
+    const min = Math.round(((state.readLog || {})[day] || 0) / 60);
+    const evs = (state.readEvents || []).filter((e) => e && e.t && ymd(new Date(e.t)) === day);
+    const byBook = new Map();
+    evs.forEach((e) => {
+      if (!e.id) return;
+      if (!byBook.has(e.id)) byBook.set(e.id, new Map());
+      const m = byBook.get(e.id);
+      if (!m.has(e.ch)) m.set(e.ch, e.t);
+    });
+    const fmt = (ts) => new Date(ts).toTimeString().slice(0, 5);
+    const dayTxt = day === today() ? '今天'
+      : (day === ymd(new Date(Date.now() - 86400000)) ? '昨天'
+        : Number(day.slice(5, 7)) + ' 月 ' + Number(day.slice(8, 10)) + ' 日');
+    const dayWk = '日一二三四五六'[new Date(day + 'T00:00:00').getDay()];
+    let body;
+    if (!byBook.size) {
+      body = `<div class="dd-empty">这天只记了 <b>${min || 0}</b> 分钟的读墨时长，没有留下翻章记录。</div>`;
+    } else {
+      body = Array.from(byBook.entries()).map(([id, chs]) => {
+        const b = getBook(id);
+        const list = Array.from(chs.entries()).sort((a, c) => a[1] - c[1]);
+        /* 目录没取回来时 chapterList 只给「全文」，别把兜底标题当章名 */
+        const titleOf = (ch) => {
+          if (!b) return '';
+          const cs = chapterList(b);
+          const it = cs[ch - 1];
+          return it && it.title && it.title !== '全文' ? it.title : '';
+        };
+        return `<div class="dd-book">
+          <div class="dd-book-head"><span class="dd-book-name">《${esc(b ? b.title : id)}》</span>
+            <span class="dd-book-n">${list.length} 章</span></div>
+          ${list.map(([ch, t]) => {
+            const ttl = titleOf(ch);
+            return `<button class="dd-ch" data-action="day-open" data-val="${esc(id)}|${ch}">
+              <i>${fmt(t)}</i><span class="dd-ch-no">第 ${ch} 章</span>${ttl ? `<span class="dd-ch-ttl">${esc(ttl)}</span>` : ''}
+              <em class="dd-ch-go">接着读</em></button>`;
+          }).join('')}</div>`;
+      }).join('');
+    }
+    root.innerHTML = `<div class="sh-backdrop" data-action="close-day-detail"></div>
+      <div class="sh-card dd-card" role="dialog" aria-label="${dayTxt}读墨细节">
+        <div class="sh-head"><b>${dayTxt} · 周${dayWk}</b>
+          <button class="icon-btn" data-action="close-day-detail" title="关闭">${icon('close', 'ic-sm')}</button></div>
+        <div class="sh-body">
+          <div class="dd-sum"><b>${min || 0}</b> 分钟${evs.length ? ` · 翻了 <b>${evs.length}</b> 次章` : ''}</div>
+          ${body}
+        </div>
+      </div>`;
+    syncModalInert();
+  }
+  function closeDayDetail() {
+    const r = $('#dayDetail');
+    if (r) mjExitDo(r, 'mj-fade-out', () => r.remove());
+  }
+
   /* 阅读记录时间轴：按天聚合读墨时长与翻章事件，展示最近有记录的 7 天。
      数据来自已有的 state.readLog（每日秒数）与 state.readEvents（翻章事件）。 */
   function readTimelineHtml() {
@@ -3258,7 +3329,9 @@ MJ.sources.register({
         const min = Math.round((log[d] || 0) / 60);
         const list = (byDay.get(d) || []).slice(-6).reverse();
         const label = d === today() ? '今天' : (d === ymd(new Date(Date.now() - 86400000)) ? '昨天' : d.slice(5));
-        return `<div class="tl-day"><div class="tl-head"><b>${label}</b><span>${min ? min + ' 分钟' : '—'}</span></div>
+        return `<div class="tl-day"><div class="tl-head"><b>${label}</b>
+          <button class="tl-more" data-action="hm-day" data-val="${d}" title="看这天翻了哪几章">明细 ›</button>
+          <span>${min ? min + ' 分钟' : '—'}</span></div>
           <div class="tl-items">${list.length ? list.map((e) => {
             const b = getBook(e.id);
             return `<div class="tl-item"><i>${fmt(e.t)}</i><span>读到《${esc(b ? b.title : e.id)}》第 ${e.ch} 章</span></div>`;
@@ -6601,7 +6674,7 @@ MJ.sources.register({
      键盘 Tab 几下就跑到后面的书卡上了，读屏也会把整页再念一遍。
      这里按「有没有弹窗」统一给主干设 inert，弹窗一关就还回去。
      弹窗是 append / remove 的，用 body 的 childList 观察最省事，不必每处开关都改。 */
-  const MODAL_SELS = ['#shortcutHelp', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
+  const MODAL_SELS = ['#shortcutHelp', '#dayDetail', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
   let modalWasOpen = false;
   function findOpenModal() {
     for (let i = 0; i < MODAL_SELS.length; i++) {
@@ -7731,6 +7804,15 @@ MJ.sources.register({
       case 'set-shelf-sort': ui.shelfSort = val; rerender(); break;
       case 'open-shortcut-help': openShortcutHelp(); break;
       case 'close-shortcut-help': closeShortcutHelp(); break;
+      case 'hm-day': openDayDetail(val); break;
+      case 'close-day-detail': closeDayDetail(); break;
+      case 'day-open': {
+        const [bid, bch] = String(val).split('|');
+        if (!bid) break;
+        closeDayDetail();
+        go('reader/' + bid + '/' + (Number(bch) || 1));
+        break;
+      }
       case 'clear-shelf-search': {
         const inp = $('#shelfSearch');
         if (inp) { inp.value = ''; inp.focus(); }
@@ -8715,6 +8797,7 @@ MJ.sources.register({
     }
     if (e.key === 'Escape') {
       if ($('#shortcutHelp')) { closeShortcutHelp(); return; }
+      if ($('#dayDetail')) { closeDayDetail(); return; }
       /* append 到 body 的模态弹层优先关：它们开着时主干是 inert，键盘用户出不去。
          放在搜索框清空之前，否则焦点恰好在藏卷搜索框时会只清词、面板还留着。 */
       if ($('#shelfActions')) { closeShelfActions(); return; }
