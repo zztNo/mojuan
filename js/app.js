@@ -833,7 +833,8 @@
     searchRange: 'all', searchRegex: false, searchErr: '',
     bmNote: -1, panelFrom: null, searchFrom: null, modalFrom: null,
     tocLoading: false, tocFailed: false, tocOffline: false, storageFull: false,
-    srcHealth: {}, srcChecking: false, comicPer: 1
+    srcHealth: {}, srcChecking: false, comicPer: 1,
+    shelfFt: false, ftQ: '', ftBusy: false, pendingHit: null
   };
   let readerSession = null;
   let lastFocus = null;   /* { hash, key }：跨页返回时把焦点还给原来那个控件 */
@@ -2409,7 +2410,8 @@ MJ.sources.register({
       `<button class="chip chip-sm ${ui.shelfFilter === 'auto:' + k ? 'active' : ''}" data-action="set-shelf-filter" data-val="auto:${k}" ${!tagN('auto:' + k) ? 'disabled' : ''}>${l} ${tagN('auto:' + k)}</button>`).join('')}</div>`;
     html += `<div class="chip-row shelf-sorts">${[['recent', '最近阅读'], ['name', '书名'], ['added', '添加顺序']].map(([k, l]) =>
       `<button class="chip ${ui.shelfSort === k ? 'active' : ''}" data-action="set-shelf-sort" data-val="${k}">${l}</button>`).join('')}</div>`;
-    html += `<div class="shelf-search">${icon('search', 'ic-sm')}<input id="shelfSearch" placeholder="搜书名 / 作者 / 分类" value="${esc(ui.shelfSearch || '')}" autocomplete="off"><button class="shelf-search-clear" data-action="clear-shelf-search" title="清空" ${ui.shelfSearch ? '' : 'hidden'}>${icon('close', 'ic-sm')}</button></div>`;
+    html += `<div class="shelf-search${ui.shelfFt ? ' ft-on' : ''}">${icon('search', 'ic-sm')}<input id="shelfSearch" placeholder="${ui.shelfFt ? '搜正文，在所有已存本机的卷里找' : '搜书名 / 作者 / 分类'}" value="${esc(ui.shelfSearch || '')}" autocomplete="off"><button class="shelf-ft-btn ${ui.shelfFt ? 'active' : ''}" data-action="toggle-shelf-ft" title="不只是书名：到正文里找一句话" aria-pressed="${ui.shelfFt ? 'true' : 'false'}">全文</button><button class="shelf-search-clear" data-action="clear-shelf-search" title="清空" ${ui.shelfSearch ? '' : 'hidden'}>${icon('close', 'ic-sm')}</button></div>`;
+    html += `<div id="shelfFt" class="shelf-ft" hidden></div>`;
     html += `<div class="shelf-toolbar"><h2 class="section-title">架上诸卷</h2>
       <div class="shelf-tools">
         <button class="btn btn-ghost btn-sm shelf-organize" data-action="toggle-edit">${icon('settings', 'ic-sm')} <span>整理</span></button>
@@ -2454,12 +2456,12 @@ MJ.sources.register({
       html += `<div class="empty">${icon('search')}<p>这个分组还空着，长按卷册可批量理卷</p>
         <button class="btn btn-ghost" data-action="set-shelf-filter" data-val="all">看全部</button></div>`;
     } else {
-      html += state.viewMode === 'grid'
+      html += `<div id="shelfBooks">` + (state.viewMode === 'grid'
         ? `<div class="book-grid density-${esc(state.density || 'cozy')}">${order.map((b) => bookCard(b, {
             shelf: true, edit: ui.editMode,
             badge: b.status === '连载' && (state.progress[b.id] || {}).updated ? '有更新' : ''
           })).join('')}</div>`
-        : `<div class="book-list">${order.map((b, i) => bookRow(b, i, { shelf: true, edit: ui.editMode })).join('')}</div>`;
+        : `<div class="book-list">${order.map((b, i) => bookRow(b, i, { shelf: true, edit: ui.editMode })).join('')}</div>`) + `</div>`;
       html += `<div id="shelfNoMatch" class="empty" hidden>${icon('search')}<p>没找到匹配的卷</p><button class="btn btn-ghost" data-action="clear-shelf-search">清空搜索</button></div>`;
     }
     if (ui.editMode) {
@@ -2535,6 +2537,135 @@ MJ.sources.register({
     if (empty) empty.hidden = vis.length > 0 || !q;
     const clr = $('.shelf-search-clear');
     if (clr) clr.hidden = !ui.shelfSearch;
+  }
+
+  /* ---------- 跨卷全文检索 ---------- */
+  /* 书架搜索原先只认书名/作者/分类。想找「那句写在哪个卷里」得一本本点开翻——
+     这里把本机有正文的卷全扫一遍：本地卷、内置卷、在线卷已缓存的部分都算，
+     没有正文的卷直接跳过并在结果里说明，不假装「全书都搜过了」。 */
+  let ftToken = 0;
+  function ftParasFor(b, rec) {
+    const total = chapterList(b).length;
+    const got = loadedParas(b, rec);
+    if (got.length) return got;
+    return new Array(total).fill(null);
+  }
+  function ftSnippet(p, ql) {
+    const idx = p.toLowerCase().indexOf(ql);
+    if (idx < 0) return '';
+    const len = ql.length;
+    const s = Math.max(0, idx - 18), e = Math.min(p.length, idx + len + 22);
+    const raw = (s > 0 ? '…' : '') + p.slice(s, e) + (e < p.length ? '…' : '');
+    /* 先转义再插标记：片段里可能带 < >，直接落 HTML 就成了注入点 */
+    const mark = (str) => str.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const pre = mark(raw.slice(0, idx - s + (s > 0 ? 1 : 0)));
+    const hit = mark(raw.slice(idx - s + (s > 0 ? 1 : 0), idx - s + (s > 0 ? 1 : 0) + len));
+    const post = mark(raw.slice(idx - s + (s > 0 ? 1 : 0) + len));
+    return pre + '<mark>' + hit + '</mark>' + post;
+  }
+  async function runShelfFulltext(q) {
+    const box = $('#shelfFt');
+    if (!box) return;
+    const wrap = $('#shelfBooks');
+    const my = ++ftToken;
+    ui.ftQ = q || '';
+    const clean = (q || '').trim();
+    if (clean.length < 2) {
+      box.hidden = true; box.innerHTML = '';
+      if (wrap) wrap.hidden = false;
+      ui.ftBusy = false;
+      return;
+    }
+    box.hidden = false;
+    if (wrap) wrap.hidden = true;
+    const books = (state.shelf || []).map(getBook).filter(Boolean);
+    const ql = clean.toLowerCase();
+    const groups = [];
+    let total = 0, scanned = 0, noText = 0;
+    ui.ftBusy = true;
+    box.innerHTML = `<div class="ft-status" id="ftStatus">正在检索…</div>`;
+    for (let bi = 0; bi < books.length; bi++) {
+      /* box 不在文档里说明已经离开书架页：别再白扫剩下的卷 */
+      if (my !== ftToken || !box.isConnected) return;
+      const b = books[bi];
+      scanned += 1;
+      if (b.kind !== 'comic') {
+        /* 内置卷正文平时是「用到哪一章才载入」，不预取的话整本都会是空的。
+           取第 1 章会顺带把整本分片载进来（返回值用不上，只借这个动作）。 */
+        if (!b.local && !b.online) {
+          try { await SRC.getChapter(b.id, 1); } catch (e) { /* 取不到就按没正文算 */ }
+        }
+        let rec = contentCache[b.id];
+        const chTotal = chapterList(b).length;
+        const inMem = rec && rec.chapters ? rec.chapters.filter((c) => c && c.paras && c.paras.length).length : 0;
+        /* 本机副本可能比内存里那份全（离线全书存下的、本地卷的正文都在 IDB 里），
+           缺章时补读一次；内存里已有的章更「新」，覆盖回去 */
+        if (inMem < chTotal) {
+          try {
+            const r = await loadContent(b.id);
+            if (r && Array.isArray(r.chapters)) {
+              const base = { id: b.id, chapters: r.chapters.slice() };
+              if (rec && rec.chapters) rec.chapters.forEach((c, i) => { if (c && c.paras && c.paras.length) base.chapters[i] = c; });
+              rec = base;
+            }
+          } catch (e) { /* 读不出来就只搜内存里那部分 */ }
+        }
+        const chs = ftParasFor(b, rec);
+        const titles = chapterList(b);
+        const hits = [];
+        for (let ci = 0; ci < chs.length && hits.length < 6; ci++) {
+          const paras = chs[ci];
+          if (!paras || !paras.length) continue;
+          let inCh = 0;
+          for (let pi = 0; pi < paras.length && inCh < 2; pi++) {
+            const p = String(paras[pi] || '');
+            if (!p || p.toLowerCase().indexOf(ql) < 0) continue;
+            const t = (titles[ci] || {}).title || '';
+            /* 章名本身已带「第 X 章」时不再重复前缀，免得写成「第 2 章 · 第二章 剑来」 */
+            const label = /^\s*第\s*[0-9一二三四五六七八九十百千零〇两]+\s*[章回节篇]/.test(t)
+              ? t
+              : '第 ' + (ci + 1) + ' 章' + (t ? ' · ' + t : '');
+            hits.push({ ch: ci + 1, pi, label, frag: ftSnippet(p, ql) });
+            inCh += 1;
+            total += 1;
+            if (total >= 150) break;
+          }
+          if (total >= 150) break;
+        }
+        if (hits.length) groups.push({ b, hits });
+        else if (!chs.some(Boolean)) noText += 1;
+      }
+      const st = $('#ftStatus');
+      if (st) st.textContent = `正在检索… 已看 ${scanned}/${books.length} 卷` + (total ? ` · 命中 ${total} 处` : '');
+      /* 每卷让出一帧：几百卷连着扫会把主线程占满，滚动和输入都卡 */
+      await new Promise((r) => setTimeout(r, 0));
+      if (total >= 150) break;
+    }
+    if (my !== ftToken) return;
+    ui.ftBusy = false;
+    if (!groups.length) {
+      box.innerHTML = `<div class="ft-empty">${icon('search')}<p>${noText === books.length
+        ? '架上的卷都还没有正文在本机'
+        : '没有哪一卷正文里有「' + esc(clean) + '」'}</p>
+        <small>${noText ? noText + ' 卷没有正文在本机，没参与检索（在线卷可先「离线全书」）' : '试试更短的词，或换一处印象深的句子'}</small></div>`;
+      return;
+    }
+    box.innerHTML = `<div class="ft-status">${groups.length} 卷共 ${total} 处匹配${total >= 150 ? '（只列前 150 处）' : ''}${noText ? ' · ' + noText + ' 卷没有正文，未参与' : ''}</div>`
+      + groups.map((g) => `<div class="ft-group">
+          <div class="ft-book">《${esc(g.b.title)}》<span>${g.hits.length} 处</span></div>
+          ${g.hits.map((h) => `<button class="ft-hit" data-action="ft-jump" data-id="${esc(g.b.id)}" data-val="${h.ch}:${h.pi}">
+            <span class="ft-ch">${esc(h.label)}</span>
+            <span class="ft-frag">${h.frag}</span></button>`).join('')}
+        </div>`).join('');
+  }
+  function jumpToFtHit(bid, spec) {
+    const parts = String(spec || '').split(':');
+    const ch = Number(parts[0]) || 1, pi = Number(parts[1]) || 0;
+    ui.pendingHit = { book: bid, ch, pi };
+    if (state.shelf.includes(bid)) { /* 已在架上 */ }
+    const target = '#/reader/' + bid + '/' + ch;
+    if (location.hash === target) { render(); return; }
+    location.hash = target;
   }
 
   function pageStore() {
@@ -6224,6 +6355,12 @@ MJ.sources.register({
       updateReaderSeek();
       syncBookmarkBtn();
     }
+    /* 从书架「全文」跳进来的：等这一页渲染完再把那一段滚到眼前并闪一下 */
+    const ph = ui.pendingHit;
+    if (ph && ph.book === b.id && Number(ph.ch) === Number(ch)) {
+      ui.pendingHit = null;
+      setTimeout(() => { if (token === readerToken) focusSearchHit(ph.pi); }, 240);
+    }
   }
   /* 换章后给读屏一句提示：视觉上正文整块换掉了，焦点却还停在「下一章」按钮上，
      读屏不播报的话用户根本不知道已经换到哪一章。只在章号真的变了时播
@@ -7525,7 +7662,28 @@ MJ.sources.register({
       case 'clear-shelf-search': {
         const inp = $('#shelfSearch');
         if (inp) { inp.value = ''; inp.focus(); }
+        ui.shelfSearch = '';
+        if (ui.shelfFt) runShelfFulltext('');
         applyShelfSearch('');
+        break;
+      }
+      case 'toggle-shelf-ft': {
+        ui.shelfFt = !ui.shelfFt;
+        ftToken += 1; /* 切模式时把还在跑的检索作废 */
+        const inp = $('#shelfSearch');
+        const q = inp ? inp.value : '';
+        ui.shelfSearch = q || '';
+        const was = restorableFocus();
+        rerender();
+        const again = $('#shelfSearch');
+        if (again) { again.focus({ preventScroll: true }); again.setSelectionRange(again.value.length, again.value.length); }
+        else if (was) { const f = resolveFocus(was); if (f) f.focus({ preventScroll: true }); }
+        if (ui.shelfFt) { if (q.trim().length >= 2) runShelfFulltext(q); }
+        else applyShelfSearch(q);
+        break;
+      }
+      case 'ft-jump': {
+        jumpToFtHit(el.dataset.id, el.dataset.val);
         break;
       }
       case 'clear-note-search': {
@@ -8421,10 +8579,15 @@ MJ.sources.register({
       searchTimer = setTimeout(() => renderSearchBody(v), 120);
     }
     if (e.target.id === 'shelfSearch') {
-      /* 防抖：停输 120ms 再过滤，避免逐键遍历 83 张卡片 */
+      /* 防抖：停输 120ms 再过滤，避免逐键遍历 83 张卡片；
+         全文检索要读盘扫全书，防抖放长，别一边打字一边扫 */
       clearTimeout(shelfSearchTimer);
       const v = e.target.value;
-      shelfSearchTimer = setTimeout(() => applyShelfSearch(v), 120);
+      ui.shelfSearch = v || '';
+      shelfSearchTimer = setTimeout(() => {
+        if (ui.shelfFt) runShelfFulltext(v);
+        else applyShelfSearch(v);
+      }, ui.shelfFt ? 420 : 120);
     }
     if (e.target.id === 'noteSearch') {
       clearTimeout(noteSearchTimer);
