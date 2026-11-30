@@ -3229,7 +3229,7 @@ MJ.sources.register({
         ['↑ / ↓', '滚动模式下上下滚一点'],
         ['t', '打开听卷'], ['c', '目录 / 卷签 / 笔记'],
         ['s', '字号与纸张设置'], ['n', '切换夜墨 / 日光'], ['Esc', '退出阅读器']]],
-      ['划词与笔记', [['选中一段文字', '浮出「划线 / 批注」工具条'],
+      ['划词与笔记', [['选中一段文字', '浮出「划线 / 批注 / 书摘」工具条'],
         ['Esc', '收起工具条 / 清空笔记搜索']]],
       ['听卷时', [['空格', '播放 / 暂停'], ['← / →', '上一章 / 下一章'],
         ['进度条上 ← / →', '快退 / 快进一小段'], ['Esc', '收成迷你条（再按一次停止）']]]
@@ -3662,6 +3662,7 @@ MJ.sources.register({
       <div class="hl-pop" id="hlPop" hidden>
         <button class="hl-btn" data-action="hl-save">划线</button>
         <button class="hl-btn" data-action="hl-note-open">批注</button>
+        <button class="hl-btn" data-action="hl-quote">书摘</button>
         <span class="hl-colors" id="hlColors">${[['red', '朱砂'], ['jade', '青竹'], ['gold', '泥金']].map(([k, l]) =>
           `<button class="hl-dot hl-${k} ${ui.hlColor === k ? 'active' : ''}" data-action="hl-color" data-val="${k}" title="${l}" aria-label="${l}"></button>`).join('')}</span>
         <div class="hl-note" id="hlNote" hidden>
@@ -4870,13 +4871,152 @@ MJ.sources.register({
     const items = list.map((a, i) => ({ a, i }))
       .sort((x, y) => x.a.ch - y.a.ch || x.a.pi - y.a.pi || x.a.time - y.a.time);
     return `<div class="catalog-list ann-list">${items.map(({ a, i }) => `
-      <li class="ann-item" data-action="annotation-goto" data-val="${i}">
+      <li class="ann-item has-acts" data-action="annotation-goto" data-val="${i}">
         <div class="ann-text"><i class="ann-dot hl-${esc(a.color || 'red')}"></i>${esc(a.text.length > 64 ? a.text.slice(0, 64) + '…' : a.text)}</div>
         ${a.note ? `<div class="ann-note">${esc(a.note)}</div>` : ''}
         <div class="ann-meta">第 ${a.ch} 章 · 第 ${a.pi + 1} 段 · ${new Date(a.time).toLocaleDateString('zh-CN')}</div>
-        <button class="bm-del" data-action="annotation-del" data-val="${i}" title="删除">${icon('trash', 'ic-sm')}</button>
+        <div class="ann-acts">
+          <button class="bm-del" data-action="ann-quote" data-val="${i}" title="做成书摘图">${icon('brush', 'ic-sm')}</button>
+          <button class="bm-del" data-action="annotation-del" data-val="${i}" title="删除">${icon('trash', 'ic-sm')}</button>
+        </div>
       </li>`).join('')}</div>`;
   }
+  /* ---------- 书摘卡：把选中（或划线里）的一段话排成一张图片 ----------
+     纯 Canvas 手绘，不引任何图片库：一张 1080 宽的长图，纸色 + 内框 +
+     竖引号 + 落款（书名 · 章名）+ 一枚朱印。只是「把已经有的文字重新排一遍」，
+     所以断网、离线单文件都能用。 */
+  const QUOTE_W = 1080;
+  const QUOTE_MAX = 420;   /* 再长就不像书摘、像整章截屏了 */
+  /* 按字符折行：中文没有词边界，逐字量宽最稳；句读不另起一行（挤在行尾） */
+  function quoteWrap(ctx, text, maxW) {
+    const out = [];
+    const noStart = '，。、；：！？）」』”’…·%';
+    let line = '';
+    Array.from(text).forEach((ch) => {
+      if (ch === '\n') { out.push(line); line = ''; return; }
+      const next = line + ch;
+      if (line && ctx.measureText(next).width > maxW) {
+        if (noStart.indexOf(ch) >= 0) { out.push(next); line = ''; return; }
+        out.push(line); line = ch;
+      } else line = next;
+    });
+    if (line) out.push(line);
+    return out;
+  }
+  function quoteFit(ctx, text, maxW) {
+    if (ctx.measureText(text).width <= maxW) return text;
+    let s = text;
+    while (s.length > 1 && ctx.measureText(s + '…').width > maxW) s = s.slice(0, -1);
+    return s + '…';
+  }
+  function paintQuoteCard(canvas) {
+    if (!canvas) return;
+    const night = ui.quoteTheme === 'night';
+    const C = night
+      ? { bg: '#191716', ink: '#e9e2d4', sub: '#8c8478', line: 'rgba(233,226,212,.16)', seal: '#b8503f' }
+      : { bg: '#f4ecdd', ink: '#2a2622', sub: '#8b8173', line: 'rgba(42,38,34,.14)', seal: '#a8382c' };
+    const text = ui.quoteText || '';
+    const W = QUOTE_W;
+    const serif = '"Songti SC","SimSun","Noto Serif CJK SC",serif';
+    /* 先量：字数多了自动缩字号，行高跟着走，宁可字小一点也不要一张巨图 */
+    const fs = text.length > 240 ? 34 : (text.length > 120 ? 40 : 44);
+    const lh = Math.round(fs * 1.92);
+    const padX = 96;
+    const maxW = W - padX * 2;
+    const probe = document.createElement('canvas').getContext('2d');
+    probe.font = fs + 'px ' + serif;
+    const lines = quoteWrap(probe, text, maxW);
+    const textTop = 300;
+    const footH = 250;
+    const H = Math.max(820, textTop + (lines.length - 1) * lh + 60 + footH);
+    canvas.width = W; canvas.height = H;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
+    /* 册页边：一道细内框 */
+    ctx.strokeStyle = C.line; ctx.lineWidth = 2;
+    ctx.strokeRect(36, 36, W - 72, H - 72);
+    /* 引文左侧一道朱砂细线，像册页的界行：比放一个大引号省地方，也不会和首字打架 */
+    ctx.globalAlpha = night ? .5 : .32; ctx.fillStyle = C.seal;
+    ctx.fillRect(60, textTop - fs * 0.96, 4, (lines.length - 1) * lh + fs * 1.46);
+    ctx.globalAlpha = 1;
+    /* 正文 */
+    ctx.fillStyle = C.ink; ctx.font = fs + 'px ' + serif;
+    lines.forEach((ln, i) => ctx.fillText(ln, padX, textTop + i * lh));
+    /* 落款：一道短横线 + 朱印 + 书名 / 章名。只靠底下留白会显得头重脚轻，
+       短书摘更容易看出问题，所以线固定在版心底部（长文时正好跟着长高）。 */
+    const yRule = H - 176;
+    ctx.strokeStyle = C.line; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(padX, yRule); ctx.lineTo(padX + 136, yRule); ctx.stroke();
+    const sealX = padX, sealY = yRule + 34, sealS = 88;
+    ctx.fillStyle = C.seal; ctx.fillRect(sealX, sealY, sealS, sealS);
+    ctx.fillStyle = night ? '#191716' : '#f6f0e4';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = '46px ' + serif;
+    ctx.fillText('墨', sealX + sealS / 2, sealY + sealS / 2 + 2);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    const tx = sealX + sealS + 34;
+    const tw = W - tx - padX;
+    ctx.fillStyle = C.ink;
+    ctx.font = '36px ' + serif;
+    ctx.fillText(quoteFit(ctx, ui.quoteBook || '墨卷', tw), tx, sealY + 38);
+    ctx.fillStyle = C.sub;
+    ctx.font = '26px ' + serif;
+    ctx.fillText(quoteFit(ctx, ui.quoteCh || '', tw), tx, sealY + 78);
+  }
+  function openQuoteCard(text, bookTitle, chTitle) {
+    const t = String(text || '').replace(/\s+\n/g, '\n').trim();
+    if (!t) { toast('先选中一段文字'); return; }
+    ui.quoteText = t.length > QUOTE_MAX ? t.slice(0, QUOTE_MAX) + '…' : t;
+    ui.quoteBook = bookTitle || '墨卷';
+    ui.quoteCh = chTitle || '';
+    ui.quoteTheme = state.settings.theme === 'night' ? 'night' : 'day';
+    let root = $('#quoteCard');
+    if (!root) { root = document.createElement('div'); root.id = 'quoteCard'; document.body.appendChild(root); }
+    mjExitCancel(root);
+    root.innerHTML = `<div class="sh-backdrop" data-action="quote-close"></div>
+      <div class="sh-card qc-card" role="dialog" aria-label="书摘卡">
+        <div class="sh-head"><b>书 摘</b>
+          <button class="icon-btn" data-action="quote-close" title="关闭">${icon('close', 'ic-sm')}</button></div>
+        <div class="sh-body">
+          <canvas id="quoteCanvas" class="qc-canvas" role="img"
+            aria-label="书摘图预览：${esc(t.slice(0, 24))}"></canvas>
+          <div class="qc-acts">
+            <button class="btn btn-ghost btn-sm" data-action="quote-theme">换纸色</button>
+            <button class="btn btn-primary btn-sm" data-action="quote-save">保存图片</button>
+          </div>
+          <div class="qc-tip">存成 PNG，可以直接发到聊天里；长按图片也能另存。</div>
+        </div>
+      </div>`;
+    syncModalInert();
+    paintQuoteCard($('#quoteCanvas'));
+  }
+  function closeQuoteCard() {
+    const r = $('#quoteCard');
+    if (r) mjExitDo(r, 'mj-fade-out', () => r.remove());
+  }
+  function saveQuoteCard() {
+    const cv = $('#quoteCanvas');
+    if (!cv || !cv.width) { toast('图片还没画好'); return; }
+    /* 按钮写的是「保存图片」就只保存。桌面 Chrome 也有 navigator.share，
+       走它反而弹一个系统分享面板，跟按钮的意思对不上，还容易被拦。 */
+    const name = ('墨卷书摘-' + (ui.quoteBook || '') + (ui.quoteCh ? '-' + ui.quoteCh : '') + '.png')
+      .replace(/[\\/:*?"<>|\s]+/g, '-').slice(0, 80);
+    const done = (blob) => {
+      if (!blob) { toast('生成图片失败'); return; }
+      downloadBlob(blob, name);
+    };
+    if (cv.toBlob) cv.toBlob(done, 'image/png');
+    else toast('这个浏览器存不了图片');
+  }
+  function downloadBlob(blob, name) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    toast('书摘图已存下');
+  }
+
   function bookKey() {
     return {
       id: readerRoot.dataset.currentBook,
@@ -6727,7 +6867,7 @@ MJ.sources.register({
      键盘 Tab 几下就跑到后面的书卡上了，读屏也会把整页再念一遍。
      这里按「有没有弹窗」统一给主干设 inert，弹窗一关就还回去。
      弹窗是 append / remove 的，用 body 的 childList 观察最省事，不必每处开关都改。 */
-  const MODAL_SELS = ['#shortcutHelp', '#dayDetail', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
+  const MODAL_SELS = ['#shortcutHelp', '#dayDetail', '#quoteCard', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
   let modalWasOpen = false;
   function findOpenModal() {
     for (let i = 0; i < MODAL_SELS.length; i++) {
@@ -8552,6 +8692,33 @@ MJ.sources.register({
       case 'open-panel': openPanel(val); break;
       case 'open-notes': openPanel('notes'); break;
       case 'hl-save': saveHl(''); break;
+      case 'hl-quote': {
+        if (!hlDraft) break;
+        const qb = getBook(hlDraft.bid);
+        const qch = qb ? ((chapterList(qb)[hlDraft.ch - 1] || {}).title || '') : '';
+        const body = hlDraft.parts && hlDraft.parts.length
+          ? hlDraft.parts.map((p) => p.text).join('\n') : hlDraft.text;
+        hideHlPop();
+        openQuoteCard(body, qb ? qb.title : '', qch);
+        break;
+      }
+      case 'ann-quote': {
+        const qb = getBook(readerRoot.dataset.currentBook);
+        if (!qb) break;
+        const item = annotationList(qb.id)[Number(val)];
+        if (!item) break;
+        const qch = (chapterList(qb)[item.ch - 1] || {}).title || '';
+        /* 只排原文：批注是自己的话，跟书里的字混在一张图上会读成引文 */
+        openQuoteCard(item.text, qb.title, qch);
+        break;
+      }
+      case 'quote-theme': {
+        ui.quoteTheme = ui.quoteTheme === 'night' ? 'day' : 'night';
+        paintQuoteCard($('#quoteCanvas'));
+        break;
+      }
+      case 'quote-save': saveQuoteCard(); break;
+      case 'quote-close': closeQuoteCard(); break;
       case 'hl-color': {
         ui.hlColor = val === 'jade' || val === 'gold' ? val : 'red';
         $$('#hlColors .hl-dot').forEach((b) => b.classList.toggle('active', b.dataset.val === ui.hlColor));
@@ -8902,6 +9069,7 @@ MJ.sources.register({
     if (e.key === 'Escape') {
       if ($('#shortcutHelp')) { closeShortcutHelp(); return; }
       if ($('#dayDetail')) { closeDayDetail(); return; }
+      if ($('#quoteCard')) { closeQuoteCard(); return; }
       /* append 到 body 的模态弹层优先关：它们开着时主干是 inert，键盘用户出不去。
          放在搜索框清空之前，否则焦点恰好在藏卷搜索框时会只清词、面板还留着。 */
       if ($('#shelfActions')) { closeShelfActions(); return; }
