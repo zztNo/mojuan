@@ -631,6 +631,9 @@
     readLog: {},
     /* 阅读事件流：每次翻章记一条 {t, id, ch}，用于时间轴。最多留 500 条。 */
     readEvents: [],
+    /* 读速样本：{[id]: {sec, n}}，n 为「读完/离开某章」的次数，sec 为累计秒数。
+       只用于估算「还剩多久读完」，不参与任何展示性的统计。 */
+    pace: {},
     dailyGoal: 30,
     viewMode: 'grid', density: 'cozy',
     added: {},
@@ -725,6 +728,7 @@
         webdav: Object.assign({}, DEFAULTS.webdav, (raw || {}).webdav || {}),
         proxyUrl: String((raw || {}).proxyUrl || ''),
         readLog: Object.assign({}, DEFAULTS.readLog, (raw || {}).readLog || {}),
+        pace: Object.assign({}, DEFAULTS.pace, (raw || {}).pace || {}),
         readEvents: Array.isArray((raw || {}).readEvents) ? raw.readEvents.slice(-500) : []
       });
     } catch (e) { return structuredClone(DEFAULTS); }
@@ -3086,19 +3090,73 @@ MJ.sources.register({
     return html;
   }
 
-  /* 剩余读时估算：按剩余字数 ÷ 400 字每分（中文默读的常见速度）。
-     字数取卷的 words 字段；没打开过的卷不显示，免得一开目录就是「还剩 40 小时」。 */
-  function readEta(b, total, cur, pr) {
-    const m = String((b && b.words) || '').match(/([\d.]+)\s*(万|千)?/);
-    if (!m || !pr || !pr.ch) return '';
-    const chars = Math.round(Number(m[1]) * (m[2] === '万' ? 10000 : m[2] === '千' ? 1000 : 1));
-    if (!chars) return '';
-    const prog = ((Math.max(1, Number(pr.ch) || 1) - 1) + Math.max(0, Math.min(1, Number(pr.pct) || 0))) / Math.max(1, total);
-    const min = Math.round(chars * Math.max(0, 1 - prog) / 400);
-    if (min < 1) return '';
+  /* ---------- 读速校准：把「还剩多久读完」从固定 400 字/分换成你自己的实测 ----------
+     做法很朴素：记下「在某一章停留了多久」，离开这一章时记一个样本。剩下的章数 ×
+     这卷平均每章用时，就是还要读多久。不按字数算，是因为各卷章长差得太远（诗经一章
+     三百字，长篇小说一章五六千字），按字数折算反而更不准。
+     样本只收 20 秒到 30 分钟之间的停留：翻两页就走的、开着页面去吃饭的都不算。 */
+  const PACE_MIN_SEC = 20;
+  const PACE_MAX_SEC = 1800;
+  function recordPace(id, sec) {
+    if (!id || !(sec >= PACE_MIN_SEC && sec <= PACE_MAX_SEC)) return;
+    const p = state.pace[id] || (state.pace[id] = { sec: 0, n: 0 });
+    p.sec += sec;
+    p.n += 1;
+    /* 样本留太多没意义，比例不变地减半，够算平均就行 */
+    if (p.n > 400) { p.sec /= 2; p.n = Math.round(p.n / 2); }
+  }
+  /* 这卷的平均每章用时；样本太少就不下结论，宁可回去用字数估 */
+  function paceOf(b) {
+    const p = (state.pace || {})[b && b.id];
+    if (!p || !(p.n >= 2) || !(p.sec >= 90)) return null;
+    const avg = p.sec / p.n;
+    if (!(avg >= 8 && avg <= 3600)) return null;
+    return { avg, n: p.n };
+  }
+  /* 全架汇总，用于「读墨记」里报一句读速 */
+  function globalPace() {
+    let sec = 0, n = 0;
+    Object.keys(state.pace || {}).forEach((k) => {
+      const p = state.pace[k];
+      if (p && p.sec > 0 && p.n > 0) { sec += p.sec; n += p.n; }
+    });
+    if (!n || sec < 90) return null;
+    return { avg: sec / n, n, sec };
+  }
+  function spanText(min) {
     const h = Math.floor(min / 60), mm = min % 60;
-    const span = h ? h + ' 小时' + (mm ? ' ' + mm + ' 分' : '') : mm + ' 分钟';
-    return '还剩 ' + Math.max(0, total - cur + 1) + ' 章 · 约 ' + span;
+    return h ? h + ' 小时' + (mm ? ' ' + mm + ' 分' : '') : Math.max(1, mm) + ' 分钟';
+  }
+  /* 每章用时常常不到一分钟（短章、诗），按分钟取整会全部显示成「1 分钟」 */
+  function paceLabel(avgSec) {
+    const s = Math.round(Number(avgSec) || 0);
+    if (s < 60) return Math.max(1, s) + ' 秒';
+    return spanText(Math.round(s / 60));
+  }
+
+  /* 剩余读时估算。有实测样本就按实测，没有就退回 400 字/分（中文默读的常见速度）。
+     字数取卷的 words 字段；没打开过的卷不显示，免得一开目录就是「还剩 40 小时」。
+     返回 null 或 {text, basis: 'pace'|'words', avg, n}。 */
+  function readEta(b, total, cur, pr) {
+    if (!pr || !pr.ch) return null;
+    /* 当前章按已读比例扣掉一截，翻到章末时不会多算整整一章 */
+    const inner = Math.max(0, Math.min(1, Number(pr.pct) || 0));
+    const remain = Math.max(0, total - cur + 1) - inner;
+    if (!(remain > 0.05)) return null;
+    const left = Math.max(0, total - cur + 1);
+    const pace = paceOf(b);
+    if (pace) {
+      const min = Math.max(1, Math.round(remain * pace.avg / 60));
+      return { text: '还剩 ' + left + ' 章 · 约 ' + spanText(min), basis: 'pace', avg: pace.avg, n: pace.n };
+    }
+    const m = String((b && b.words) || '').match(/([\d.]+)\s*(万|千)?/);
+    if (!m) return null;
+    const chars = Math.round(Number(m[1]) * (m[2] === '万' ? 10000 : m[2] === '千' ? 1000 : 1));
+    if (!chars) return null;
+    const prog = ((Math.max(1, Number(pr.ch) || 1) - 1) + inner) / Math.max(1, total);
+    const min = Math.round(chars * Math.max(0, 1 - prog) / 400);
+    if (min < 1) return null;
+    return { text: '还剩 ' + left + ' 章 · 约 ' + spanText(min), basis: 'words', avg: 0, n: 0 };
   }
 
   function readLogHtml() {
@@ -3130,6 +3188,15 @@ MJ.sources.register({
         <div class="rl-bars">${days.map((d) => `<div class="rl-col" title="${d.key} · ${d.min} 分钟">
           <div class="rl-bar-wrap"><div class="rl-bar ${d.key === today() ? 'today' : ''}" style="height:${Math.max(3, Math.min(100, d.min / max * 100))}%"></div></div>
           <span>${d.label}</span></div>`).join('')}</div>
+        ${(function paceRow() {
+          const gp = globalPace();
+          if (!gp) return '';
+          return `<div class="rl-pace">
+            <span>${icon('clock', 'ic-sm')}读速 · 平均每章 ${paceLabel(gp.avg)}</span>
+            <small>${gp.n} 次样本 · 用于估算「还剩多久」</small>
+            <button class="btn btn-ghost btn-sm" data-action="reset-pace">重算</button>
+          </div>`;
+        })()}
       </div></div>`;
   }
 
@@ -6620,9 +6687,9 @@ MJ.sources.register({
     state.readLog[d] = (state.readLog[d] || 0) + sec;
     readerSession.start = now;
   }
-  function startReadClock(id) {
+  function startReadClock(id, ch) {
     stopReadClock();
-    if (!readerSession || readerSession.book !== id) readerSession = { book: id, start: Date.now() };
+    if (!readerSession || readerSession.book !== id) readerSession = { book: id, ch: ch || 1, start: Date.now(), chStart: Date.now() };
     /* 每分钟落一次盘：中途关掉标签页也不会把这段阅读时长丢掉 */
     readTimer = setInterval(() => {
       if (!readerSession || !$('#reader')) { stopReadClock(); return; }
@@ -6630,10 +6697,21 @@ MJ.sources.register({
       save();
     }, 60000);
   }
+  /* 把「在这一章停留了多久」结算成一个读速样本，并把计时起点拨到现在。
+     换章、关卷、切到后台都走它，这样在后台待着的时间不会被算进阅读。 */
+  function markVisit(now) {
+    if (!readerSession) return;
+    const from = readerSession.chStart || readerSession.start;
+    /* 听书走的是同一个计时器，但「听一章」和「读一章」的时长完全不是一回事，
+       混进样本会把读速拉得很慢。听的时候只拨计时起点，不记样本。 */
+    if (!listen.active) recordPace(readerSession.book, Math.max(0, (now - from) / 1000));
+    readerSession.chStart = now;
+  }
   function settleSession() {
     stopReadClock();
     if (!readerSession) return;
     accrueReadTime(Date.now());
+    markVisit(Date.now());
     readerSession = null; save();
   }
   /* 切到别的标签页 / 手机锁屏时停表，否则读墨记会被凭空灌满时间。
@@ -6642,15 +6720,18 @@ MJ.sources.register({
     if (!readerSession) return;
     if (document.hidden) {
       accrueReadTime(Date.now());
+      /* 这一章的停留先结算掉，否则切出去放着的那几个小时会被算成「读得很慢」 */
+      markVisit(Date.now());
       commitScrollProbe();
       flushSave();
       stopReadClock();
     } else if ($('#reader')) {
       startReadClock(readerSession.book);
+      if (readerSession) readerSession.chStart = Date.now();
     }
   });
   window.addEventListener('pagehide', (e) => {
-    if (readerSession) { accrueReadTime(Date.now()); stopReadClock(); }
+    if (readerSession) { accrueReadTime(Date.now()); markVisit(Date.now()); stopReadClock(); }
     /* 关页/刷新前把最后一次翻页、滚动进度立即落盘，否则节流中的存档会丢 */
     commitScrollProbe();
     flushSave();
@@ -6794,7 +6875,14 @@ MJ.sources.register({
     if (cur.name === 'reader' && (cur.id !== id || Number(cur.ch) !== ch)) {
       try { history.replaceState(null, '', '#/reader/' + id + '/' + ch); } catch (e) { /* file:// 忽略 */ }
     }
-    if (!readerSession || readerSession.book !== id) { settleSession(); startReadClock(id); }
+    /* 换章：先把在上一章停留的时长结算成读速样本，再开始给新的一章计时。
+       结算完立刻排一次落盘——样本只在内存里的话，这时候关页就白记了。 */
+    if (readerSession && readerSession.book === id && readerSession.ch !== ch) {
+      markVisit(Date.now());
+      readerSession.ch = ch;
+      scheduleSave();
+    }
+    if (!readerSession || readerSession.book !== id) { settleSession(); startReadClock(id, ch); }
     /* 换章 / 换卷前把上一章那次的滚动读数结算掉，再清空：
        否则留在 ui 里的旧读数会在关页时把新章的进度写成旧位置 */
     commitScrollProbe();
@@ -7049,7 +7137,9 @@ MJ.sources.register({
       const notedN = Object.keys(noteMap).length;
       const eta = readEta(b, chs.length, cur, resume);
       const content = kind === 'catalog'
-        ? `${resumeHtml}${eta ? `<div class="cat-eta">${icon('clock', 'ic-sm')}${esc(eta)}</div>` : ''}${(() => {
+        ? `${resumeHtml}${eta ? `<div class="cat-eta${eta.basis === 'pace' ? ' cat-eta-pace' : ''}" title="${eta.basis === 'pace'
+          ? '按你读这卷的实际速度估算：平均每章约 ' + paceLabel(eta.avg) + '（' + eta.n + ' 次样本）'
+          : '按每分钟 400 字估算；读上两章之后会改成按你的实际速度算'}">${icon('clock', 'ic-sm')}<span>${esc(eta.text)}</span>${eta.basis === 'pace' ? '<i class="eta-cal">实测</i>' : ''}</div>` : ''}${(() => {
           const off = b.local ? null : offlineInfo(b.id);
           return off ? `<div class="cat-eta cat-off">${icon('book', 'ic-sm')}已存本机 ${off.done}/${off.total} 章${off.failed ? ' · ' + off.failed + ' 章待补' : ' · 断网可读'}</div>` : '';
         })()}<div class="cat-search${ui.catRegex ? ' re-on' : ''}">${icon('search', 'ic-sm')}<input id="catalogSearch" placeholder="${ui.catRegex ? '正则匹配章名，如 第\\d+章|楔子' : '搜章节名，或直接输入第几章'}" autocomplete="off"><button class="cat-re-btn${ui.catRegex ? ' active' : ''}" data-action="toggle-cat-regex" title="按正则匹配章名" aria-pressed="${ui.catRegex ? 'true' : 'false'}">.*</button></div>
@@ -8878,6 +8968,14 @@ MJ.sources.register({
         break;
       }
       case 'export-annotations': exportAnnotations(true); break;
+      case 'reset-pace': {
+        /* 换设备、读速变了（换字体/换屏）、或者样本被一次误开的页面带偏了，重来一遍 */
+        state.pace = {};
+        save();
+        toast('读速样本已清空，之后先按 400 字/分估，读两章再校准');
+        render();
+        break;
+      }
       case 'set-note-color': {
         ui.noteColor = val === 'jade' || val === 'gold' || val === 'red' ? val : '';
         $$('.note-color-row .chip').forEach((b) => b.classList.toggle('active', (b.dataset.val || '') === ui.noteColor));

@@ -815,6 +815,15 @@ button.hm-cell:focus-visible { outline: 2px solid var(--cinnabar); outline-offse
 .rl-bar { position: relative; z-index: 1; width: 62%; max-width: 28px; min-height: 3px; border-radius: 5px 5px 2px 2px; background: color-mix(in srgb, var(--jade) 55%, transparent); transition: height .3s; }
 .rl-bar.today { background: var(--cinnabar); }
 .rl-col span { font-family: var(--font-ui); font-size: 10.5px; color: var(--ink-3); }
+/* 读速一行：贴在七根柱子的下方，跟柱图之间有一道细分隔 */
+.rl-pace {
+  display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+  margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--paper-3);
+  font-family: var(--font-ui); font-size: 12px; color: var(--ink-2);
+}
+.rl-pace .ic { width: 12px; height: 12px; color: var(--ink-3); }
+.rl-pace small { font-size: 11px; color: var(--ink-3); }
+.rl-pace .btn { margin-left: auto; }
 @media (max-width: 767px) {
   .read-log { padding: 14px; }
   .rl-top { font-size: 12.5px; }
@@ -845,6 +854,13 @@ button.hm-cell:focus-visible { outline: 2px solid var(--cinnabar); outline-offse
 }
 .cat-eta .ic { width: 12px; height: 12px; }
 .cat-eta.cat-off { color: var(--cinnabar); opacity: .9; margin: 1px 0 10px 2px; }
+/* 按实测读速算出来的估算：后面跟一枚小印，跟「按字数估」区分开 */
+.cat-eta.cat-eta-pace { color: var(--ink-2); }
+.cat-eta .eta-cal {
+  font-style: normal; font-size: 9.5px; line-height: 1; letter-spacing: .06em;
+  padding: 2px 4px; border-radius: 3px; margin-left: 1px;
+  color: var(--cinnabar); border: 1px solid color-mix(in srgb, var(--cinnabar) 45%, transparent);
+}
 /* 离线缓存进度：切到别的页面也要看得见，所以挂在 body 上；压在底栏之上、吐司之下 */
 .cache-bar {
   position: fixed; left: 50%; bottom: calc(104px + env(safe-area-inset-bottom));
