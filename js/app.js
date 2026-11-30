@@ -3636,7 +3636,8 @@ MJ.sources.register({
         ${rows.length ? `<div class="yr-rows">${rows.map(([k, v]) =>
           `<div class="yr-row"><i>${esc(k)}</i><span>${esc(v)}</span></div>`).join('')}</div>` : ''}
         ${books}
-        <div class="yr-foot">按本机的读墨记录统计${st.evs.length >= 480 ? '；翻章只留最近 500 条，次数会偏少' : ''}，不上传任何数据。</div>`;
+        <div class="yr-foot">按本机的读墨记录统计${st.evs.length >= 480 ? '；翻章只留最近 500 条，次数会偏少' : ''}，不上传任何数据。</div>
+        <div class="yr-acts"><button class="btn btn-primary btn-sm" data-action="year-card">${icon('brush', 'ic-sm')} 存成图片</button></div>`;
     root.innerHTML = `<div class="sh-backdrop" data-action="close-year-report"></div>
       <div class="sh-card yr-card" role="dialog" aria-label="${esc(cur)} 年读墨回望">
         <div class="sh-head"><b>${esc(cur)} · 岁末回望</b>${nav}
@@ -3648,6 +3649,186 @@ MJ.sources.register({
   function closeYearReport() {
     const r = $('#yearReport');
     if (r) mjExitDo(r, 'mj-fade-out', () => r.remove());
+  }
+  /* 年报图：把岁末回望排成一张 1080 宽的图，跟书摘卡共用纸色与朱印。
+     整张 Canvas 手绘，不引图片库，断网与离线单文件都能存。 */
+  const YEAR_CARD_W = 1080;
+  function paintYearCard(canvas, year) {
+    if (!canvas) return;
+    const cur = String(year || ui.yearReport || new Date().getFullYear());
+    const st = yearStats(cur);
+    const night = ui.yearCardTheme === 'night';
+    const C = night
+      ? { bg: '#191716', ink: '#e9e2d4', sub: '#8c8478', line: 'rgba(233,226,212,.16)', seal: '#b8503f', bar: 'rgba(184,80,63,.46)' }
+      : { bg: '#f4ecdd', ink: '#2a2622', sub: '#8b8173', line: 'rgba(42,38,34,.14)', seal: '#a8382c', bar: 'rgba(168,56,44,.40)' };
+    const serif = '"Songti SC","SimSun","Noto Serif CJK SC",serif';
+    const W = YEAR_CARD_W, padX = 96;
+    const innerW = W - padX * 2;
+    const hh = Math.floor(st.sec / 3600), mm = Math.round((st.sec % 3600) / 60);
+    const rows = [];
+    if (st.evs.length) {
+      rows.push(['最常开卷', YEAR_SLOTS[st.topSlot][0] + ' · 占 ' + st.slotPct + '%']);
+      if (st.topByDay.length) {
+        const [d, n] = st.topByDay[0];
+        rows.push(['翻得最多的一天', Number(d.slice(5, 7)) + ' 月 ' + Number(d.slice(8, 10)) + ' 日 · ' + n + ' 次翻章']);
+      }
+    }
+    const books = st.topByBook;
+    /* 高度按内容预算出来再开画布：canvas 一旦画上去改尺寸就全白 */
+    const H = 150 + 130 + 150 + 170 + 300
+      + (rows.length ? rows.length * 62 + 14 : 0)
+      + (books.length ? 58 + books.length * 56 : 0)
+      + 230;
+    canvas.width = W; canvas.height = H;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = C.line; ctx.lineWidth = 2;
+    ctx.strokeRect(36, 36, W - 72, H - 72);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+
+    /* 抬头小字 + 年份 */
+    let y = 140;
+    ctx.fillStyle = C.sub; ctx.font = '26px ' + serif;
+    ctx.fillText('墨 卷 · 读 墨 年 报', padX, y);
+    y += 116;
+    ctx.fillStyle = C.seal; ctx.font = '88px ' + serif;
+    ctx.fillText(cur, padX, y);
+
+    /* 累计：大数字 + 单位 + 小注 */
+    y += 110;
+    const big = hh ? String(hh) : String(mm);
+    ctx.fillStyle = C.ink; ctx.font = '76px ' + serif;
+    ctx.fillText(big, padX, y);
+    const bw = ctx.measureText(big).width;
+    ctx.fillStyle = C.sub; ctx.font = '30px ' + serif;
+    ctx.fillText(hh ? ('小时' + (mm ? ' ' + mm + ' 分' : '')) : '分钟', padX + bw + 16, y);
+    ctx.font = '24px ' + serif;
+    ctx.fillText(st.sec ? '这一年累计读墨' : '这一年还没有翻开过', padX, y + 38);
+
+    /* 四格 */
+    y += 78;
+    const cells = [[st.days, '读过天数'], [st.best, '最长连读'], [st.evs.length, '翻章次数'], [books.length, '翻过的卷']];
+    const cw = innerW / 4;
+    ctx.strokeStyle = C.line; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(padX, y); ctx.lineTo(padX + innerW, y); ctx.stroke();
+    cells.forEach(([n, l], i) => {
+      const cx = padX + cw * i + cw / 2;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = C.ink; ctx.font = '52px ' + serif;
+      ctx.fillText(String(n), cx, y + 72);
+      ctx.fillStyle = C.sub; ctx.font = '22px ' + serif;
+      ctx.fillText(l, cx, y + 108);
+      if (i) {
+        ctx.strokeStyle = C.line;
+        ctx.beginPath(); ctx.moveTo(padX + cw * i, y + 26); ctx.lineTo(padX + cw * i, y + 118); ctx.stroke();
+      }
+    });
+    ctx.textAlign = 'left';
+    ctx.strokeStyle = C.line;
+    ctx.beginPath(); ctx.moveTo(padX, y + 140); ctx.lineTo(padX + innerW, y + 140); ctx.stroke();
+
+    /* 十二月柱 */
+    const baseY = y + 146 + 196;
+    const monthMax = Math.max(1, ...st.byMonth);
+    const gap = 12, barW = (innerW - gap * 11) / 12;
+    const monthNow = Number(cur) === new Date().getFullYear() ? new Date().getMonth() : -1;
+    st.byMonth.forEach((s, i) => {
+      const bx = padX + (barW + gap) * i;
+      const h = s > 0 ? Math.max(8, Math.round(s / monthMax * 180)) : 0;
+      if (h) {
+        ctx.fillStyle = i === monthNow ? C.seal : C.bar;
+        ctx.fillRect(bx, baseY - h, barW, h);
+      }
+      ctx.fillStyle = C.sub; ctx.font = '20px ' + serif; ctx.textAlign = 'center';
+      ctx.fillText(String(i + 1), bx + barW / 2, baseY + 30);
+      ctx.textAlign = 'left';
+    });
+    y = baseY + 62;
+
+    /* 两行摘要 + 卷排行 */
+    if (rows.length) {
+      y += 24;
+      rows.forEach(([k, v]) => {
+        ctx.fillStyle = C.sub; ctx.font = '26px ' + serif;
+        ctx.fillText(k, padX, y);
+        ctx.textAlign = 'right';
+        ctx.fillStyle = C.ink; ctx.font = '28px ' + serif;
+        ctx.fillText(quoteFit(ctx, v, innerW - 260), padX + innerW, y);
+        ctx.textAlign = 'left';
+        y += 62;
+      });
+    }
+    if (books.length) {
+      y += 26;
+      ctx.fillStyle = C.sub; ctx.font = '24px ' + serif;
+      ctx.fillText('今年翻得最多的几卷', padX, y);
+      y += 50;
+      books.forEach((r) => {
+        ctx.fillStyle = C.ink; ctx.font = '30px ' + serif;
+        ctx.fillText(quoteFit(ctx, '《' + r.b.title + '》', innerW - 120), padX, y);
+        ctx.textAlign = 'right';
+        ctx.fillStyle = C.sub; ctx.font = '24px ' + serif;
+        ctx.fillText(r.n + ' 章', padX + innerW, y);
+        ctx.textAlign = 'left';
+        y += 56;
+      });
+    }
+
+    /* 落款：短横线 + 朱印 + 一行小字 */
+    const yRule = H - 176;
+    ctx.strokeStyle = C.line; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(padX, yRule); ctx.lineTo(padX + 136, yRule); ctx.stroke();
+    const sealS = 88, sealY = yRule + 34;
+    ctx.fillStyle = C.seal; ctx.fillRect(padX, sealY, sealS, sealS);
+    ctx.fillStyle = night ? '#191716' : '#f6f0e4';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = '46px ' + serif;
+    ctx.fillText('墨', padX + sealS / 2, sealY + sealS / 2 + 2);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    const tx = padX + sealS + 34;
+    ctx.fillStyle = C.ink; ctx.font = '36px ' + serif;
+    ctx.fillText('墨卷', tx, sealY + 38);
+    ctx.fillStyle = C.sub; ctx.font = '26px ' + serif;
+    ctx.fillText(cur + ' 年读墨年报', tx, sealY + 78);
+  }
+  function openYearCard() {
+    const cur = String(ui.yearReport || yearList()[0] || new Date().getFullYear());
+    ui.yearCardTheme = state.settings.theme === 'night' ? 'night' : 'day';
+    let root = $('#yearCard');
+    if (!root) { root = document.createElement('div'); root.id = 'yearCard'; document.body.appendChild(root); }
+    mjExitCancel(root);
+    root.innerHTML = `<div class="sh-backdrop" data-action="year-card-close"></div>
+      <div class="sh-card qc-card" role="dialog" aria-label="${esc(cur)} 年读墨年报图">
+        <div class="sh-head"><b>年 报 图</b>
+          <button class="icon-btn" data-action="year-card-close" title="关闭">${icon('close', 'ic-sm')}</button></div>
+        <div class="sh-body">
+          <canvas id="yearCanvas" class="qc-canvas" role="img" aria-label="${esc(cur)} 年读墨年报"></canvas>
+          <div class="qc-acts">
+            <button class="btn btn-ghost btn-sm" data-action="year-card-theme">换纸色</button>
+            <button class="btn btn-primary btn-sm" data-action="year-card-save">保存图片</button>
+          </div>
+          <div class="qc-tip">存成 PNG 可以直接发出去；长按图片也能另存。</div>
+        </div>
+      </div>`;
+    syncModalInert();
+    paintYearCard($('#yearCanvas'), cur);
+  }
+  function closeYearCard() {
+    const r = $('#yearCard');
+    if (r) mjExitDo(r, 'mj-fade-out', () => r.remove());
+  }
+  function saveYearCard() {
+    const cv = $('#yearCanvas');
+    if (!cv || !cv.width) { toast('图片还没画好'); return; }
+    const cur = String(ui.yearReport || '');
+    const name = ('墨卷年报-' + cur + '.png').replace(/[\\/:*?"<>|\s]+/g, '-');
+    const done = (blob) => {
+      if (!blob) { toast('生成图片失败'); return; }
+      if (downloadBlob(name, blob)) toast('年报图已存下');
+      else toast('这个浏览器存不了图片');
+    };
+    if (cv.toBlob) cv.toBlob(done, 'image/png');
+    else toast('这个浏览器存不了图片');
   }
 
   /* 阅读记录时间轴：按天聚合读墨时长与翻章事件，展示最近有记录的 7 天。
@@ -5344,18 +5525,13 @@ MJ.sources.register({
       .replace(/[\\/:*?"<>|\s]+/g, '-').slice(0, 80);
     const done = (blob) => {
       if (!blob) { toast('生成图片失败'); return; }
-      downloadBlob(blob, name);
+      /* 用统一的 downloadBlob(name, blob)：曾经这里另有一份参数相反的副本，
+         把整卷导出 EPUB 的下载整个弄坏了，别再复制一份。 */
+      if (downloadBlob(name, blob)) toast('书摘图已存下');
+      else toast('这个浏览器存不了图片');
     };
     if (cv.toBlob) cv.toBlob(done, 'image/png');
     else toast('这个浏览器存不了图片');
-  }
-  function downloadBlob(blob, name) {
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url; a.download = name;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 4000);
-    toast('书摘图已存下');
   }
 
   function bookKey() {
@@ -7229,7 +7405,7 @@ MJ.sources.register({
      键盘 Tab 几下就跑到后面的书卡上了，读屏也会把整页再念一遍。
      这里按「有没有弹窗」统一给主干设 inert，弹窗一关就还回去。
      弹窗是 append / remove 的，用 body 的 childList 观察最省事，不必每处开关都改。 */
-  const MODAL_SELS = ['#shortcutHelp', '#dayDetail', '#yearReport', '#quoteCard', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
+  const MODAL_SELS = ['#shortcutHelp', '#dayDetail', '#yearReport', '#yearCard', '#quoteCard', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
   let modalWasOpen = false;
   function findOpenModal() {
     for (let i = 0; i < MODAL_SELS.length; i++) {
@@ -8368,6 +8544,13 @@ MJ.sources.register({
       case 'close-day-detail': closeDayDetail(); break;
       case 'open-year-report': openYearReport(val); break;
       case 'close-year-report': closeYearReport(); break;
+      case 'year-card': openYearCard(); break;
+      case 'year-card-close': closeYearCard(); break;
+      case 'year-card-save': saveYearCard(); break;
+      case 'year-card-theme':
+        ui.yearCardTheme = ui.yearCardTheme === 'night' ? 'day' : 'night';
+        paintYearCard($('#yearCanvas'), ui.yearReport);
+        break;
       case 'year-step': {
         const ys = yearList();
         const i = ys.indexOf(String(ui.yearReport || ys[0] || ''));
@@ -9452,6 +9635,7 @@ MJ.sources.register({
     if (e.key === 'Escape') {
       if ($('#shortcutHelp')) { closeShortcutHelp(); return; }
       if ($('#dayDetail')) { closeDayDetail(); return; }
+      if ($('#yearCard')) { closeYearCard(); return; }
       if ($('#yearReport')) { closeYearReport(); return; }
       if ($('#quoteCard')) { closeQuoteCard(); return; }
       /* append 到 body 的模态弹层优先关：它们开着时主干是 inert，键盘用户出不去。

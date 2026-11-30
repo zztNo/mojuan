@@ -572,6 +572,8 @@ button.hm-cell:focus-visible { outline: 2px solid var(--cinnabar); outline-offse
 @media (hover: none) { .dd-ch-go { opacity: .65; } }
 /* ---------- 岁末回望 ---------- */
 #yearReport { position: fixed; inset: 0; z-index: 300; display: flex; align-items: center; justify-content: center; }
+/* 年报图叠在年报之上，z-index 要比它高一层 */
+#yearCard { position: fixed; inset: 0; z-index: 320; display: flex; align-items: center; justify-content: center; }
 .yr-card { width: min(500px, calc(100vw - 32px)); }
 .yr-nav { display: flex; gap: 2px; margin-left: auto; margin-right: 4px; }
 .yr-nav .icon-btn[disabled] { opacity: .26; cursor: default; }
@@ -602,6 +604,7 @@ button.hm-cell:focus-visible { outline: 2px solid var(--cinnabar); outline-offse
 .yr-book-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-serif); }
 .yr-book-n { flex: none; font-size: 11px; color: var(--ink-3); }
 .yr-foot { margin-top: 16px; font-size: 10.5px; line-height: 1.7; color: var(--ink-3); }
+.yr-acts { margin-top: 16px; display: flex; justify-content: flex-end; }
 .yr-empty { padding: 34px 10px 38px; text-align: center; font-size: 13px; line-height: 1.9; color: var(--ink-3); }
 .yr-empty .ic { width: 26px; height: 26px; opacity: .45; }
 .yr-empty p { margin-top: 8px; }

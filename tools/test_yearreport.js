@@ -167,6 +167,59 @@ const seed = () => {
   await p.waitForTimeout(400);
   ok('Y25 Esc 关闭弹层', await p.evaluate(() => !document.querySelector('#yearReport')), '');
 
+  console.log('\n[七] 存成年报图');
+  await p.click('[data-action="open-year-report"]');
+  await p.waitForSelector('#yearReport .yr-card');
+  await p.waitForTimeout(250);
+  const hasBtn = await p.evaluate(() => !!document.querySelector('.yr-acts [data-action="year-card"]'));
+  ok('Z0 年报底部有「存成图片」', hasBtn, String(hasBtn));
+  await p.click('.yr-acts [data-action="year-card"]');
+  await p.waitForSelector('#yearCard #yearCanvas');
+  await p.waitForTimeout(300);
+  const card = await p.evaluate(() => {
+    const cv = document.querySelector('#yearCanvas');
+    const g = cv.getContext('2d');
+    const corner = Array.from(g.getImageData(6, 6, 1, 1).data).slice(0, 3);
+    const d = g.getImageData(0, 0, cv.width, cv.height).data;
+    let seal = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      if (Math.abs(d[i] - 168) < 14 && Math.abs(d[i + 1] - 56) < 16 && Math.abs(d[i + 2] - 44) < 16) seal++;
+    }
+    return { w: cv.width, h: cv.height, corner, seal, label: document.querySelector('#yearCard .sh-head b').textContent.trim() };
+  });
+  ok('Z1 图宽 1080（与书摘卡同宽）', card.w === 1080, String(card.w));
+  ok('Z2 高度随内容（≥1200）', card.h >= 1200, String(card.h));
+  ok('Z3 白纸底 #f4ecdd', Math.abs(card.corner[0] - 244) < 6 && Math.abs(card.corner[1] - 236) < 6 && Math.abs(card.corner[2] - 221) < 8,
+    JSON.stringify(card.corner));
+  ok('Z4 年份与朱印用纯朱砂画出来了', card.seal > 3000, String(card.seal));
+  ok('Z5 弹层抬头是「年 报 图」', /年\s*报\s*图/.test(card.label), card.label);
+
+  const [dl] = await Promise.all([
+    p.waitForEvent('download', { timeout: 8000 }).catch(() => null),
+    p.click('[data-action="year-card-save"]')
+  ]);
+  ok('Z6 保存能下载 PNG，文件名叫「墨卷年报-年份」',
+    !!dl && /^墨卷年报-\d{4}\.png$/.test(dl.suggestedFilename()),
+    dl ? dl.suggestedFilename() : 'no download');
+
+  await p.click('[data-action="year-card-theme"]');
+  await p.waitForTimeout(300);
+  const dark = await p.evaluate(() => Array.from(
+    document.querySelector('#yearCanvas').getContext('2d').getImageData(6, 6, 1, 1).data).slice(0, 3));
+  ok('Z7 换纸色到夜墨（底色 #191716）', Math.abs(dark[0] - 25) < 6 && Math.abs(dark[1] - 23) < 6 && Math.abs(dark[2] - 22) < 6,
+    JSON.stringify(dark));
+
+  await p.keyboard.press('Escape');
+  await p.waitForTimeout(350);
+  const afterOne = await p.evaluate(() => ({
+    card: !!document.querySelector('#yearCard'),
+    report: !!document.querySelector('#yearReport')
+  }));
+  ok('Z8 Esc 只关掉年报图，年报本身还在', !afterOne.card && afterOne.report, JSON.stringify(afterOne));
+  await p.keyboard.press('Escape');
+  await p.waitForTimeout(350);
+  ok('Z9 再按 Esc 关掉年报', await p.evaluate(() => !document.querySelector('#yearReport')), '');
+
   ok('Y26 全程没有脚本报错', errs.length === 0, errs.slice(0, 3).join(' | '));
 
   console.log('\n结果：' + pass + ' 通过 / ' + fail + ' 失败');
