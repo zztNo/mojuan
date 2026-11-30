@@ -484,7 +484,10 @@ img, svg { display: block; }
 .setting-row .ic { color: var(--cinnabar); }
 .setting-row .st { flex: 1; font-size: 13.5px; }
 .setting-row .st small { display: block; color: var(--ink-3); font-size: 11px; }
-/* 本地卷一行里有「分章 / 导出 / 删除」三个按钮：卷名再长也别把元信息挤成三行 */
+/* 本地卷一行里有「分章 / 墨卷包 / EPUB / 删除」：窄屏下一行放不下，
+   按钮整体换到第二行右对齐，卷名与元信息保住一整行的宽度 */
+#localList .setting-row.local-row { flex-wrap: wrap; row-gap: 9px; }
+#localList .local-acts { flex: 0 0 100%; display: flex; gap: 7px; justify-content: flex-end; }
 #localList .setting-row .st { min-width: 0; }
 #localList .setting-row .st small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #localList .setting-row .btn { flex: none; }

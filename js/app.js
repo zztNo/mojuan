@@ -1151,6 +1151,58 @@ MJ.sources.register({
       : '导出失败，请检查下载权限');
   }
 
+  /* 一整卷 -> 标准 EPUB3。本地卷走本机副本，内置卷走同步源，
+     在线书源只用已经取回来的章节——没取到的部分明确说清楚，不假装整本。
+     正文套用当前净化规则与简繁设置，导出的书和这里读到的一个样。 */
+  async function exportEpub(id) {
+    const b = getBook(id);
+    if (!b) return;
+    if (!window.MJ || !MJ.epub) { toast('导出模块没载入，请刷新页面后重试'); return; }
+    if (b.kind === 'comic') { toast('漫画卷没有文字版，不能导出 EPUB'); return; }
+    let rec = contentCache[id];
+    if (b.local && (!rec || !rec.chapters)) {
+      try { rec = await loadContent(id); } catch (e) { rec = null; }
+    }
+    if (b.local && (!rec || !rec.chapters || !rec.chapters.length)) {
+      toast('这一卷的正文不在本机，无法导出'); return;
+    }
+    const titles = chapterList(b);
+    const chapters = [];
+    let empty = 0;
+    for (let i = 0; i < titles.length; i++) {
+      let raw;
+      if (b.local) {
+        const c = rec.chapters[i] || {};
+        raw = Array.isArray(c.paras) ? c.paras : [];
+      } else {
+        raw = paragraphs(b, i) || [];
+      }
+      /* paragraphs() 取不到正文时会塞一句提示，别把它当正文印进书里 */
+      const paras = cleanParagraphs(raw, b)
+        .map((p) => String(p || '').trim())
+        .filter((p) => p && p.indexOf('本章内容未能读取') !== 0 && p.indexOf('这一章暂未取到') !== 0);
+      if (!paras.length) { empty += 1; continue; }
+      chapters.push({ title: titles[i] || ('第 ' + (i + 1) + ' 章'), paras });
+    }
+    if (!chapters.length) { toast('这一卷没有可导出的正文'); return; }
+    let blob;
+    try {
+      blob = MJ.epub.build({
+        title: b.title, author: b.author || '', desc: b.desc || '',
+        chapters, cover: (state.covers[id] || {}).image || ''
+      });
+    } catch (e) {
+      toast('打包失败：' + ((e && e.message) || '内容异常'));
+      return;
+    }
+    const base = String(b.title || '墨卷').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40) || '墨卷';
+    const ok = downloadBlob(base + '.epub', blob);
+    toast(ok
+      ? '已导出《' + b.title + '》EPUB · ' + chapters.length + ' 章'
+        + (empty ? '（' + empty + ' 章还没取到正文，已跳过）' : '')
+      : '导出失败，请检查浏览器下载权限');
+  }
+
   /* 解析墨卷包：任何字段都当作不可信输入，逐项裁剪，坏章直接丢 */
   function parseVolumePack(data) {
     if (!data || data.app !== VOLUME_APP) return null;
@@ -1698,6 +1750,16 @@ MJ.sources.register({
     try {
       const list = Array.isArray(parts) ? parts : ['\ufeff' + parts];
       const url = URL.createObjectURL(new Blob(list, { type: 'text/plain;charset=utf-8' }));
+      const a = document.createElement('a');
+      a.href = url; a.download = name;
+      document.body.appendChild(a); a.click();
+      setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 1000);
+      return true;
+    } catch (e) { return false; }
+  }
+  function downloadBlob(name, blob) {
+    try {
+      const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url; a.download = name;
       document.body.appendChild(a); a.click();
@@ -2939,15 +3001,18 @@ MJ.sources.register({
     if (state.localBooks.length) {
       html += `<div class="section" id="localList">${sectionHead('本地卷册 · ' + state.localBooks.length, '', '')}
         <div class="setting-list">
-          ${state.localBooks.map((b) => `<div class="setting-row">
+          ${state.localBooks.map((b) => `<div class="setting-row local-row">
             <div class="local-thumb" style="background:${b.color}">${esc(b.seal)}</div>
             <div class="st" style="cursor:pointer" data-action="open-book" data-id="${b.id}">《${esc(b.title)}》<small>${b.chapters.length} 章 · ${esc(b.words || '')} · ${esc(b.author || '')}</small></div>
+            <div class="local-acts">
             ${b.kind === 'comic' ? '' : `<button class="btn btn-ghost btn-sm" data-action="rechapter-open" data-id="${b.id}" title="章节没认出来时可以重新切分">分章</button>`}
-            <button class="btn btn-ghost btn-sm" data-action="export-volume" data-id="${b.id}" title="导出成墨卷包，可换设备导入">导出</button>
+            <button class="btn btn-ghost btn-sm" data-action="export-volume" data-id="${b.id}" title="导出成墨卷包，可换设备导入">墨卷包</button>
+            ${b.kind === 'comic' ? '' : `<button class="btn btn-ghost btn-sm" data-action="export-epub" data-id="${b.id}" title="导出成 EPUB，可在手机阅读器或 Kindle 里读">EPUB</button>`}
             <button class="btn btn-ghost btn-sm btn-danger" data-action="delete-local" data-id="${b.id}">删除</button>
+            </div>
           </div>`).join('')}
         </div>
-        <div class="muted" style="font-size:11.5px;margin-top:10px;line-height:1.8">正文保存在本设备的浏览器数据库中，不会上传；换设备或清理浏览器数据会丢失，请保留原文件。点「导出」可存成一份墨卷包（.mjz），连同正文、漫画图与笔记，换设备时导入即可。</div>
+        <div class="muted" style="font-size:11.5px;margin-top:10px;line-height:1.8">正文保存在本设备的浏览器数据库中，不会上传；换设备或清理浏览器数据会丢失，请保留原文件。点「墨卷包」可把这卷连同正文、漫画图与笔记打包带走，换设备导入即可；点「EPUB」导出一份标准电子书，手机阅读器与 Kindle 都能打开。</div>
       </div>`;
     }
     const bmAll = [];
@@ -6343,6 +6408,7 @@ MJ.sources.register({
         <div class="rs-row rate-inline"><label>朗读</label>${rateSliderHtml(state.settings.rate, '语速 · 按住圆点拖动')}</div>
         <div class="rs-row"><label>存档</label><div class="rs-pills">
           <button class="rs-pill" data-action="export-chapter">导出本章 TXT</button>
+          <button class="rs-pill" data-action="export-epub-book">整卷 EPUB</button>
         </div></div>
       </div>`;
     } else if (kind === 'notes') {
@@ -6993,6 +7059,7 @@ MJ.sources.register({
         break;
       }
       case 'export-volume': exportVolume(id); break;
+      case 'export-epub': exportEpub(id); break;
       case 'delete-local': deleteLocalBook(id); break;
       case 'edit-local': openMetaEditor(id); break;
       case 'rechapter-open': openRechapter(id); break;
@@ -7691,8 +7758,14 @@ MJ.sources.register({
         toast(downloadText((safe || '墨卷-' + ch) + '.txt', text) ? '本章已导出为 TXT' : '导出失败，请检查浏览器下载权限');
         break;
       }
-      case 'reader-settings': openPanel('settings'); break;
-      case 'panel-close': closePanel(); break;
+      case 'export-epub-book': {
+        const b = getBook(readerRoot.dataset.currentBook);
+        if (!b) break;
+        closePanel();
+        exportEpub(b.id);
+        break;
+      }
+      case 'reader-settings': openPanel('settings'); break;      case 'panel-close': closePanel(); break;
       case 'reader-search': openReaderSearch(); break;
       case 'search-close': closeReaderSearch(); break;
       case 'search-range': {
