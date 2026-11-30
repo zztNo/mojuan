@@ -852,6 +852,7 @@
     shelfFilter: 'all', shelfSort: 'recent', shelfVisibleIds: [], shelfSearch: '',
     noteSearch: '', noteBook: '', noteColor: '', hlColor: 'red', seekDragAt: 0, metaDraft: null,
     noteMulti: false, notePicked: new Set(), noteLimit: 200, paraGroup: 0,
+    sheetItems: [], sheetTheme: 'day',
     autoPage: false, autoPageMs: 6000,
     searchHits: [], searchIdx: -1, searchNavOn: false, searchBook: '',
     searchRange: 'all', searchRegex: false, searchErr: '',
@@ -4114,7 +4115,10 @@ MJ.sources.register({
           <span class="note-pick-count" id="notePickCount">已选 ${ui.notePicked.size} 条</span>
           <span class="note-multi-colors" title="给选中笔记改色">${[['red', '朱砂'], ['jade', '青竹'], ['gold', '泥金']].map(([k, l]) =>
             `<button class="hl-dot hl-${k}" data-action="note-bulk-color" data-val="${k}" title="改为${l}" aria-label="改为${l}"></button>`).join('')}</span>
-          <button class="btn btn-ghost btn-sm btn-danger" data-action="note-bulk-del">${icon('trash', 'ic-sm')} 删除</button>
+          <span class="nmb-acts">
+            <button class="btn btn-ghost btn-sm" data-action="note-quote-sheet" title="把勾中的几条合成一张长图">${icon('brush', 'ic-sm')} 书摘集</button>
+            <button class="btn btn-ghost btn-sm btn-danger" data-action="note-bulk-del">${icon('trash', 'ic-sm')} 删除</button>
+          </span>
         </div>` : ''}
         <div class="setting-list" id="noteList">
           ${(function noteRows() {
@@ -5751,7 +5755,8 @@ MJ.sources.register({
     ctx.beginPath(); ctx.moveTo(padX, yRule); ctx.lineTo(padX + 136, yRule); ctx.stroke();
     const sealX = padX, sealY = yRule + 34, sealS = 88;
     ctx.fillStyle = C.seal; ctx.fillRect(sealX, sealY, sealS, sealS);
-    ctx.fillStyle = night ? '#191716' : '#f6f0e4';
+    /* 印里的字用纸色：夜墨原来跟纸一样深，压在朱砂上只有 3:1，印心像块空方块 */
+    ctx.fillStyle = night ? '#f2ebdd' : '#f6f0e4';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.font = '46px ' + serif;
     ctx.fillText('墨', sealX + sealS / 2, sealY + sealS / 2 + 2);
@@ -5812,6 +5817,178 @@ MJ.sources.register({
     };
     if (cv.toBlob) cv.toBlob(done, 'image/png');
     else toast('这个浏览器存不了图片');
+  }
+
+  /* ---------- 书摘集：勾一批划线，合成一张长图 ----------
+     单张书摘卡一次只说一段话。攒了半本书的划线，想一起留给谁看，就得
+     一条条存、一条条发。这里把勾中的那几条排在同一张纸上：一条一段，各带
+     卷名章名，条与条之间只留白和一道短界，像抄在一册纸上的一叠摘记。 */
+  const QUOTE_SHEET_MAX = 12;
+  const QUOTE_SHEET_TEXT_MAX = 300;   /* 单条引文的上限，再长就成了整章截屏 */
+  /* 勾选顺序是手指点出来的顺序，印在纸上却该按书的顺序读下去：
+     同卷内按章、段排，不同卷之间按书名 */
+  function sheetItemsFromKeys(keys) {
+    const out = [];
+    (keys || []).forEach((k) => {
+      const [bid, idx] = splitNoteKey(k);
+      const a = annotationList(bid)[idx];
+      if (!a || !a.text) return;
+      const b = getBook(bid);
+      out.push({
+        text: a.text, note: a.note || '',
+        book: (b && b.title) || '墨卷', ch: a.ch || 1, pi: a.pi || 0, time: a.time || 0
+      });
+    });
+    out.sort((x, y) => (x.book === y.book ? 0 : (x.book < y.book ? -1 : 1))
+      || x.ch - y.ch || x.pi - y.pi);
+    return out;
+  }
+  function paintQuoteSheet(canvas, items) {
+    if (!canvas) return;
+    const list = items || [];
+    const night = ui.sheetTheme === 'night';
+    const C = night
+      ? { bg: '#191716', ink: '#e9e2d4', sub: '#8c8478', line: 'rgba(233,226,212,.16)', seal: '#b8503f' }
+      : { bg: '#f4ecdd', ink: '#2a2622', sub: '#8b8173', line: 'rgba(42,38,34,.14)', seal: '#a8382c' };
+    const W = QUOTE_W;
+    const serif = '"Songti SC","SimSun","Noto Serif CJK SC",serif';
+    const padX = 96;
+    const maxW = W - padX * 2;
+    const probe = document.createElement('canvas').getContext('2d');
+    /* 条数一多就缩字号：十几条都用 44px 的话，一张图长到手机上滚三屏还看不全 */
+    const bodyFs = list.length > 6 ? 30 : 34;
+    const bodyLh = Math.round(bodyFs * 1.86);
+    const noteFs = Math.max(21, bodyFs - 7);
+    const noteLh = Math.round(noteFs * 1.72);
+
+    /* 先把每条的排版量出来：画布尺寸一定就改不了，只能一次算准 */
+    const blocks = list.map((it) => {
+      let t = String(it.text || '').trim();
+      if (t.length > QUOTE_SHEET_TEXT_MAX) t = t.slice(0, QUOTE_SHEET_TEXT_MAX) + '…';
+      let nt = String(it.note || '').trim();
+      if (nt.length > 140) nt = nt.slice(0, 140) + '…';
+      probe.font = bodyFs + 'px ' + serif;
+      const lines = quoteWrap(probe, t, maxW);
+      probe.font = noteFs + 'px ' + serif;
+      const noteIndent = noteFs * 1.45;
+      const noteLines = nt ? quoteWrap(probe, nt, maxW - noteIndent) : [];
+      const h = (lines.length - 1) * bodyLh + bodyFs
+        + (noteLines.length ? 22 + (noteLines.length - 1) * noteLh + noteFs : 0)
+        + 42;   /* 落款那一行，与正文之间留一口气 */
+      return { it, lines, noteLines, noteIndent, h };
+    });
+    const headTop = 128, headH = 96;
+    const gap = 88;   /* 条与条只靠留白分隔：中间那道短横线看着像落款的下划线，反而零碎 */
+    const tailH = 236;
+    const bodyH = blocks.reduce((acc, b) => acc + b.h, 0) + Math.max(0, blocks.length - 1) * gap;
+    const H = Math.max(760, headTop + headH + bodyH + tailH);
+    canvas.width = W; canvas.height = H;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = C.line; ctx.lineWidth = 2;
+    ctx.strokeRect(36, 36, W - 72, H - 72);
+
+    /* 抬头：左边小字「墨 卷 · 书 摘」，右边一句条数，中间一道细线收住 */
+    ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
+    ctx.fillStyle = C.sub;
+    ctx.font = '27px ' + serif;
+    ctx.fillText('墨 卷 · 书 摘', padX, headTop);
+    ctx.textAlign = 'right';
+    ctx.font = '24px ' + serif;
+    ctx.fillText('共 ' + list.length + ' 条', W - padX, headTop);
+    ctx.textAlign = 'left';
+    ctx.strokeStyle = C.line; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(padX, headTop + 34); ctx.lineTo(W - padX, headTop + 34); ctx.stroke();
+
+    let y = headTop + headH;
+    blocks.forEach((b) => {
+      const lineH = (b.lines.length - 1) * bodyLh + bodyFs;
+      /* 引文左侧一道朱砂界行，与单张书摘卡同一处笔触 */
+      ctx.globalAlpha = night ? .5 : .32; ctx.fillStyle = C.seal;
+      ctx.fillRect(padX - 36, y + bodyFs * 0.16, 4, lineH * 0.92);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = C.ink; ctx.font = bodyFs + 'px ' + serif;
+      b.lines.forEach((ln, k) => ctx.fillText(ln, padX, y + k * bodyLh + bodyFs));
+      let ny = y + lineH;
+      if (b.noteLines.length) {
+        ny += 22;
+        ctx.fillStyle = C.sub; ctx.font = noteFs + 'px ' + serif;
+        ctx.fillText('按', padX, ny + noteFs);
+        b.noteLines.forEach((ln, k) => ctx.fillText(ln, padX + b.noteIndent, ny + k * noteLh + noteFs));
+      }
+      /* 落款：右对齐的一行小字，出处比引文轻一档 */
+      ctx.fillStyle = C.sub; ctx.font = '24px ' + serif;
+      ctx.textAlign = 'right';
+      const src = '——《' + (b.it.book || '墨卷') + '》' + (b.it.ch ? '· 第 ' + b.it.ch + ' 章' : '');
+      ctx.fillText(quoteFit(ctx, src, maxW), W - padX, y + b.h);
+      ctx.textAlign = 'left';
+      y += b.h + gap;
+    });
+
+    /* 尾：短横线 + 朱印 + 「墨卷」+ 一句条数与日期，跟上头收个口 */
+    const ty = y - gap + 46;
+    ctx.strokeStyle = C.line; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(padX, ty); ctx.lineTo(padX + 136, ty); ctx.stroke();
+    const sealX = padX, sealY = ty + 34, sealS = 88;
+    ctx.fillStyle = C.seal; ctx.fillRect(sealX, sealY, sealS, sealS);
+    /* 印里的字用纸色：夜墨原来跟纸一样深，压在朱砂上只有 3:1，印心像块空方块 */
+    ctx.fillStyle = night ? '#f2ebdd' : '#f6f0e4';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = '46px ' + serif;
+    ctx.fillText('墨', sealX + sealS / 2, sealY + sealS / 2 + 2);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    const tx = sealX + sealS + 34;
+    const tw = W - tx - padX;
+    ctx.fillStyle = C.ink; ctx.font = '36px ' + serif;
+    ctx.fillText('墨 卷', tx, sealY + 38);
+    ctx.fillStyle = C.sub; ctx.font = '24px ' + serif;
+    const d = new Date();
+    ctx.fillText(quoteFit(ctx, '共 ' + list.length + ' 条 · '
+      + d.getFullYear() + ' 年 ' + (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日', tw), tx, sealY + 76);
+  }
+  function openQuoteSheet(items) {
+    const list = (items || []).filter((x) => x && x.text);
+    if (!list.length) { toast('先勾选要收进书摘集的笔记'); return; }
+    if (list.length > QUOTE_SHEET_MAX) {
+      toast('一次最多 ' + QUOTE_SHEET_MAX + ' 条，先少勾几条');
+      return;
+    }
+    ui.sheetItems = list;
+    ui.sheetTheme = state.settings.theme === 'night' ? 'night' : 'day';
+    let root = $('#quoteSheet');
+    if (!root) { root = document.createElement('div'); root.id = 'quoteSheet'; document.body.appendChild(root); }
+    mjExitCancel(root);
+    root.innerHTML = `<div class="sh-backdrop" data-action="qs-close"></div>
+      <div class="sh-card qc-card qs-card" role="dialog" aria-label="书摘集">
+        <div class="sh-head"><b>书 摘 集 · ${list.length} 条</b>
+          <button class="icon-btn" data-action="qs-close" title="关闭">${icon('close', 'ic-sm')}</button></div>
+        <div class="sh-body">
+          <canvas id="sheetCanvas" class="qc-canvas qs-canvas" role="img"
+            aria-label="书摘集预览：${esc(list.slice(0, 3).map((x) => x.text.slice(0, 10)).join(' / '))} 等 ${list.length} 条"></canvas>
+          <div class="qc-acts">
+            <button class="btn btn-ghost btn-sm" data-action="qs-theme">换纸色</button>
+            <button class="btn btn-primary btn-sm" data-action="qs-save">保存图片</button>
+          </div>
+          <div class="qc-tip">一张长图，按书的顺序排，每条都带着卷名章名。存下来直接发出去就行，不用一张张传。</div>
+        </div>
+      </div>`;
+    syncModalInert();
+    paintQuoteSheet($('#sheetCanvas'), ui.sheetItems);
+  }
+  function closeQuoteSheet() {
+    const r = $('#quoteSheet');
+    if (r) mjExitDo(r, 'mj-fade-out', () => r.remove());
+  }
+  function saveQuoteSheet() {
+    const cv = $('#sheetCanvas');
+    if (!cv || !cv.width) { toast('图片还没画好'); return; }
+    const name = ('墨卷书摘集-' + today() + '.png').replace(/[\\/:*?"<>|\s]+/g, '-');
+    const n = (ui.sheetItems || []).length;
+    cv.toBlob((blob) => {
+      if (!blob) { toast('生成图片失败'); return; }
+      if (downloadBlob(name, blob)) toast('书摘集已存下 · ' + n + ' 条');
+      else toast('这个浏览器存不了图片');
+    }, 'image/png');
   }
 
   function bookKey() {
@@ -7826,7 +8003,7 @@ MJ.sources.register({
      键盘 Tab 几下就跑到后面的书卡上了，读屏也会把整页再念一遍。
      这里按「有没有弹窗」统一给主干设 inert，弹窗一关就还回去。
      弹窗是 append / remove 的，用 body 的 childList 观察最省事，不必每处开关都改。 */
-  const MODAL_SELS = ['#shortcutHelp', '#dayDetail', '#monthCal', '#yearReport', '#yearCard', '#quoteCard', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
+  const MODAL_SELS = ['#shortcutHelp', '#dayDetail', '#monthCal', '#yearReport', '#yearCard', '#quoteCard', '#quoteSheet', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
   let modalWasOpen = false;
   function findOpenModal() {
     for (let i = 0; i < MODAL_SELS.length; i++) {
@@ -9728,6 +9905,17 @@ MJ.sources.register({
         break;
       }
       case 'quote-save': saveQuoteCard(); break;
+      case 'note-quote-sheet': {
+        if (!ui.notePicked.size) { toast('先勾选要收进书摘集的笔记'); break; }
+        openQuoteSheet(sheetItemsFromKeys(Array.from(ui.notePicked)));
+        break;
+      }
+      case 'qs-save': saveQuoteSheet(); break;
+      case 'qs-theme':
+        ui.sheetTheme = ui.sheetTheme === 'night' ? 'day' : 'night';
+        paintQuoteSheet($('#sheetCanvas'), ui.sheetItems);
+        break;
+      case 'qs-close': closeQuoteSheet(); break;
       case 'quote-close': closeQuoteCard(); break;
       case 'hl-color': {
         ui.hlColor = val === 'jade' || val === 'gold' ? val : 'red';
@@ -10092,6 +10280,7 @@ MJ.sources.register({
       if ($('#monthCal')) { closeMonthCal(); return; }
       if ($('#yearCard')) { closeYearCard(); return; }
       if ($('#yearReport')) { closeYearReport(); return; }
+      if ($('#quoteSheet')) { closeQuoteSheet(); return; }
       if ($('#quoteCard')) { closeQuoteCard(); return; }
       /* append 到 body 的模态弹层优先关：它们开着时主干是 inert，键盘用户出不去。
          放在搜索框清空之前，否则焦点恰好在藏卷搜索框时会只清词、面板还留着。 */

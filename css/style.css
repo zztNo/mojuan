@@ -619,7 +619,7 @@ button.mc-day:focus-visible { outline: 2px solid var(--cinnabar); outline-offset
 .mc-hint { margin-top: 11px; font-size: 11px; color: var(--ink-3); letter-spacing: .02em; }
 .mc-hint:empty { display: none; }
 /* ---------- 年历当天明细 ---------- */
-#dayDetail, #quoteCard { position: fixed; inset: 0; z-index: 300; display: flex; align-items: center; justify-content: center; }
+#dayDetail, #quoteCard, #quoteSheet { position: fixed; inset: 0; z-index: 300; display: flex; align-items: center; justify-content: center; }
 .dd-card { width: min(460px, calc(100vw - 32px)); }
 .dd-sum { padding: 12px 0 4px; font-size: 12px; color: var(--ink-3); }
 .dd-sum b { font-family: var(--font-serif); font-size: 15px; color: var(--cinnabar); margin: 0 2px; }
@@ -1662,6 +1662,9 @@ body[data-theme="night"] .rank-tab.active { background: #333c3e; color: #e8a08d;
   background: var(--paper-3);
 }
 .qc-acts { display: flex; gap: 9px; justify-content: flex-end; margin-top: 14px; }
+/* 书摘集是长图，预览不能按原比例撑满卡片：限高、按固有比例缩放，卡片里滚动看 */
+.qs-card { width: min(500px, calc(100vw - 28px)); }
+.qs-canvas { width: auto !important; height: auto; max-width: 100%; max-height: 44vh; margin-left: auto; margin-right: auto; }
 .qc-acts .btn { flex: none; }
 .qc-tip { margin-top: 9px; font-size: 11px; color: var(--ink-3); line-height: 1.6; }
 /* ---------- 多色划线 ---------- */
@@ -1696,6 +1699,8 @@ body[data-theme="night"] .rank-tab.active { background: #333c3e; color: #e8a08d;
 }
 .note-pick-count { font-size: 12px; color: var(--ink-2); margin-right: auto; }
 .note-multi-colors { display: flex; align-items: center; gap: 6px; }
+/* 书摘集与删除是一对动作：窄屏放不下时一起挪到下一行，别把删除单独甩出去 */
+.nmb-acts { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .note-multi-colors .hl-dot { width: 16px; height: 16px; }
 .setting-row.note-multi { cursor: pointer; }
 .setting-row.note-multi .ann-item { pointer-events: none; }
