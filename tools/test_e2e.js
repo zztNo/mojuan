@@ -525,7 +525,7 @@ const TTS_MOCK = () => {
       label: document.getElementById('listenPlay').getAttribute('aria-label'),
       btn: document.getElementById('ltWhere').textContent
     }));
-    ok('这句念完就停，定时也归零', t2.label === '播放' && t2.btn === '听到哪 · 全书', JSON.stringify(t2));
+    ok('这句念完就停，定时也归零', t2.label === '播放' && t2.btn === '听到哪 · 本卷', JSON.stringify(t2));
     /* ② 暂停中的定时到点：不该留一个「定时 0 分」的幽灵按钮 */
     await p.evaluate(() => { window.__off = 0; });
     await p.click('[data-action="listen-panel"][data-val="where"]');
@@ -541,7 +541,7 @@ const TTS_MOCK = () => {
       label: document.getElementById('listenPlay').getAttribute('aria-label'),
       btn: document.getElementById('ltWhere').textContent
     }));
-    ok('暂停中到点不留幽灵定时（键还原成范围）', t3.btn === '听到哪 · 全书', t3.btn);
+    ok('暂停中到点不留幽灵定时（键还原成范围）', t3.btn === '听到哪 · 本卷', t3.btn);
     await p.close();
   }
 
@@ -904,7 +904,7 @@ const TTS_MOCK = () => {
     const stable = await p.evaluate(() => {
       const w = document.getElementById('ltWhere');
       const keys = [...document.querySelectorAll('.listen-tools button')];
-      const labels = ['听到哪 · 全书', '听到哪 · 15分', '听到哪 · 9分', '听到哪 · 59秒', '即将收卷'];
+      const labels = ['听到哪 · 本卷', '听到哪 · 15分', '听到哪 · 9分', '听到哪 · 59秒', '即将收卷'];
       const rows = labels.map((t) => {
         w.textContent = t;
         return keys.map((k) => Math.round(k.getBoundingClientRect().left)).join(',');

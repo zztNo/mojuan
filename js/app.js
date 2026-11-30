@@ -4980,6 +4980,11 @@ MJ.sources.register({
     /* 正在取回下一章：这期间不念、不跟随、不巡检，界面只说「在取」 */
     busy: false
   };
+  /* 朗读范围：本章 = 念完这一章停；本卷 = 接着念下一章；连卷 = 念完这卷按书架顺序接着下一卷。
+     旧版本只存 chapter / book，所以 book 的含义没变，只是显示名从「全书」改成了「本卷」。 */
+  const SCOPES = ['chapter', 'book', 'series'];
+  const SCOPE_NAMES = { chapter: '本章', book: '本卷', series: '连卷' };
+  function scopeName(k) { return SCOPE_NAMES[k] || SCOPE_NAMES.book; }
   let ttsGen = 0, listenTimer = null, listenTick = null, keepAudio = null, lastCommit = 0;
   let listenFadeTimer = null;
   let listenReviveTimer = null;
@@ -5250,10 +5255,11 @@ MJ.sources.register({
     if (where) {
       const left = listen.timerAt ? listen.timerAt - Date.now() : 0;
       where.textContent = listen.fadeOut ? '即将收卷'
-        : (!listen.timerMin ? '听到哪 · ' + (listen.scope === 'chapter' ? '本章' : '全书')
+        : (!listen.timerMin ? '听到哪 · ' + scopeName(listen.scope)
           : (left >= 60000 ? '听到哪 · ' + Math.ceil(left / 60000) + '分'
             : '听到哪 · ' + Math.max(1, Math.ceil(left / 1000)) + '秒'));
-      where.setAttribute('aria-label', '朗读范围 ' + (listen.scope === 'chapter' ? '本章，念完即停' : '全书，接着念下一章')
+      where.setAttribute('aria-label', '朗读范围 ' + scopeName(listen.scope) + (listen.scope === 'chapter' ? '，念完即停'
+        : (listen.scope === 'series' ? '，念完这卷接着念下一卷' : '，接着念下一章'))
         + (listen.timerMin ? '；定时 ' + listen.timerMin + ' 分钟' : '；未设定时') + '，点开可修改');
     }
     const tLeft = $('#ltTimerLeft');
@@ -5704,9 +5710,55 @@ MJ.sources.register({
     const b = getBook(listen.bookId);
     /* 「只读本章」：本章念完就停，不自动续下一章；手动点下一章仍可继续 */
     if (listen.scope !== 'chapter' && b && listen.ch < chapterList(b).length) { listenGoChapter(listen.ch + 1, true); return; }
+    /* 「连卷」：这一卷的最后一章也念完了，按书架顺序接着念下一卷的第一章 */
+    if (listen.scope === 'series' && b) {
+      const nb = listenNextBook(listen.bookId);
+      if (nb) { listenGoBook(nb); return; }
+      toast('架上已经没有下一卷了');
+      listenAnnounce('这卷念完了，架上没有下一卷');
+    }
     listen.playing = false;
-    toast(listen.scope === 'chapter' ? '这一章读完了' : '这一卷读完了');
+    toast(listen.scope === 'chapter' ? '这一章读完了' : (listen.scope === 'series' ? '这卷念完了' : '这一卷读完了'));
     listenRenderDynamic();
+  }
+  /* 连卷听的「下一卷」：只认藏卷书架的先后顺序（那才是用户自己排的阅读顺序），
+     书肆里临时点开、不在架上的卷不参与，免得放着放着跳到莫名其妙的一本。
+     顺带跳过架上已删除、或目录为空的卷。 */
+  function listenNextBook(id) {
+    const shelf = Array.isArray(state.shelf) ? state.shelf : [];
+    const i = shelf.indexOf(id);
+    const rest = i >= 0 ? shelf.slice(i + 1) : shelf.slice();
+    for (let k = 0; k < rest.length; k++) {
+      if (rest[k] === id) continue;
+      const nb = getBook(rest[k]);
+      if (nb && chapterList(nb).length) return nb;
+    }
+    return null;
+  }
+  /* 不拆播放器，只把「念哪本书」换掉：清进度、取正文、重画壳子、接着念 */
+  async function listenGoBook(nb) {
+    if (!nb || !listen.active) return;
+    listen.busy = true; listen.charIndex = 0; listen.paraIndex = 0;
+    renderListen();
+    if (!nb.local && !hasChapterBody(nb, 1)) await ensureChapter(nb, 1);
+    listen.busy = false;
+    if (!listen.active) return;
+    if (!hasChapterBody(nb, 1)) {
+      listen.playing = false;
+      renderListen();
+      toast('《' + nb.title + '》第一章还没取回正文，连卷停在这里');
+      return;
+    }
+    listen.bookId = nb.id;
+    listen.ch = 1;
+    listen.elapsed = 0; listen.startedAt = 0;
+    delete (state.listenPos || {})[nb.id];
+    listenLoadText();
+    save();
+    renderListen();
+    listenAnnounce('接着念《' + nb.title + '》第 1 章');
+    toast('接着念《' + nb.title + '》');
+    listenSpeak(false);
   }
   /* 锁屏 / 通知栏 / 耳机按键：没有这层，手机一锁屏就断，还得掏出来点播放 */
   function listenMediaSession(on) {
@@ -5837,7 +5889,7 @@ MJ.sources.register({
           <button data-action="listen-panel" data-val="rate" id="ltRate">语速 ${fmtRate(listen.rate)}×</button>
           <button data-action="listen-panel" data-val="voice">音色</button>
           <i class="lt-break" aria-hidden="true"></i>
-          <button data-action="listen-panel" data-val="where" id="ltWhere" title="朗读范围与定时停止">听到哪 · ${listen.scope === 'chapter' ? '本章' : '全书'}</button>
+          <button data-action="listen-panel" data-val="where" id="ltWhere" title="朗读范围与定时停止">听到哪 · ${scopeName(listen.scope)}</button>
           <button data-action="listen-panel" data-val="catalog">目录</button>
         </div>
         <div id="listenPanel" class="listen-panel" hidden></div>
@@ -6057,7 +6109,7 @@ MJ.sources.register({
     } else if (kind === 'where') {
       /* 「范围」和「定时」其实都在回答「听到哪儿停」：一个管念到哪一章收，一个管念到几点收。
          以前一个是一键切换、一个藏在面板里，两处找、两套操作。合成一页，各自带上说明。 */
-      const scopePills = [['chapter', '本章', '念完这一章就停'], ['book', '全书', '接着念下一章']].map(([k, l, tip]) =>
+      const scopePills = [['chapter', '本章', '念完这章就停'], ['book', '本卷', '接着念下一章'], ['series', '连卷', '念完接着下一卷']].map(([k, l, tip]) =>
         `<button class="rs-pill ${listen.scope === k ? 'active' : ''}" data-action="listen-scope" data-val="${k}" aria-pressed="${listen.scope === k}">${l}<small>${tip}</small></button>`).join('');
       const timerPills = [[0, '不开启'], [15, '15 分钟'], [30, '30 分钟'], [45, '45 分钟'], [60, '60 分钟'], [90, '90 分钟']].map(([m, l]) =>
         `<button class="rs-pill ${listen.timerMin === m ? 'active' : ''}" data-action="listen-timer" data-val="${m}" aria-pressed="${listen.timerMin === m}">${l}</button>`).join('');
@@ -6268,7 +6320,7 @@ MJ.sources.register({
       listen.ch = Math.max(1, Math.min(chapterList(b).length, listen.ch));
     }
     listen.rate = clampRate(state.settings.rate);
-    listen.scope = state.listenScope === 'chapter' ? 'chapter' : 'book';
+    listen.scope = SCOPES.indexOf(state.listenScope) >= 0 ? state.listenScope : 'book';
     listen.voiceURI = state.settings.voiceURI || '';
     listen.voice2URI = state.settings.voice2URI || '';
     /* 每次重新打开听卷都再试一次在线音色，别因为上次失败就永远不用 */
@@ -8312,14 +8364,17 @@ MJ.sources.register({
       }
       case 'listen-panel': listenPanel(val); break;
       case 'listen-scope': {
-        const next = (val === 'chapter' || val === 'book') ? val
+        const next = SCOPES.indexOf(val) >= 0 ? val
           : (listen.scope === 'chapter' ? 'book' : 'chapter');
         listen.scope = next; state.listenScope = next; save();
         const p = $('#listenPanel');
         if (p && !p.hidden && p.dataset.kind === 'where') listenPanel('where');
         listenRenderDynamic();
-        listenAnnounce(next === 'chapter' ? '朗读范围：本章，读完即停' : '朗读范围：全书，本章读完接着下一章');
-        toast(next === 'chapter' ? '只读本章 · 读完即停' : '从本章读到全书完');
+        const say = { chapter: ['朗读范围：本章，读完即停', '只读本章 · 读完即停'],
+          book: ['朗读范围：本卷，本章读完接着下一章', '从本章念到本卷完'],
+          series: ['朗读范围：连卷，念完这卷按书架顺序接着下一卷', '连卷听 · 念完这卷接着下一卷'] };
+        listenAnnounce((say[next] || say.book)[0]);
+        toast((say[next] || say.book)[1]);
         break;
       }
       case 'listen-panel-close': {
