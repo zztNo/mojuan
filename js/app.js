@@ -712,6 +712,7 @@
     noteMulti: false, notePicked: new Set(), noteLimit: 200, paraGroup: 0,
     autoPage: false, autoPageMs: 6000,
     searchHits: [], searchIdx: -1, searchNavOn: false, searchBook: '',
+    searchRange: 'all', searchRegex: false, searchErr: '',
     bmNote: -1, panelFrom: null, searchFrom: null, modalFrom: null,
     tocLoading: false, tocFailed: false, tocOffline: false, storageFull: false,
     srcHealth: {}, srcChecking: false, comicPer: 1
@@ -6357,9 +6358,19 @@ MJ.sources.register({
     const cached = (rec && rec.chapters ? rec.chapters.filter((c) => c && c.paras && c.paras.length).length : 0);
     const total = chapterList(b).length;
     const needNet = b.online && cached < total;
+    const curCh = Number(readerRoot.dataset.currentCh) || 0;
+    const rng = ui.searchRange === 'this' && !curCh ? 'all' : ui.searchRange;
+    const rangeBtns = [['all', '全书'], ['unread', '未读'], ['this', '本章']]
+      .filter(([k]) => k !== 'this' || curCh)
+      .map(([k, l]) => `<button class="so-chip${rng === k ? ' active' : ''}" data-action="search-range" data-val="${k}" aria-pressed="${rng === k}">${l}</button>`).join('');
     d.innerHTML = `<div class="search-head"><span>在《${esc(b.title)}》中检索</span>
         <button class="icon-btn" data-action="search-close" title="关闭">${icon('close', 'ic-sm')}</button></div>
-      <div class="search-bar">${icon('search', 'ic-sm')}<input id="searchBox" placeholder="输入要找的词句" autocomplete="off" aria-label="本书内搜索"></div>
+      <div class="search-bar">${icon('search', 'ic-sm')}<input id="searchBox" placeholder="${ui.searchRegex ? '输入正则，如 第\\d+章' : '输入要找的词句'}" autocomplete="off" aria-label="本书内搜索"></div>
+      <div class="search-opts">
+        <div class="so-chips" role="group" aria-label="检索范围">${rangeBtns}</div>
+        <button class="so-regex${ui.searchRegex ? ' active' : ''}" data-action="search-regex" aria-pressed="${ui.searchRegex}" title="按正则表达式检索">.*</button>
+      </div>
+      <div class="search-err" id="searchErr" role="alert" hidden></div>
       ${needNet ? `<div class="search-hint" id="searchHint">已检索已读过的 ${cached} / ${total} 章 · <button class="linklike" data-action="search-all">联网检索全书</button></div>` : ''}
       <div class="search-results" id="searchResults"><div class="search-empty">输入关键词，在本书内查找</div></div>`;
     const inp = d.querySelector('#searchBox');
@@ -6389,30 +6400,78 @@ MJ.sources.register({
       mjExitDo(mask, 'mj-fade-out', () => { mask.hidden = true; });
     }
   }
+  /* 单段命中位置：普通词按字面找，正则走 RegExp。每段只取第一处——
+     同一段列两条几乎一样的片段纯属噪音，跳转也只定位到段，看不出差别。 */
+  function matchSpans(p, q, re) {
+    const out = [];
+    if (re) {
+      re.lastIndex = 0;
+      let m;
+      while ((m = re.exec(p))) {
+        /* 零宽断言（^、\b）匹配空串，mark 出来是个空壳，推进游标继续找 */
+        if (!m[0].length) { re.lastIndex += 1; continue; }
+        return [[m.index, m[0].length]];
+      }
+      return out;
+    }
+    const i = p.indexOf(q);
+    return i < 0 ? out : [[i, q.length]];
+  }
+  /* 命中片段：左右各带 24 字上下文，超长匹配（如 .*）只标前 60 字，
+     否则一条结果能把整个抽屉撑成一屏。返回值已转义，渲染时不能再 esc。 */
+  function snippetHtml(p, idx, len) {
+    const s = Math.max(0, idx - 24);
+    const take = Math.min(len, 60);
+    const tailStart = idx + len;
+    const tailEnd = Math.min(p.length, tailStart + 24);
+    const tail = esc(p.slice(tailStart, tailEnd));
+    return (s > 0 ? '…' : '') + esc(p.slice(s, idx))
+      + '<mark>' + esc(p.slice(idx, idx + take)) + (len > take ? '…' : '') + '</mark>'
+      + tail + (tailEnd < p.length ? '…' : '');
+  }
   function runBookSearch(b, q) {
     const box = $('#searchResults'); if (!box) return;
+    const errBox = $('#searchErr');
     const rec = contentCache[b.id];
     ui.searchHits = []; ui.searchIdx = -1;
+    if (errBox) { errBox.hidden = true; errBox.textContent = ''; }
     if (!q) { box.innerHTML = '<div class="search-empty">输入关键词，在本书内查找</div>'; return; }
+    let re = null;
+    if (ui.searchRegex) {
+      try { re = new RegExp(q, 'g'); }
+      catch (err) {
+        if (errBox) { errBox.hidden = false; errBox.textContent = '正则写法有误：' + ((err && err.message) || '无法解析'); }
+        box.innerHTML = '<div class="search-empty">改好表达式后会自动重新检索</div>';
+        return;
+      }
+    }
     /* 正文来源有两条：在线/本地卷走 contentCache，内置卷直接走同步源。
        只翻 contentCache 的话，内置卷（含单文件离线版）会永远被当成「还没载入正文」。 */
     const chs = loadedParas(b, rec);
     if (!chs.length) { box.innerHTML = '<div class="search-empty">这本书还没载入正文</div>'; return; }
+    const cur = Number(readerRoot.dataset.currentCh) || 1;
+    const range = ui.searchRange;
+    const titles = chapterList(b);
     const hits = [];
     chs.forEach((paras, i) => {
       if (!paras) return;
+      const no = i + 1;
+      /* 「读过的章」= 章号小于当前章，和目录里的「读过」标记同一套口径 */
+      if (range === 'unread' && no < cur) return;
+      if (range === 'this' && no !== cur) return;
       paras.forEach((p, pi) => {
-        if (p && p.indexOf(q) >= 0) {
-          const idx = p.indexOf(q), len = q.length;
-          const s = Math.max(0, idx - 16), e = Math.min(p.length, idx + len + 16);
-          const raw = (s > 0 ? '…' : '') + p.slice(s, e) + (e < p.length ? '…' : '');
-          const eq = esc(q);
-          const frag = esc(raw).split(eq).join('<mark>' + eq + '</mark>');
-          hits.push({ ch: i + 1, pi, frag });
-        }
+        if (!p) return;
+        matchSpans(p, q, re).forEach(([idx, len]) => {
+          if (hits.length < 20000) hits.push({ ch: no, pi, frag: snippetHtml(p, idx, len) });
+        });
       });
     });
-    if (!hits.length) { box.innerHTML = '<div class="search-empty">没有找到「' + esc(q) + '」</div>'; return; }
+    if (!hits.length) {
+      const where = range === 'this' ? '本章' : range === 'unread' ? '未读的章节' : '';
+      box.innerHTML = '<div class="search-empty">' + (where ? where + '里' : '')
+        + '没有找到「' + esc(q) + '」' + (where ? '<br><small>可以切到「全书」再找一遍</small>' : '') + '</div>';
+      return;
+    }
     ui.searchHits = hits; ui.searchQ = q;
     /* 全部命中仍留在 ui.searchHits 里，「上一处 / 下一处」能走完；
        但列表一次铺几百上千个 button 会拖垮抽屉，只列前 200 条并说明。 */
@@ -6420,10 +6479,22 @@ MJ.sources.register({
     const tip = hits.length > SEARCH_SHOW_LIMIT
       ? `列表只列前 ${SEARCH_SHOW_LIMIT} 处；「上一处 / 下一处」仍可走完全部 ${hits.length} 处`
       : '点结果跳过去，之后可用「上一处 / 下一处」接着翻';
-    box.innerHTML = `<div class="search-count">找到 ${hits.length} 处匹配<span class="sc-tip">${tip}</span></div>` + shown.map((h, i) =>
-      `<button class="search-item" data-action="search-go" data-val="${i}">
-         <span class="si-ch">第 ${h.ch} 章</span><span class="si-frag">${esc(h.frag)}</span>
-       </button>`).join('');
+    const where = range === 'this' ? '本章' : range === 'unread' ? '未读章' : '全书';
+    box.innerHTML = `<div class="search-count">在${where}找到 ${hits.length} 处匹配${re ? '（正则）' : ''}<span class="sc-tip">${tip}</span></div>`
+      + shown.map((h, i) => {
+        const t = titles[h.ch - 1] && titles[h.ch - 1].title;
+        const tn = t ? (t.length > 14 ? t.slice(0, 14) + '…' : t) : '';
+        return `<button class="search-item" data-action="search-go" data-val="${i}">
+         <span class="si-ch">第 ${h.ch} 章${tn ? ' · ' + esc(tn) : ''}</span><span class="si-frag">${h.frag}</span>
+       </button>`;
+      }).join('');
+  }
+  /* 切换范围 / 正则开关后按当前输入重跑，不用用户再敲一遍 */
+  function refreshBookSearch() {
+    const b = getBook(readerRoot.dataset.currentBook); if (!b) return;
+    const q = (($('#searchBox') || {}).value || '').trim();
+    clearTimeout(readerSearchTimer); readerSearchTimer = 0;
+    runBookSearch(b, q);
   }
   /* 跳到第 i 处命中：跨章要等正文渲染完再定位，否则段落还不存在 */
   function jumpSearchHit(i) {
@@ -7430,6 +7501,24 @@ MJ.sources.register({
       case 'panel-close': closePanel(); break;
       case 'reader-search': openReaderSearch(); break;
       case 'search-close': closeReaderSearch(); break;
+      case 'search-range': {
+        ui.searchRange = val || 'all';
+        const d = $('#searchDrawer');
+        if (d) d.querySelectorAll('.so-chip').forEach((el) => {
+          const on = el.dataset.val === ui.searchRange;
+          el.classList.toggle('active', on);
+          el.setAttribute('aria-pressed', on);
+        });
+        refreshBookSearch(); break;
+      }
+      case 'search-regex': {
+        ui.searchRegex = !ui.searchRegex;
+        const btn = $('[data-action="search-regex"]');
+        if (btn) { btn.classList.toggle('active', ui.searchRegex); btn.setAttribute('aria-pressed', ui.searchRegex); }
+        const inp = $('#searchBox');
+        if (inp) inp.placeholder = ui.searchRegex ? '输入正则，如 第\\d+章' : '输入要找的词句';
+        refreshBookSearch(); break;
+      }
       case 'search-go': closeReaderSearch(); jumpSearchHit(Number(val)); break;
       case 'search-nav-prev': jumpSearchHit((ui.searchIdx || 0) - 1); break;
       case 'search-nav-next': jumpSearchHit((ui.searchIdx || 0) + 1); break;

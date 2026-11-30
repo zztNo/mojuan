@@ -3207,6 +3207,106 @@ const TTS_MOCK = () => {
     await p.close();
   }
 
+  /* ===== BH：卷内检索的范围过滤与正则 ===== */
+  {
+    const p = await newPage(browser, { shelf: [], settings: { pageMode: 'scroll', columns: 'one' } }, errs);
+    const txt = [
+      '第一章 出水',
+      '青莲坐在溪石上。'.repeat(6),
+      '第二章 剑指',
+      '青莲问剑于野。'.repeat(6),
+      '第三章 白玉京',
+      '青莲望见白玉京。'.repeat(4) + '白玉京下有青莲。'
+    ].join('\n');
+    await p.goto(FILE + '#/me');
+    await p.waitForTimeout(400);
+    await p.locator('#fileInput').setInputFiles([{ name: '检索卷.txt', mimeType: 'text/plain', buffer: Buffer.from(txt, 'utf8') }]);
+    await p.waitForTimeout(1600);
+    const bid = await p.evaluate(() => {
+      const b = (JSON.parse(localStorage.getItem('mojuan.state.v1') || '{}').localBooks || [])[0];
+      return b ? b.id : '';
+    });
+    ok('BH0 长出三章检索用卷', !!bid, String(bid));
+
+    /* 停在第 3 章：它同时是「当前章」，也属于「未读」 */
+    await p.goto(FILE + '#/reader/' + bid + '/3');
+    await p.waitForTimeout(900);
+    await p.click('[data-action="reader-search"]');
+    await p.waitForTimeout(350);
+
+    const opts = await p.evaluate(() => ({
+      chips: [...document.querySelectorAll('.so-chip')].map((e) => e.dataset.val),
+      regex: !!document.querySelector('.so-regex')
+    }));
+    ok('BH1 检索抽屉有范围选项与正则开关',
+      opts.regex && opts.chips.join(',') === 'all,unread,this', JSON.stringify(opts));
+
+    const countOf = async () => p.evaluate(() => {
+      const c = document.querySelector('.search-count');
+      const m = c ? /(\d+)\s*处匹配/.exec(c.textContent) : null;
+      return { n: m ? Number(m[1]) : -1, txt: c ? c.textContent : '' };
+    });
+    const chsOf = async () => p.evaluate(() => [...new Set([...document.querySelectorAll('#searchResults .si-ch')]
+      .map((e) => (e.textContent.match(/第 (\d+) 章/) || [])[1]))]);
+
+    await p.locator('#searchBox').fill('青莲');
+    await p.waitForTimeout(400);
+    const all = await countOf();
+    const marks = await p.evaluate(() => ({
+      n: document.querySelectorAll('#searchResults mark').length,
+      lit: (document.querySelector('#searchResults .si-frag') || {}).textContent || ''
+    }));
+    ok('BH2 全书检索有命中', all.n > 0, JSON.stringify(all));
+    ok('BH3 命中片段真的标了高亮', marks.n > 0 && marks.lit.indexOf('<mark>') < 0, JSON.stringify(marks));
+
+    await p.click('[data-action="search-range"][data-val="unread"]');
+    await p.waitForTimeout(350);
+    const unread = await countOf();
+    const unreadChs = await chsOf();
+    ok('BH4 未读范围只出当前及之后的章',
+      unread.n > 0 && unread.n <= all.n && unreadChs.every((c) => Number(c) >= 3),
+      JSON.stringify({ all: all.n, unread: unread.n, chs: unreadChs }));
+
+    await p.click('[data-action="search-range"][data-val="this"]');
+    await p.waitForTimeout(350);
+    const here = await countOf();
+    const hereChs = await chsOf();
+    ok('BH5 本章范围只在第 3 章内', here.n > 0 && hereChs.join(',') === '3', JSON.stringify({ here, chs: hereChs }));
+
+    /* 正则：一次覆盖三种问法，字面搜是搜不到的 */
+    await p.click('[data-action="search-range"][data-val="all"]');
+    await p.waitForTimeout(300);
+    await p.click('[data-action="search-regex"]');
+    await p.waitForTimeout(250);
+    await p.locator('#searchBox').fill('青莲(坐在|问剑|望见)');
+    await p.waitForTimeout(400);
+    const reHits = await countOf();
+    const reChs = await chsOf();
+    ok('BH6 正则检索跨章命中三章', reHits.n > 0 && reChs.length === 3, JSON.stringify({ reHits, reChs }));
+
+    /* 正则写错只提示，抽屉与输入都还在 */
+    await p.locator('#searchBox').fill('(');
+    await p.waitForTimeout(400);
+    const bad = await p.evaluate(() => {
+      const e = document.getElementById('searchErr');
+      return { shown: !!e && !e.hidden, txt: e ? e.textContent : '', box: !!document.getElementById('searchBox') };
+    });
+    ok('BH7 正则写错给出提示且不崩', bad.shown && /正则写法有误/.test(bad.txt) && bad.box, JSON.stringify(bad));
+
+    await p.click('[data-action="search-regex"]');
+    await p.waitForTimeout(200);
+    await p.locator('#searchBox').fill('青莲');
+    await p.waitForTimeout(400);
+    await p.click('#searchResults .search-item');
+    await p.waitForTimeout(500);
+    const nav = await p.evaluate(() => {
+      const n = document.getElementById('searchNav');
+      return { shown: !!n && !n.hidden, count: (document.getElementById('searchNavCount') || {}).textContent || '' };
+    });
+    ok('BH8 点结果后出现上一处/下一处', nav.shown && /\d+\s*\/\s*\d+/.test(nav.count), JSON.stringify(nav));
+    await p.close();
+  }
+
   ok('全程无控制台错误', errs.length === 0, errs.join(' | '));
   await browser.close();
   console.log('\n墨卷端到端回归：' + pass + ' PASS / ' + fail + ' FAIL');
