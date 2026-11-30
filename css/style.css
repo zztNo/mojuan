@@ -1872,6 +1872,12 @@ body[data-theme="night"] .rank-tab.active { background: #333c3e; color: #e8a08d;
   padding: 16px 24px calc(20px + env(safe-area-inset-bottom));
   border-top: 1px solid color-mix(in srgb, var(--link) 10%, transparent);
   background: color-mix(in srgb, var(--lbg) 88%, transparent); backdrop-filter: blur(12px);
+  /* 面板展开后会多出半屏（语速滑块 + 这一卷的开关）。封面上方那块是定高的，
+     底部区不自己收住就会掉到屏幕外，滑块下面那几行手指怎么也够不着。
+     收在视口内、内部滚动，进度条与播放键仍在触手可及的位置。 */
+  max-height: calc(100vh - 92px);
+  max-height: calc(100dvh - 92px);
+  overflow-y: auto; overscroll-behavior: contain;
 }
 /* 进度条 / 播放键 / 工具 统一锁在同一条中轴线上，确保进度条中心与播放键中心对齐 */
 .listen-progress, .listen-buttons, .listen-tools { max-width: 560px; margin-left: auto; margin-right: auto; }
@@ -1970,6 +1976,15 @@ body[data-theme="night"] .rank-tab.active { background: #333c3e; color: #e8a08d;
 .lp-try .ic { width: 15px; height: 15px; }
 .lp-group { margin: 12px 0 5px; font-size: 11px; letter-spacing: .04em; color: var(--lsub); }
 .lp-group:first-of-type { margin-top: 4px; }
+/* 按卷记语速：一行说明 + 一个开关。面板底色是 --link 的淡淡一层，
+   全局 .switch 用的 --paper-3/--cinnabar 在这里会偏色，改用面板自己的 --lmark。 */
+.lp-rbook { display: flex; align-items: center; gap: 12px; padding: 9px 11px; border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--link) 14%, transparent); }
+.lp-rbook-txt { flex: 1; min-width: 0; }
+.lp-rbook-txt b { display: block; font-size: 12.5px; font-weight: 600; color: var(--link); }
+.lp-rbook-txt small { display: block; margin-top: 2px; font-size: 10.5px; line-height: 1.6; color: var(--lsub); }
+.lp-rbook .switch { flex: none; background: color-mix(in srgb, var(--link) 16%, transparent); border-color: transparent; }
+.lp-rbook .switch.on { background: var(--lmark); }
 /* 在线音色入口与配置弹层 */
 .lp-online { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%;
   padding: 9px 11px; margin: 0 0 10px; border-radius: 9px;

@@ -642,7 +642,7 @@
     shelf: [],
     progress: {},
     lastRead: '',
-    settings: { theme: 'day', fs: 19, lh: 2, paraGap: 1.1, indent: true, paper: 'xuan', lastDayPaper: 'xuan', font: 'song', chapterFont: '', underlineWidth: 1, cleanRules: [], s2t: false, pageMode: 'flip', flipAnim: 'realistic', columns: 'auto', rate: 1, voiceURI: '', voice2URI: '', listenFollow: true },
+    settings: { theme: 'day', fs: 19, lh: 2, paraGap: 1.1, indent: true, paper: 'xuan', lastDayPaper: 'xuan', font: 'song', chapterFont: '', underlineWidth: 1, cleanRules: [], s2t: false, pageMode: 'flip', flipAnim: 'realistic', columns: 'auto', rate: 1, rateByBook: {}, ratePerBook: false, voiceURI: '', voice2URI: '', listenFollow: true },
     /* 只记真实开卷记录：hist 存最近 30 天的开卷日期，streak 为连续天数。
      * 旧版这里有 coins（墨币），没有消耗场景，已去掉。 */
     checkin: { last: '', days: 0, streak: 0, hist: [] },
@@ -733,7 +733,22 @@
   function normalizeState(raw) {
     try {
       return Object.assign({}, structuredClone(DEFAULTS), raw || {}, {
-        settings: Object.assign({}, DEFAULTS.settings, (raw || {}).settings || {}),
+        settings: (() => {
+          const s = Object.assign({}, DEFAULTS.settings, (raw || {}).settings || {});
+          /* 按卷语速表必须是新对象：直接沿用 DEFAULTS 里那只会把用户的值写回默认值，
+             下次「重置」就等于没重置。顺带把越界/脏值挡在门外（0.5× ~ 3×）。 */
+          const src = (raw || {}).settings || {};
+          const clean = {};
+          if (src.rateByBook && typeof src.rateByBook === 'object') {
+            Object.keys(src.rateByBook).forEach((k) => {
+              const v = Number(src.rateByBook[k]);
+              if (k && Number.isFinite(v) && v >= 0.5 && v <= 3) clean[k] = Math.round(v * 100) / 100;
+            });
+          }
+          s.rateByBook = clean;
+          s.ratePerBook = !!src.ratePerBook;
+          return s;
+        })(),
         checkin: Object.assign({}, DEFAULTS.checkin, (raw || {}).checkin || {}),
         covers: Object.assign({}, DEFAULTS.covers, (raw || {}).covers || {}),
         bookmarks: Object.assign({}, DEFAULTS.bookmarks, (raw || {}).bookmarks || {}),
@@ -6108,9 +6123,9 @@ MJ.sources.register({
   }
   function fmtRate(v) { return String(Math.round(Number(v) * 100) / 100); }
   function ratePct(v) { return ((clampRate(v) - RATE_MIN) / (RATE_MAX - RATE_MIN) * 100).toFixed(2) + '%'; }
-  function rateSliderHtml(cur, label) {
+  function rateSliderHtml(cur, label, scope) {
     const v = clampRate(cur);
-    return `<div class="rate-box" data-rate-box>
+    return `<div class="rate-box" data-rate-box${scope ? ` data-rate-scope="${esc(scope)}"` : ''}>
       <div class="rate-top"><span>${label || '按住圆点拖动'}</span><b class="rate-val">${fmtRate(v)}×</b></div>
       <input class="rate-range" type="range" min="${RATE_MIN}" max="${RATE_MAX}" step="0.05"
         value="${v}" style="--rate-pct:${ratePct(v)}" data-rate-slider aria-label="朗读语速">
@@ -6120,20 +6135,55 @@ MJ.sources.register({
     </div>`;
   }
   function fillRateTrack(inp) { inp.style.setProperty('--rate-pct', ratePct(inp.value)); }
-  function syncRateUI(r) {
+  /* scope 为空 = 全局那套控件；'book' = 听卷面板里这一卷的控件。
+     不同 scope 的滑块互不同步，否则在听卷里调本卷会把设置页的全局值一起画走。 */
+  function syncRateUI(r, scope) {
     r = clampRate(r);
-    $$('[data-rate-slider]').forEach((inp) => { inp.value = r; fillRateTrack(inp); });
+    const want = scope || '';
     $$('[data-rate-box]').forEach((box) => {
+      if ((box.dataset.rateScope || '') !== want) return;
+      const inp = box.querySelector('[data-rate-slider]');
+      if (inp) { inp.value = r; fillRateTrack(inp); }
       const v = box.querySelector('.rate-val'); if (v) v.textContent = fmtRate(r) + '×';
       box.querySelectorAll('.rate-preset').forEach((b) => b.classList.toggle('active', Math.abs(Number(b.dataset.val) - r) < 0.001));
     });
     const t = $('#ltRate'); if (t) t.textContent = '语速 ' + fmtRate(r) + '×';
   }
-  function applyRate(v) {
+  /* 按卷记语速：不同卷念起来手感不一样——文言要慢，白话小说可以快。
+     表只存真调过的那几卷，最多 40 卷，别让它在本机慢慢长成一张无用的表。 */
+  const RATE_BOOK_MAX = 40;
+  function bookRateOf(id) {
+    if (!id) return 0;
+    const v = Number((state.settings.rateByBook || {})[id]);
+    return Number.isFinite(v) && v > 0 ? clampRate(v) : 0;
+  }
+  function rememberBookRate(id, r) {
+    if (!id) return;
+    const m = Object.assign({}, state.settings.rateByBook || {});
+    m[id] = clampRate(r);
+    const keys = Object.keys(m);
+    if (keys.length > RATE_BOOK_MAX) keys.slice(0, keys.length - RATE_BOOK_MAX).forEach((k) => delete m[k]);
+    state.settings.rateByBook = m;
+  }
+  /* scoped：听卷面板里调的只记到这一卷，全局默认不动。
+     若两处都写，「按卷记语速」调一本就把所有卷都改了，开关等于没有。 */
+  /* 语速控件是不是听卷面板里的那一个：只有它才按卷记 */
+  function rateScoped(el) {
+    const box = el && el.closest && el.closest('[data-rate-box]');
+    return !!(box && box.dataset.rateScope === 'book');
+  }
+  function applyRate(v, scoped) {
     const r = clampRate(v);
-    state.settings.rate = r; save();
+    const bid = scoped && listen.active ? listen.bookId : '';
+    const toBook = !!(bid && state.settings.ratePerBook);
+    if (toBook) rememberBookRate(bid, r);
+    else state.settings.rate = r;
+    save();
     listen.rate = r;
-    syncRateUI(r);
+    /* 改的是全局就两处一起画（听书面板此刻显示的正是这个生效值）；
+       改的是本卷就只画面板，全局默认保持原样 */
+    if (toBook) syncRateUI(r, 'book');
+    else { syncRateUI(r, ''); syncRateUI(r, 'book'); }
     if (listen.active) {
       if (listen.playing) listenSpeak(true);
       listenRenderDynamic();
@@ -7051,6 +7101,8 @@ MJ.sources.register({
     }
     listen.bookId = nb.id;
     listen.ch = 1;
+    /* 连卷换到下一本：这一本有自己的语速就换上，没有就回全局 */
+    if (state.settings.ratePerBook) listen.rate = clampRate(bookRateOf(nb.id) || state.settings.rate);
     listen.elapsed = 0; listen.startedAt = 0;
     delete (state.listenPos || {})[nb.id];
     listenLoadText();
@@ -7469,7 +7521,22 @@ MJ.sources.register({
     p.hidden = false;
     const head = (t) => `<div class="lp-head"><span>${t}</span><button class="icon-btn" data-action="listen-panel-close" title="关闭">${icon('close', 'ic-sm')}</button></div>`;
     if (kind === 'rate') {
-      p.innerHTML = head('朗读语速') + rateSliderHtml(listen.rate, '按住圆点拖动 · 0.5× ~ 3×');
+      const b = getBook(listen.bookId);
+      const on = !!state.settings.ratePerBook;
+      const own = on ? bookRateOf(listen.bookId) : 0;
+      const who = b ? '《' + esc(b.title) + '》' : '这一卷';
+      const note = !on
+        ? '关着：所有卷共用一个语速，在墨斋设置里调'
+        : (own
+          ? who + '记着 ' + fmtRate(own) + '×；关掉就回到全局 ' + fmtRate(state.settings.rate) + '×'
+          : who + '还没单独调过，在这里调一次就记下');
+      p.innerHTML = head('朗读语速') + rateSliderHtml(listen.rate, '按住圆点拖动 · 0.5× ~ 3×', 'book')
+        + `<div class="lp-group">这一卷</div>
+        <div class="lp-rbook">
+          <div class="lp-rbook-txt"><b>按卷记语速</b><small>${note}</small></div>
+          <button class="switch ${on ? 'on' : ''}" data-action="toggle-rate-book" role="switch"
+            aria-checked="${on}" aria-label="按卷记语速"></button>
+        </div>`;
     } else if (kind === 'voice') {
       const g = listenVoiceGroups();
       const vs = g.zh.length ? g.zh : g.other;
@@ -7743,7 +7810,8 @@ MJ.sources.register({
       await ensureChapter(b, listen.ch);
       listen.ch = Math.max(1, Math.min(chapterList(b).length, listen.ch));
     }
-    listen.rate = clampRate(state.settings.rate);
+    /* 按卷记语速开着时，这一卷有自己的一套就先用它 */
+    listen.rate = clampRate((state.settings.ratePerBook && bookRateOf(id)) || state.settings.rate);
     listen.scope = SCOPES.indexOf(state.listenScope) >= 0 ? state.listenScope : 'book';
     listen.voiceURI = state.settings.voiceURI || '';
     listen.voice2URI = state.settings.voice2URI || '';
@@ -10175,7 +10243,17 @@ MJ.sources.register({
         openPanel('annotation'); toast('已删除');
         break;
       }
-      case 'set-rate': applyRate(val); break;
+      case 'set-rate': applyRate(val, rateScoped(el)); break;
+      case 'toggle-rate-book': {
+        state.settings.ratePerBook = !state.settings.ratePerBook;
+        /* 刚打开开关时把当前语速落到这一卷：用户正听着这本书调到了这个数，
+           不记下来的话下一次开卷又跳回全局，等于开关没生效 */
+        if (state.settings.ratePerBook && listen.active) rememberBookRate(listen.bookId, listen.rate);
+        save();
+        listenPanel('rate');
+        toast(state.settings.ratePerBook ? '这一卷的语速已记下' : '改回所有卷共用一个语速');
+        break;
+      }
       case 'reader-step': {
         const bid = readerRoot.dataset.currentBook; if (!bid) break;
         const total = chapterList(getBook(bid)).length;
@@ -10421,7 +10499,7 @@ MJ.sources.register({
   });
   /* 拖动松手才真正应用，避免播放中每移动一像素就重启朗读 */
   document.addEventListener('change', (e) => {
-    if (e.target.matches && e.target.matches('[data-rate-slider]')) applyRate(e.target.value);
+    if (e.target.matches && e.target.matches('[data-rate-slider]')) applyRate(e.target.value, e.target.dataset.rateScope === 'book');
     if (e.target.id === 'noteBookFilter') { ui.noteBook = e.target.value; applyNoteFilter(); }
   });
   document.addEventListener('keydown', (e) => {
