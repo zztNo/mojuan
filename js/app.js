@@ -101,6 +101,26 @@
     if (!src || typeof src.getChapterNotes !== 'function') return [];
     try { return src.getChapterNotes(b.id, idx + 1) || []; } catch (e) { return []; }
   }
+  /* 注号 → 注文。书源拆出来的注文长这样：「〔1〕某某当作某某」，正文里则留着
+     原来的 [1] 标记。把两边对上，正文里那个 [1] 就能点开就地看，不必翻到章末。
+     没编号的校勘句按出现顺序补号：正文里要正好有对应的 [k] 才认，认不上就当没有。 */
+  function noteIndex(b, idx) {
+    const map = {};
+    let seq = 0;
+    chapterNotes(b, idx).forEach((raw) => {
+      const s = String(raw || '').trim();
+      if (!s) return;
+      const m = s.match(/^[〔\[(（]\s*(\d{1,3})\s*[〕\])）]\s*([\s\S]*)$/);
+      if (m) {
+        const n = Number(m[1]);
+        if (!map[n] && m[2].trim()) map[n] = m[2].trim();
+      } else {
+        seq += 1;
+        if (!map[seq]) map[seq] = s;
+      }
+    });
+    return map;
+  }
   /* 导入阅读 App 导出的净化规则 JSON。认 ReplaceRule 字段，也认墨卷自己的
      {pattern,replacement} 数组；旧文本格式每行一条。返回 null 表示无法识别。 */
   function parseReplaceRules(text) {
@@ -4080,6 +4100,8 @@ MJ.sources.register({
     const cur = chapters[ch - 1];
     const paras = paragraphs(b, ch - 1);
     const notes = chapterNotes(b, ch - 1);
+    /* 注文表：正文里的 [n] 就靠它变成可点的注号；没有注就整块跳过 */
+    const nidx = notes.length ? noteIndex(b, ch - 1) : null;
     const pr = state.progress[b.id] || { ch: 1, pct: 0 };
     const pct = pr.ch === ch ? pr.pct : 0;
     const errMsg = chapterErrMsg(b, ch);
@@ -4123,7 +4145,7 @@ MJ.sources.register({
                  <button class="btn btn-ghost btn-sm" data-action="comic-zoom" data-val="+" title="放大">＋</button>
                  <button class="btn btn-ghost btn-sm" data-action="comic-crop" title="切边：跳过留白">切边</button>
                </div>`
-            : paras.map((p, j) => `<p class="${p.indexOf('（本章完') === 0 ? 'end-note' : ''}" data-pi="${j}">${highlightHtml(p, b.id, ch, j, hidx)}</p>`).join(''))}
+            : paras.map((p, j) => `<p class="${p.indexOf('（本章完') === 0 ? 'end-note' : ''}" data-pi="${j}">${noteRefsHtml(highlightHtml(p, b.id, ch, j, hidx), nidx)}</p>`).join(''))}
           ${notes.length && !errMsg ? `<button class="ch-notes-entry" data-action="open-notes">${icon('list', 'ic-sm')} 注释 · ${notes.length} 条</button>` : ''}
           ${state.settings.pageMode === 'para' ? `<div class="para-nav">
             <button class="btn btn-ghost btn-sm" data-action="para-prev">${icon('left', 'ic-sm')} 上一段</button>
@@ -4417,11 +4439,14 @@ MJ.sources.register({
     const page = flipState.pages[pos];
     if (!page) return '';
     const hidx = buildHlIndex(flipState.id);
+    /* 分页是按纯文本量出来的（[n] 比注号按钮宽），少算不会溢出，
+       多算一行顶多页尾留白 —— 所以这里放心换成可点的注号 */
+    const nidx = noteIndex(getBook(flipState.id), flipState.ch - 1);
     return page.map((it) => {
       if (it.type === 'no') return `<div class="reader-chapter-no" data-fi="${it.idx}">${esc(it.text)}</div>`;
       if (it.type === 'h1') return `<h1 data-fi="${it.idx}">${esc(it.text)}</h1>`;
       if (it.type === 'notes') return `<button class="ch-notes-entry" data-action="open-notes" data-fi="${it.idx}">${icon('list', 'ic-sm')} ${esc(it.text)}</button>`;
-      return `<p class="${it.type === 'end' ? 'end-note' : ''}" data-fi="${it.idx}" style="${it.indent ? '' : 'text-indent:0'}">${highlightHtml(it.text, flipState.id, flipState.ch, it.idx - 2, hidx)}</p>`;
+      return `<p class="${it.type === 'end' ? 'end-note' : ''}" data-fi="${it.idx}" style="${it.indent ? '' : 'text-indent:0'}">${noteRefsHtml(highlightHtml(it.text, flipState.id, flipState.ch, it.idx - 2, hidx), nidx)}</p>`;
     }).join('');
   }
   /* ---------- 宽屏双栏 ----------
@@ -4631,6 +4656,8 @@ MJ.sources.register({
   function flipBy(delta) {
     const fs = flipState;
     if (!fs.pages.length || flipBusy) return;
+    /* 翻页会把整页 HTML 换掉，注号元素一并没了，浮窗得先撤 */
+    if (delta) closeFnPop();
     /* 页码状态必须属于当前这一卷这一章：降级版面、刚换章、换卷的空档里都可能对不上 */
     if (fs.id !== readerRoot.dataset.currentBook || fs.ch !== (Number(readerRoot.dataset.currentCh) || 1)) return;
     const np = fs.page + delta * flipPer();
@@ -5074,10 +5101,141 @@ MJ.sources.register({
     const re = new RegExp('(' + qs.map(escRe).join('|') + ')', 'g');
     return out.replace(re, (m) => '<mark class="hl-mark hl-' + (map.get(m) || 'red') + '">' + m + '</mark>');
   }
+  /* 正文里的 [n] → 可点的注号。只认注文表里真有的编号；先按标签切开再替换，
+     免得改到 <mark class="hl-red"> 这类属性值里的方括号。 */
+  function noteRefsHtml(html, map) {
+    if (!html || !map) return html;
+    return String(html).split(/(<[^>]*>)/).map((seg) => {
+      if (!seg || seg.charAt(0) === '<') return seg;
+      return seg.replace(/\[(\d{1,3})\]/g, (m, d) => {
+        const n = Number(d);
+        if (!Object.prototype.hasOwnProperty.call(map, n)) return m;
+        return '<button type="button" class="fn-ref" data-action="fn-open" data-n="' + n
+          + '" aria-label="注 ' + n + '" aria-expanded="false" title="就地看注 ' + n + '">' + n + '</button>';
+      });
+    }).join('');
+  }
+  /* ---------- 就地看注 ----------
+     注文本来就是一章末尾的几行小字，为看一条注翻到章末再翻回来太折腾。
+     点正文里的注号，在它旁边浮一张小卡：同章的上一条 / 下一条随手切换，
+     要看全貌再去「看本章全部注释」的整块面板。窄屏退化成底部卡片，够得着大指头。 */
+  let fnPop = null;   /* {n, map, keys, anchor} */
+  /* 切注时若目标注号在视口外，程序要滚一下；那一次 scroll 不该算「用户滚了」。
+     用一次性计数而不是时间窗：时间窗会把紧接着的真滚动也吞掉。 */
+  let fnScrollSkip = 0, fnScrollSkipTimer = 0;
+  function armScrollSkip() {
+    fnScrollSkip = 1;
+    clearTimeout(fnScrollSkipTimer);
+    /* 兜底：元素已在视口内时 scrollIntoView 不出事件，这次配额过一会儿自动作废 */
+    fnScrollSkipTimer = setTimeout(() => { fnScrollSkip = 0; }, 320);
+  }
+  function ensureFnPop() {
+    let el = $('#fnPop');
+    if (el) return el;
+    el = document.createElement('div');
+    el.id = 'fnPop';
+    el.className = 'fn-pop';
+    el.hidden = true;
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-label', '注释');
+    document.body.appendChild(el);
+    return el;
+  }
+  function placeFnPop() {
+    const el = $('#fnPop');
+    if (!el || el.hidden || !fnPop || !fnPop.anchor) return;
+    const w = window.innerWidth;
+    /* 窄屏从底部推上来：贴着正文那一小格，字号小、又被手指挡着，不如直接给张卡 */
+    if (w <= 560) { el.classList.add('as-sheet'); el.style.left = ''; el.style.top = ''; return; }
+    el.classList.remove('as-sheet');
+    const sw = Math.min(360, w - 24);
+    el.style.width = sw + 'px';
+    const r = fnPop.anchor.getBoundingClientRect();
+    const h = el.offsetHeight;
+    const vh = window.innerHeight;
+    const left = Math.max(12, Math.min(w - sw - 12, r.left + r.width / 2 - sw / 2));
+    let top = r.bottom + 10;
+    if (top + h > vh - 12) top = Math.max(12, r.top - h - 10);
+    el.style.left = Math.round(left) + 'px';
+    el.style.top = Math.round(top) + 'px';
+  }
+  function paintFnPop() {
+    const el = ensureFnPop();
+    if (!fnPop) return;
+    /* 浮窗挂在 body 上，读不到 .reader 里的纸张变量，把 paper 抄一份过去配色 */
+    el.dataset.paper = state.settings.paper || 'xuan';
+    const st = fnPop, i = st.keys.indexOf(st.n), many = st.keys.length > 1;
+    el.innerHTML = '<div class="fnp-head"><span class="fnp-no">注 ' + st.n + '</span>'
+      + (many ? '<span class="fnp-sep" aria-hidden="true">·</span><span class="fnp-count">'
+        + (i + 1) + ' / ' + st.keys.length + '</span>' : '')
+      + '<span class="fnp-acts">'
+      + (many ? '<button type="button" class="fnp-btn" data-action="fn-step" data-val="-1"'
+        + (i <= 0 ? ' disabled' : '') + ' aria-label="上一条注释">‹</button>'
+        + '<button type="button" class="fnp-btn" data-action="fn-step" data-val="1"'
+        + (i >= st.keys.length - 1 ? ' disabled' : '') + ' aria-label="下一条注释">›</button>' : '')
+      + '<button type="button" class="fnp-btn" data-action="fn-close" aria-label="关闭注释">' + icon('close', 'ic-sm') + '</button>'
+      + '</span></div>'
+      + '<p class="fnp-text">' + esc(st.map[st.n]) + '</p>'
+      + '<button type="button" class="fnp-more" data-action="fn-all">看本章全部注释</button>';
+    el.hidden = false;
+    placeFnPop();
+  }
+  function openFnPop(anchor) {
+    const b = getBook(readerRoot.dataset.currentBook); if (!b) return;
+    const ch = Number(readerRoot.dataset.currentCh) || 1;
+    const map = noteIndex(b, ch - 1);
+    const n = Number(anchor.dataset.n);
+    if (!map[n]) return;
+    if (fnPop && fnPop.anchor && fnPop.anchor !== anchor) fnPop.anchor.setAttribute('aria-expanded', 'false');
+    fnPop = { n, map, keys: Object.keys(map).map(Number).sort((x, y) => x - y), anchor };
+    anchor.setAttribute('aria-expanded', 'true');
+    paintFnPop();
+  }
+  function stepFnPop(d) {
+    if (!fnPop) return;
+    const n = fnPop.keys[fnPop.keys.indexOf(fnPop.n) + d];
+    if (!n) return;
+    /* 正文里有对应注号就把锚点挪过去，浮窗跟着走；没有（注文多于正文标记）就留在原处 */
+    const next = $$('#readerPaper .fn-ref, #flipPage .fn-ref').filter((el) => Number(el.dataset.n) === n)[0];
+    if (next && next !== fnPop.anchor) {
+      fnPop.anchor.setAttribute('aria-expanded', 'false');
+      next.setAttribute('aria-expanded', 'true');
+      fnPop.anchor = next;
+      const nr = next.getBoundingClientRect();
+      /* 已经在眼前就别滚了：白滚一下会顺手把自己这条 scroll 监听点着 */
+      if (nr.top < 0 || nr.bottom > window.innerHeight) {
+        armScrollSkip();
+        next.scrollIntoView({ block: 'nearest' });
+      }
+    }
+    fnPop.n = n;
+    paintFnPop();
+  }
+  function closeFnPop(refocus) {
+    const el = $('#fnPop');
+    const was = !!(el && !el.hidden);
+    const anchor = fnPop && fnPop.anchor;
+    if (el) { el.hidden = true; el.innerHTML = ''; }
+    if (anchor) {
+      anchor.setAttribute('aria-expanded', 'false');
+      /* 键盘关掉浮窗后焦点要回到那个注号上，否则落回 body，接着 Tab 得从头走 */
+      if (was && refocus) anchor.focus();
+    }
+    fnPop = null;
+    return was;
+  }
   /* 只重刷受影响的那一段（或翻页拆出来的几块），不整页重渲染，滚动位置不丢 */
   function refreshHlParas(bid, ch, pi) {
+    /* 重刷走的是纯文本，注号按钮会被抹掉，得照着注文表再套一次。
+       取文本前先把注号还原成 [n]：按钮的 textContent 只剩一个数字，
+       直接拿来重刷会把方括号吃掉，第二次刷新就再也对不上注了。 */
+    const nidx = noteIndex(getBook(bid), ch - 1);
     $$('#readerPaper p[data-pi="' + pi + '"], #flipPage p[data-fi="' + (pi + 2) + '"]').forEach((el) => {
-      el.innerHTML = highlightHtml(el.textContent, bid, ch, pi);
+      const clone = el.cloneNode(true);
+      $$('.fn-ref', clone).forEach((b) => {
+        b.parentNode.replaceChild(document.createTextNode('[' + b.dataset.n + ']'), b);
+      });
+      el.innerHTML = noteRefsHtml(highlightHtml(clone.textContent, bid, ch, pi), nidx);
     });
   }
   const NOTE_COLORS = { red: '朱砂', jade: '青竹', gold: '泥金' };
@@ -7375,6 +7533,12 @@ MJ.sources.register({
         const sp = ui.scrollProbe;
         if (!sp || sp.body !== body) ui.scrollProbe = { id, ch, body, top: body.scrollTop };
         else sp.top = body.scrollTop;
+        /* 正文一滚，注号就挪位了，浮窗还钉在原地会跟错段，直接收掉。
+           fnScrollSkip 是给自己让路：上一条 / 下一条时程序滚的那一下不算用户滚。 */
+        if (fnPop) {
+          if (fnScrollSkip > 0) fnScrollSkip = 0;
+          else closeFnPop();
+        }
         clearTimeout(tick);
         tick = setTimeout(() => {
           commitScrollProbe();
@@ -7700,6 +7864,8 @@ MJ.sources.register({
   }
   function switchChapter(id, ch, pct) {
     hideHlEdit();
+    /* 换章以后旧章那几条注就没意义了，浮窗先撤 */
+    if (fnPop) closeFnPop();
     const b = getBook(id);
     ch = Math.max(1, Math.min(chapterList(b).length, ch));
     state.progress[id] = { ch, pct: pct || 0, updated: Date.now() };
@@ -8138,6 +8304,8 @@ MJ.sources.register({
     }
     const goEl = e.target.closest('[data-go]');
     if (goEl) { go(goEl.dataset.go); return; }
+    /* 点别处就收掉注浮窗；点注号本身（.fn-ref）和浮窗内部都不算 */
+    if (fnPop && !e.target.closest('#fnPop') && !e.target.closest('.fn-ref')) closeFnPop();
     const el = e.target.closest('[data-action]');
     if (!el) {
       /* 刚划完字时点正文只收起工具条，别顺手翻页 */
@@ -9249,6 +9417,10 @@ MJ.sources.register({
       }
       case 'open-panel': openPanel(val); break;
       case 'open-notes': openPanel('notes'); break;
+      case 'fn-open': openFnPop(el); break;
+      case 'fn-step': stepFnPop(Number(val) || 0); break;
+      case 'fn-close': closeFnPop(); break;
+      case 'fn-all': closeFnPop(); openPanel('notes'); break;
       case 'hl-save': saveHl(''); break;
       case 'hl-quote': {
         if (!hlDraft) break;
@@ -9633,6 +9805,8 @@ MJ.sources.register({
       }
     }
     if (e.key === 'Escape') {
+      /* 就地看注是最轻的一层：先撤它，别把底下的阅读器一起收了 */
+      if (closeFnPop(true)) return;
       if ($('#shortcutHelp')) { closeShortcutHelp(); return; }
       if ($('#dayDetail')) { closeDayDetail(); return; }
       if ($('#yearCard')) { closeYearCard(); return; }
@@ -9774,6 +9948,10 @@ MJ.sources.register({
          翻页模式原先完全不看 shiftKey，照说明按反而是往后翻，翻到章末还会换章 */
       if (paging && e.key === ' ' && e.shiftKey) {
         e.preventDefault(); flipBy(-1); return;
+      }
+      /* 注浮窗开着时方向键切注，别拿去翻章：看着注突然跳章，读的人会懵 */
+      if (fnPop && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        e.preventDefault(); stepFnPop(e.key === 'ArrowLeft' ? -1 : 1); return;
       }
       if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
         paging ? flipBy(-1) : switchChapter(readerRoot.dataset.currentBook, Number(readerRoot.dataset.currentCh) - 1);
@@ -9917,6 +10095,8 @@ MJ.sources.register({
   let flipResizeTimer = null, comicResizeTimer = null;
   window.addEventListener('resize', () => {
     markScrollableRows($('#view'));
+    /* 版面一换，注号位置全变，浮窗跟着重排反而容易错位，收掉最省事 */
+    if (fnPop) closeFnPop();
     if (!$('#reader')) return;
     if (state.settings.pageMode === 'flip') {
       clearTimeout(flipResizeTimer);

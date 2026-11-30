@@ -1914,6 +1914,71 @@ body[data-theme="night"] .rank-tab.active { background: #333c3e; color: #e8a08d;
 }
 
 /* ---------- 章末注释（维基文库的校勘记） ---------- */
+/* 正文里的注号：[1] 收成一个上标小数字，点开就地看注。
+   字号小一档、颜色偏淡，读正文时它不该抢戏，但也得看得出是能点的 */
+.fn-ref {
+  display: inline-block; min-width: .9em; margin: 0 .18em; padding: 0 .16em;
+  border: 0; border-radius: 4px; background: none; cursor: pointer;
+  font-family: var(--font-ui); font-size: .66em; font-weight: 600; line-height: 1.3;
+  vertical-align: super; color: color-mix(in srgb, var(--cinnabar) 78%, var(--reader-ink, currentColor));
+  text-decoration: underline dotted; text-underline-offset: 2px; text-decoration-thickness: 1px;
+}
+.fn-ref:hover, .fn-ref:focus-visible { background: color-mix(in srgb, var(--cinnabar) 12%, transparent); outline: none; }
+.fn-ref[aria-expanded="true"] { background: color-mix(in srgb, var(--cinnabar) 16%, transparent); }
+
+/* 就地看注的小卡：挂在 body 上（fixed），配色跟当前纸张走 */
+.fn-pop {
+  --fp-bg: #f7f2e6; --fp-ink: #2b2b28; --fp-sub: #6f6a60; --fp-line: rgba(43, 43, 40, .14);
+  position: fixed; left: 12px; top: 12px; z-index: 260;
+  box-sizing: border-box; max-width: calc(100vw - 24px); padding: 9px 12px 8px;
+  background: var(--fp-bg); color: var(--fp-ink);
+  border: 1px solid var(--fp-line); border-radius: 12px;
+  box-shadow: 0 12px 34px rgba(30, 24, 16, .18);
+  font-family: var(--font-serif); animation: fnPopIn .15s ease both;
+}
+.fn-pop[data-paper="bamboo"] { --fp-bg: #e9efe4; --fp-ink: #29352c; --fp-sub: #5f6f5e; --fp-line: rgba(41, 53, 44, .16); }
+.fn-pop[data-paper="sheep"] { --fp-bg: #f2e5cd; --fp-ink: #3b3024; --fp-sub: #74634a; --fp-line: rgba(59, 48, 36, .16); }
+.fn-pop[data-paper="night"] { --fp-bg: #1c2124; --fp-ink: #c9c9c2; --fp-sub: #8e9694; --fp-line: rgba(201, 201, 194, .16); }
+@keyframes fnPopIn { from { opacity: 0; }
+  to { opacity: 1; } }
+.fnp-head {
+  display: flex; align-items: center; gap: 8px;
+  font-family: var(--font-ui); font-size: 11.5px; color: var(--fp-sub);
+}
+.fnp-no { color: color-mix(in srgb, var(--fp-ink) 78%, var(--cinnabar)); letter-spacing: .06em; }
+.fnp-sep { opacity: .55; margin: 0 -3px; }
+.fnp-count { opacity: .8; font-variant-numeric: tabular-nums; }
+.fnp-acts { margin-left: auto; display: flex; align-items: center; gap: 2px; }
+.fnp-btn {
+  display: grid; place-items: center; width: 24px; height: 24px; padding: 0;
+  border: 0; border-radius: 6px; background: none; cursor: pointer;
+  color: var(--fp-sub); font-size: 15px; line-height: 1;
+}
+.fnp-btn .ic { width: 13px; height: 13px; }
+.fnp-btn:hover:not(:disabled), .fnp-btn:focus-visible:not(:disabled) { background: color-mix(in srgb, var(--fp-ink) 9%, transparent); color: var(--fp-ink); }
+.fnp-btn:disabled { opacity: .3; cursor: default; }
+.fnp-text {
+  margin: 6px 0 2px; font-size: 14px; line-height: 1.78; letter-spacing: .01em;
+  max-height: 40vh; overflow-y: auto; -webkit-overflow-scrolling: touch;
+}
+.fnp-more {
+  display: block; width: 100%; margin-top: 4px; padding: 6px 0 2px;
+  border: 0; border-top: 1px dashed var(--fp-line); background: none; cursor: pointer;
+  font-family: var(--font-ui); font-size: 11px; color: var(--fp-sub); text-align: center;
+}
+.fnp-more:hover, .fnp-more:focus-visible { color: var(--cinnabar); }
+/* 窄屏改成底部推上来的一张卡：贴着那一行小字太挤，手指也挡 */
+.fn-pop.as-sheet {
+  left: 12px; right: 12px; top: auto; bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  width: auto !important;
+  padding: 12px 16px 12px; border-radius: 16px;
+  box-shadow: 0 -8px 34px rgba(24, 18, 12, .22);
+  animation: fnSheetIn .2s ease both;
+}
+.fn-pop.as-sheet .fnp-text { max-height: 46vh; font-size: 15px; }
+@keyframes fnSheetIn { from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: none; } }
+
 /* 就一行、居中、虚线上沿，像书里的脚注分隔线，不抢正文 */
 .ch-notes-entry {
   display: block; width: 100%; margin: 18px 0 6px; padding: 10px 0 4px;
