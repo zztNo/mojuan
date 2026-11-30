@@ -642,7 +642,7 @@
     shelf: [],
     progress: {},
     lastRead: '',
-    settings: { theme: 'day', fs: 19, lh: 2, paraGap: 1.1, indent: true, paper: 'xuan', lastDayPaper: 'xuan', font: 'song', chapterFont: '', underlineWidth: 1, cleanRules: [], s2t: false, pageMode: 'flip', flipAnim: 'realistic', columns: 'auto', rate: 1, rateByBook: {}, ratePerBook: false, voiceURI: '', voice2URI: '', listenFollow: true },
+    settings: { theme: 'day', fs: 19, lh: 2, paraGap: 1.1, indent: true, paper: 'xuan', lastDayPaper: 'xuan', font: 'song', chapterFont: '', underlineWidth: 1, cleanRules: [], s2t: false, pageMode: 'flip', flipAnim: 'realistic', columns: 'auto', rate: 1, rateByBook: {}, ratePerBook: false, voiceURI: '', voice2URI: '', listenFollow: true, imagePaper: 'auto' },
     /* 只记真实开卷记录：hist 存最近 30 天的开卷日期，streak 为连续天数。
      * 旧版这里有 coins（墨币），没有消耗场景，已去掉。 */
     checkin: { last: '', days: 0, streak: 0, hist: [] },
@@ -747,6 +747,8 @@
           }
           s.rateByBook = clean;
           s.ratePerBook = !!src.ratePerBook;
+          /* 图版只认这四档，别让旧备份里一个没见过的值把图片画成一片黑 */
+          s.imagePaper = ['auto', 'off', 'dim', 'invert'].indexOf(src.imagePaper) >= 0 ? src.imagePaper : 'auto';
           return s;
         })(),
         checkin: Object.assign({}, DEFAULTS.checkin, (raw || {}).checkin || {}),
@@ -4392,7 +4394,7 @@ MJ.sources.register({
         <button class="rb-mbtn" data-action="reader-search" title="在本书中搜索">${icon('search')}<span>搜索</span></button>
       </div>`;
     /* tabindex="-1"：抽屉关掉后焦点要能回到阅读器本身，否则会掉到 body（读屏会从头念） */
-    return `<div class="reader mode-${flip ? 'flip' : 'scroll'}" id="reader" tabindex="-1" data-paper="${state.settings.paper}">
+    return `<div class="reader mode-${flip ? 'flip' : 'scroll'}" id="reader" tabindex="-1" data-paper="${state.settings.paper}" data-imgpaper="${imagePaperMode()}">
       <div class="sr-announce" id="readerAnnounce" role="status" aria-live="polite" aria-atomic="true"></div>
       <div class="reader-top" id="readerTop">
         <button class="icon-btn" data-action="reader-back" title="返回">${icon('back')}</button>
@@ -4444,6 +4446,8 @@ MJ.sources.register({
     } else state.settings.paper = state.settings.lastDayPaper || 'xuan';
     state.settings.theme = night ? 'night' : 'day';
     save(); applyTheme();
+    /* 纸变了，「随纸张」的图版也得跟着变：夜墨压暗，日光还原本色 */
+    applyImagePaper();
     if ($('#reader')) { applyReaderStyle(); syncReaderMenu(); }
     return night;
   }
@@ -8309,7 +8313,7 @@ MJ.sources.register({
     if (b.local && !contentCache[id]) {
       canReuse = false;
       document.body.style.overflow = 'hidden';
-      readerRoot.innerHTML = `<div class="reader" data-paper="${state.settings.paper}"><div class="reader-loading">正 在 展 卷 …</div></div>`;
+      readerRoot.innerHTML = `<div class="reader" data-paper="${state.settings.paper}" data-imgpaper="${imagePaperMode()}"><div class="reader-loading">正 在 展 卷 …</div></div>`;
       try {
         const rec = await loadContent(id);
         if (token !== readerToken) return;
@@ -8335,7 +8339,7 @@ MJ.sources.register({
       if (hasAsync && !SRC.getChapterSync(id, ch) && !cached) {
         canReuse = false;
         document.body.style.overflow = 'hidden';
-        readerRoot.innerHTML = `<div class="reader" data-paper="${state.settings.paper}"><div class="reader-loading">正 在 展 卷 …</div></div>`;
+        readerRoot.innerHTML = `<div class="reader" data-paper="${state.settings.paper}" data-imgpaper="${imagePaperMode()}"><div class="reader-loading">正 在 展 卷 …</div></div>`;
       }
       if (hasAsync) {
         await ensureChapter(b, ch);
@@ -8553,6 +8557,11 @@ MJ.sources.register({
         </div></div>
         <div class="rs-row"><label>纸张</label><div class="rs-pills">${paperList.map(([k, c]) =>
           `<button class="rs-pill ${state.settings.paper === k ? 'active' : ''}" data-action="set-paper" data-val="${k}"><span class="paper-dot" style="background:${c};vertical-align:middle;margin-right:6px"></span>${({ xuan: '宣纸', bamboo: '青竹', sheep: '羊皮', night: '夜墨' })[k]}</button>`).join('')}</div></div>
+        <div class="rs-row"><label>图版</label><div class="rs-pills">${[['auto', '随纸张'], ['off', '原样'], ['dim', '压暗'], ['invert', '反色']].map(([k, l]) =>
+          `<button class="rs-pill ${(state.settings.imagePaper || 'auto') === k ? 'active' : ''}" data-action="set-imgpaper" data-val="${k}">${l}</button>`).join('')}</div></div>
+        <div class="rs-hint" id="imgPaperHint">${imagePaperMode() === 'invert'
+          ? '反色：白底黑线的扫描卷翻成黑底白字，夜里不刺眼；彩色插画会变成负片，读完记得切回来。'
+          : '夜墨下白底的扫描图会亮一屏。「随纸张」在夜墨时压暗、日光里保持原样；扫描版黑白漫画用「反色」更彻底。'}</div>
         <div class="rs-row"><label>读墨</label><div class="rs-pills">
           <button class="rs-pill ${state.settings.pageMode === 'flip' ? 'active' : ''}" data-action="set-pagemode" data-val="flip">左右翻页</button>
           <button class="rs-pill ${state.settings.pageMode === 'scroll' ? 'active' : ''}" data-action="set-pagemode" data-val="scroll">上下滚动</button>
@@ -9169,6 +9178,22 @@ MJ.sources.register({
     document.body.dataset.theme = state.settings.theme === 'night' ? 'night' : 'day';
     const u = $('#themeIcon use'); if (u) u.setAttribute('href', state.settings.theme === 'night' ? '#i-sun' : '#i-moon');
     const meta = $('meta[name="theme-color"]'); if (meta) meta.setAttribute('content', state.settings.theme === 'night' ? '#14181a' : '#f5f1e8');
+  }
+
+  /* ---------- 图版：夜读时把白底的图压暗 ---------- */
+  const IMAGE_PAPER = ['auto', 'off', 'dim', 'invert'];
+  /* auto 跟着纸张走：夜墨压暗、其余原样。分成四档而不是一个开关，
+     是因为扫描版黑白漫画该反色、彩色插画只能压暗——反色会把彩图变成负片 */
+  function imagePaperMode() {
+    const v = IMAGE_PAPER.indexOf(state.settings.imagePaper) >= 0 ? state.settings.imagePaper : 'auto';
+    if (v !== 'auto') return v;
+    return state.settings.paper === 'night' ? 'dim' : 'off';
+  }
+  /* 档位挂在 #reader 的 data 上，不写进 img 的 style：翻页每翻一次都重画
+     DOM，内联样式跟着旧节点一起没了，而选择器一直有效 */
+  function applyImagePaper() {
+    const r = $('#reader');
+    if (r) r.dataset.imgpaper = imagePaperMode();
   }
 
   /* ---------- 事件 ---------- */
@@ -9869,8 +9894,24 @@ MJ.sources.register({
           state.settings.theme = 'day';
         }
         save(); applyTheme(); applyReaderStyle();
+        /* 「随纸张」跟着纸走：切到夜墨那一刻图版就得压暗，不用等下次开卷 */
+        applyImagePaper();
         if (!$('#reader')) { rerender(); break; }
         $$('#readerPanel .rs-pill').forEach((p) => { if (p.dataset.action === 'set-paper') p.classList.toggle('active', p.dataset.val === val); });
+        break;
+      }
+      case 'set-imgpaper': {
+        state.settings.imagePaper = IMAGE_PAPER.indexOf(val) >= 0 ? val : 'auto';
+        save(); applyImagePaper();
+        $$('#readerPanel .rs-pill').forEach((p) => {
+          if (p.dataset.action === 'set-imgpaper') p.classList.toggle('active', p.dataset.val === state.settings.imagePaper);
+        });
+        const hint = $('#imgPaperHint');
+        if (hint) {
+          hint.textContent = imagePaperMode() === 'invert'
+            ? '反色：白底黑线的扫描卷翻成黑底白字，夜里不刺眼；彩色插画会变成负片，读完记得切回来。'
+            : '夜墨下白底的扫描图会亮一屏。「随纸张」在夜墨时压暗、日光里保持原样；扫描版黑白漫画用「反色」更彻底。';
+        }
         break;
       }
       case 'set-columns': {

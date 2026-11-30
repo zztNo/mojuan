@@ -939,6 +939,11 @@ body[data-theme="night"] .lp-sent {
   background: color-mix(in srgb, var(--reader-bg) 97%, transparent);
   border-top: 1px solid color-mix(in srgb, var(--reader-ink) 12%, transparent);
   box-shadow: 0 -10px 30px rgba(0, 0, 0, .08); animation: fadeUp .25s ease both;
+  /* 设置项一路加到「图版」之后，内容已经比一屏手机高：不给它一个滚动区，
+     面板顶部（字号那一行）就会被顶出屏幕，手指够不着。留 10px 露出上沿，
+     让人看得出这张纸还在往上收。 */
+  max-height: calc(100% - 10px); overflow-y: auto; overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 /* 设置面板的文字要满足 AA 4.5:1：默认 --reader-sub 在面板底色上只有 3.5~4.4，
    这里改用正文墨色（日间深 / 夜墨亮），对比度才够。active 药丸同理，
@@ -950,6 +955,9 @@ body[data-theme="night"] .lp-sent {
 /* 内嵌语速滑杆的预设按钮同样要跟随纸色，夜墨下全局朱砂只有 2.66:1 */
 .reader-settings .rate-preset.active { color: var(--reader-ink); border-color: var(--reader-ink); }
 .rs-row { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; font-family: var(--font-ui); font-size: 12.5px; }.rs-row > label { width: 40px; color: var(--rs-label); flex: none; }
+/* 一行小字说明：左对齐到标签右侧（40 标签 + 10 间距），上边收一点贴着上一行 */
+.rs-hint { margin: -6px 0 16px 50px; font-family: var(--font-ui); font-size: 11px;
+  line-height: 1.6; color: var(--rs-label); }
 .rs-pills { display: flex; gap: 8px; flex-wrap: wrap; }
 .rs-pill { min-width: 44px; padding: 6px 9px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--reader-ink) 14%, transparent); font-size: 12.5px; }
 .rs-pill.active { border-color: var(--rs-active); color: var(--rs-active); background: color-mix(in srgb, var(--reader-ink) 8%, transparent); font-weight: 700; }
@@ -1175,6 +1183,14 @@ body[data-theme="night"] .lp-sent {
 .comic-page.dual img { flex: 1 1 50%; width: 50%; min-width: 0; }
 .comic-page.dual img + img { border-left: 1px solid color-mix(in srgb, var(--reader-ink) 14%, transparent); }
 .comic-page.dual.cropped img { flex: 1 1 0; width: auto; height: 100vh; object-fit: cover; }
+/* ---------- 图版：夜读时把白底的图压暗或反色 ----------
+   只挂在 #reader 上：翻页每翻一次都重画 DOM，写进 img 的 style 会随旧节点一起
+   被丢掉，用选择器才管得住新画出来的那一页。封面与界面图标不是 #reader 里的
+   img（svg / 背景图），不会跟着变。
+   反色用 invert + 补一次色相，明暗翻过来而红还是红——只适合白底黑线的扫描卷；
+   彩色插画压暗即可。 */
+#reader[data-imgpaper="dim"] img { filter: brightness(.5) contrast(1.04) saturate(.9); }
+#reader[data-imgpaper="invert"] img { filter: invert(1) hue-rotate(180deg) brightness(.86); }
 /* 书源检测结果：绿勾 / 朱砂叉，单独一行，别跟「现有 N 卷」挤在一起换行 */
 .src-health { display: block; margin-top: 3px; font-weight: 600; }
 .src-health.ok { color: #2f7d4f; }
