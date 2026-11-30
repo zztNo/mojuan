@@ -3132,6 +3132,77 @@ MJ.sources.register({
       </div></div>`;
   }
 
+  /* 读墨年历：最近半年的每日时长热力图 + 按卷排行。
+     数据只有 readLog（每日秒数）与 readEvents（翻章事件），不额外记录任何东西。 */
+  function readHeatmapHtml() {
+    const log = state.readLog || {};
+    if (!Object.keys(log).length) return '';
+    const dayMs = 86400000;
+    const now = new Date();
+    const endDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const WEEKS = 26;
+    /* 最后一列是本周：从本周日往前推 WEEKS-1 周，凑成完整的 7 行 */
+    const start = new Date(endDay.getTime() - (endDay.getDay() + (WEEKS - 1) * 7) * dayMs);
+    const cols = [];
+    let accSec = 0, readDays = 0;
+    for (let w = 0; w < WEEKS; w++) {
+      const cells = [];
+      for (let d = 0; d < 7; d++) {
+        const cur = new Date(start.getTime() + (w * 7 + d) * dayMs);
+        const key = ymd(cur);
+        const min = Math.round((log[key] || 0) / 60);
+        if (log[key]) { accSec += log[key]; readDays += 1; }
+        const future = cur > endDay;
+        const lv = future ? -1 : (min <= 0 ? 0 : (min < 15 ? 1 : (min < 40 ? 2 : (min < 90 ? 3 : 4))));
+        cells.push({ key, min, lv, future, today: key === today() });
+      }
+      cols.push(cells);
+    }
+    /* 最长连续开卷：按日期排序，逐日比对是否相差一天 */
+    const sorted = Object.keys(log).filter((k) => log[k] > 0).sort();
+    let best = 0, run = 0, prev = '';
+    sorted.forEach((k) => {
+      const t = new Date(k + 'T00:00:00').getTime();
+      run = (prev && Math.round((t - new Date(prev + 'T00:00:00').getTime()) / dayMs) === 1) ? run + 1 : 1;
+      prev = k;
+      if (run > best) best = run;
+    });
+    const hh = Math.floor(accSec / 3600), mm = Math.round((accSec % 3600) / 60);
+    const totalTxt = hh ? hh + ' 小时 ' + mm + ' 分' : mm + ' 分钟';
+    /* 按卷排行：拿翻章事件数当「读得多」的粗略指标，够了，也不额外记账 */
+    const byBook = new Map();
+    (state.readEvents || []).forEach((e) => {
+      if (!e || !e.id) return;
+      byBook.set(e.id, (byBook.get(e.id) || 0) + 1);
+    });
+    const rank = Array.from(byBook.entries())
+      .map(([id, n]) => ({ b: getBook(id), n }))
+      .filter((x) => x.b)
+      .sort((a, b) => b.n - a.n)
+      .slice(0, 5);
+    const rankMax = rank.length ? rank[0].n : 1;
+    return `<div class="section">${sectionHead('读墨年历', '', '')}
+      <div class="read-log heat">
+        <div class="hm-top">
+          <div>近半年累计 <b>${totalTxt}</b> · 读过 <b>${readDays}</b> 天 · 最长连读 <b>${best}</b> 天</div>
+          <div class="hm-legend"><span>少</span>${[0, 1, 2, 3, 4].map((l) => `<i class="hm-cell lv${l}"></i>`).join('')}<span>多</span></div>
+        </div>
+        <div class="hm-months" aria-hidden="true">${cols.map((cells, i) => {
+          const m = Number(cells[0].key.slice(5, 7));
+          const prev = i ? Number(cols[i - 1][0].key.slice(5, 7)) : -1;
+          return `<span>${m !== prev ? m + '月' : ''}</span>`;
+        }).join('')}</div>
+        <div class="hm-grid" role="img" aria-label="近半年每日读墨时长热力图">
+          ${cols.map((cells) => `<div class="hm-col">${cells.map((c) =>
+            `<i class="hm-cell lv${c.lv < 0 ? 0 : c.lv}${c.future ? ' future' : ''}${c.today ? ' today' : ''}" title="${c.key}${c.future ? '' : ' · ' + (c.min ? c.min + ' 分钟' : '未读')}"></i>`).join('')}</div>`).join('')}
+        </div>
+        ${rank.length ? `<div class="hm-rank"><div class="hm-rank-title">翻得最多的几卷</div>
+          ${rank.map((r) => `<div class="hm-rank-row"><span class="hm-rank-name">《${esc(r.b.title)}》</span>
+            <span class="hm-rank-bar"><i style="width:${Math.max(6, Math.round(r.n / rankMax * 100))}%"></i></span>
+            <span class="hm-rank-n">${r.n} 章</span></div>`).join('')}</div>` : ''}
+      </div></div>`;
+  }
+
   /* ---------- 页面：我的 ---------- */
   /* ---------- 键盘捷径说明 ---------- */
   function openShortcutHelp() {
@@ -3216,6 +3287,7 @@ MJ.sources.register({
       <div class="stat-card"><b>${opened}</b><span>开卷（卷）</span></div>
     </div>`;
     html += readLogHtml();
+    html += readHeatmapHtml();
     html += readTimelineHtml();
     html += `<div class="section">${sectionHead('每日开卷', '', '')}
       <div class="checkin-card">
