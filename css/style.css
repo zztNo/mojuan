@@ -322,6 +322,34 @@ img, svg { display: block; }
 }
 .cover-badge.ghost { background: rgba(20, 24, 26, .62); backdrop-filter: blur(3px); }
 .book-list { display: flex; flex-direction: column; gap: 12px; }
+/* 手动排序的把手：只在「自定义」排序下出现。贴在封面左上角，
+   不挡「收下 / 未读角标」那些 —— 那两个在右上和左侧 -3px。 */
+.shelf-grip {
+  position: absolute; left: 5px; top: 5px; z-index: 6;
+  width: 24px; height: 24px; padding: 0; border: 0; border-radius: 7px;
+  display: flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--paper) 80%, transparent);
+  color: var(--ink-3); cursor: grab; touch-action: none;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, .18);
+  transition: color .15s, background .15s, transform .15s;
+}
+.shelf-grip .ic { width: 13px; height: 13px; }
+.shelf-grip:hover, .shelf-grip:focus-visible { color: var(--cinnabar); background: var(--paper); }
+.shelf-grip:focus-visible { outline: 2px solid var(--cinnabar); outline-offset: 2px; }
+/* 列表模式的行够高，把手放回正常流里，跟封面并排就行 */
+.shelf-grip.row { position: static; flex: none; align-self: center; box-shadow: none; background: none; }
+body.shelf-dragging, body.shelf-dragging .shelf-grip { cursor: grabbing; }
+/* 拖动中的原卡片：留在原位占着格子，半透明当落点提示 */
+.shelf-src { opacity: .26; }
+.shelf-ghost .shelf-grip { display: none; }
+.shelf-ghost {
+  position: fixed; z-index: 920; margin: 0; pointer-events: none; border-radius: 10px;
+  background: var(--paper); opacity: .96; transform: scale(1.03) rotate(-1.2deg);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, .26);
+}
+.shelf-drag-hint { font-size: 11.5px; line-height: 1.7; color: var(--ink-3); margin: -2px 0 12px 2px; }
+/* 一搜索就把把手收起来：画面上只剩几卷还能拖，落点会算歪 */
+.drag-off .shelf-grip { display: none; }
 .book-row {
   display: flex; gap: 15px; padding: 12px; border-radius: 12px; background: var(--paper-2);
   border: 1px solid var(--line); cursor: pointer; align-items: center;

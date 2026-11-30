@@ -2299,7 +2299,11 @@ MJ.sources.register({
            title="${inShelf ? '已在藏卷 · 点击移出' : '收入藏卷'}" aria-label="${inShelf ? '移出藏卷' : '收入藏卷'}">${icon(inShelf ? 'check' : 'plus', 'ic-sm')}</button>`
       : '';
     const tap = opts.edit ? 'pick-book' : (opts.shelf ? 'shelf-read' : 'open-book');
+    const grip = opts.drag
+      ? `<button type="button" class="shelf-grip" data-shelf-grip="1" title="拖住它换位置，或用方向键移动" aria-label="调整《${esc(b.title)}》的位置，可拖拽或用方向键">${icon('list', 'ic-sm')}</button>`
+      : '';
     return `<div class="book-card ${opts.edit ? 'editable' : ''} ${picked ? 'picked' : ''}" data-action="${tap}" data-id="${b.id}" ${opts.shelf ? 'data-shelf-card="1"' : ''} data-st="${esc(b.title.toLowerCase())}" data-sa="${esc((b.author || '').toLowerCase())}" data-sc="${esc((b.category || '').toLowerCase())}">
+      ${grip}
       <div class="cover-wrap">${coverHtml(b)}${badge}${unreadBadge}${pick}${quick}</div>
       <div class="book-name">${esc(b.title)}</div>
       <div class="book-meta"><span class="bm-text">${esc(b.author)} · ${esc(b.category)}</span>${miniTags(b)}</div>
@@ -2322,8 +2326,11 @@ MJ.sources.register({
       ? `<div class="pick-box row ${picked ? 'on' : ''}" data-action="pick-book" data-id="${b.id}">${picked ? icon('check', 'ic-sm') : ''}</div>`
       : '';
     const tap = opts.edit ? 'pick-book' : (opts.shelf ? 'shelf-read' : 'open-book');
+    const grip = opts.drag
+      ? `<button type="button" class="shelf-grip row" data-shelf-grip="1" title="拖住它换位置，或用方向键移动" aria-label="调整《${esc(b.title)}》的位置，可拖拽或用方向键">${icon('list', 'ic-sm')}</button>`
+      : '';
     return `<div class="book-row ${opts.edit ? 'editable' : ''} ${picked ? 'picked' : ''}" data-action="${tap}" data-id="${b.id}" ${opts.shelf ? 'data-shelf-card="1"' : ''} data-st="${esc(b.title.toLowerCase())}" data-sa="${esc((b.author || '').toLowerCase())}" data-sc="${esc((b.category || '').toLowerCase())}">
-      ${pick}
+      ${grip}${pick}
       ${opts.rank ? `<div class="rank-no ${i < 3 ? 'top' : ''}">${i + 1}</div>` : ''}
       <div style="width:62px;flex:none">${coverHtml(b)}</div>
       <div class="book-row-info">
@@ -2413,7 +2420,7 @@ MJ.sources.register({
       `<button class="chip ${ui.shelfFilter === k ? 'active' : ''}" data-action="set-shelf-filter" data-val="${k}" ${k !== 'all' && !tagN(k) ? 'disabled' : ''}>${l} ${tagN(k)}</button>`).join('')}</div>`;
     html += `<div class="chip-row shelf-autogroup"><span class="ag-label">自动</span>${[['new', '未读'], ['reading', '在读'], ['read', '已读']].map(([k, l]) =>
       `<button class="chip chip-sm ${ui.shelfFilter === 'auto:' + k ? 'active' : ''}" data-action="set-shelf-filter" data-val="auto:${k}" ${!tagN('auto:' + k) ? 'disabled' : ''}>${l} ${tagN('auto:' + k)}</button>`).join('')}</div>`;
-    html += `<div class="chip-row shelf-sorts">${[['recent', '最近阅读'], ['name', '书名'], ['added', '添加顺序']].map(([k, l]) =>
+    html += `<div class="chip-row shelf-sorts">${[['recent', '最近阅读'], ['manual', '自定义'], ['name', '书名'], ['added', '添加顺序']].map(([k, l]) =>
       `<button class="chip ${ui.shelfSort === k ? 'active' : ''}" data-action="set-shelf-sort" data-val="${k}">${l}</button>`).join('')}</div>`;
     html += `<div class="shelf-search${ui.shelfFt ? ' ft-on' : ''}">${icon('search', 'ic-sm')}<input id="shelfSearch" placeholder="${ui.shelfFt ? '搜正文，在所有已存本机的卷里找' : '搜书名 / 作者 / 分类'}" value="${esc(ui.shelfSearch || '')}" autocomplete="off"><button class="shelf-ft-btn ${ui.shelfFt ? 'active' : ''}" data-action="toggle-shelf-ft" title="不只是书名：到正文里找一句话" aria-pressed="${ui.shelfFt ? 'true' : 'false'}">全文</button><button class="shelf-search-clear" data-action="clear-shelf-search" title="清空" ${ui.shelfSearch ? '' : 'hidden'}>${icon('close', 'ic-sm')}</button></div>`;
     html += `<div id="shelfFt" class="shelf-ft" hidden></div>`;
@@ -2446,6 +2453,7 @@ MJ.sources.register({
       if (x.pinned !== y.pinned) return y.pinned - x.pinned;
       if (ui.shelfSort === 'name') return x.title < y.title ? -1 : 1;
       if (ui.shelfSort === 'added') return x.pos - y.pos;
+      if (ui.shelfSort === 'manual') return x.pos - y.pos;
       return y.updated - x.updated;
     });
     if (ui.shelfFilter === 'all') { /* 不过滤 */ }
@@ -2457,16 +2465,24 @@ MJ.sources.register({
        统一由 applyShelfSearch 切 hidden，DOM 里始终保留当前分组的全部卡片。 */
     ui.shelfVisibleIds = order.map((b) => b.id);
     pruneShelfPick();
+    /* 手动排序只在「全部 + 没搜索 + 不在整理」时开启：筛掉一部分还敢拖，落点算不准，
+       一松手被筛掉的卷会跑到别处去。 */
+    const canDrag = ui.shelfSort === 'manual' && !ui.editMode && ui.shelfFilter === 'all' && !ui.shelfSearch;
+    if (ui.shelfSort === 'manual') {
+      html += `<div class="shelf-drag-hint">${canDrag
+        ? '拖住封面左上角的把手换位置 · 置顶的卷始终排在最前'
+        : '把筛选切回「全部」、清掉搜索，才能拖动排序'}</div>`;
+    }
     if (!order.length) {
       html += `<div class="empty">${icon('search')}<p>这个分组还空着，长按卷册可批量理卷</p>
         <button class="btn btn-ghost" data-action="set-shelf-filter" data-val="all">看全部</button></div>`;
     } else {
       html += `<div id="shelfBooks">` + (state.viewMode === 'grid'
-        ? `<div class="book-grid density-${esc(state.density || 'cozy')}">${order.map((b) => bookCard(b, {
-            shelf: true, edit: ui.editMode,
+        ? `<div class="book-grid density-${esc(state.density || 'cozy')}${canDrag ? ' drag-on' : ''}">${order.map((b) => bookCard(b, {
+            shelf: true, edit: ui.editMode, drag: canDrag,
             badge: b.status === '连载' && (state.progress[b.id] || {}).updated ? '有更新' : ''
           })).join('')}</div>`
-        : `<div class="book-list">${order.map((b, i) => bookRow(b, i, { shelf: true, edit: ui.editMode })).join('')}</div>`) + `</div>`;
+        : `<div class="book-list${canDrag ? ' drag-on' : ''}">${order.map((b, i) => bookRow(b, i, { shelf: true, edit: ui.editMode, drag: canDrag })).join('')}</div>`) + `</div>`;
       html += `<div id="shelfNoMatch" class="empty" hidden>${icon('search')}<p>没找到匹配的卷</p><button class="btn btn-ghost" data-action="clear-shelf-search">清空搜索</button></div>`;
     }
     if (ui.editMode) {
@@ -2538,13 +2554,143 @@ MJ.sources.register({
     });
     ui.shelfVisibleIds = vis; /* 整理/全选只作用于当前可见的卷 */
     pruneShelfPick();
+    /* 一搜索就把把手收起来：画面上只剩几卷还让人拖，落点算不准，
+       松手可能把没显示的卷挤到别处。清空搜索后把手自己回来。 */
+    const wrap = $('#shelfBooks');
+    if (wrap) wrap.classList.toggle('drag-off', !!q);
     const empty = $('#shelfNoMatch');
     if (empty) empty.hidden = vis.length > 0 || !q;
     const clr = $('.shelf-search-clear');
     if (clr) clr.hidden = !ui.shelfSearch;
   }
 
-  /* ---------- 跨卷全文检索 ---------- */
+  /* ---------- 书架手动排序：按住把手拖动换位置 ---------- */
+  /* 用 Pointer 事件自己实现，不靠 HTML5 拖放——那套在触屏上根本不触发。
+     拖动时原卡片留在原位当占位（半透明），另起一个 fixed 的影分身跟着手指走；
+     每移动一次就按「离指针最近的格子」把原卡片插进去，松手时读一遍 DOM 顺序。
+     置顶的卷永远排在前面：落点若跨过置顶区，会在落盘时被收回置顶区之后。 */
+  let shelfDrag = null;
+  function shelfCardsIn(grid) {
+    return Array.from((grid || document).querySelectorAll('[data-shelf-card]')).filter((el) => !el.hidden);
+  }
+  function shelfDragStart(card, ev) {
+    const rect = card.getBoundingClientRect();
+    const ghost = card.cloneNode(true);
+    ghost.classList.add('shelf-ghost');
+    ghost.style.width = rect.width + 'px';
+    ghost.style.height = rect.height + 'px';
+    ghost.style.left = rect.left + 'px';
+    ghost.style.top = rect.top + 'px';
+    ghost.removeAttribute('data-action');
+    /* 影分身只是「看着像」：把身份属性摘掉，免得被搜索/选择器当成真的第五张卡 */
+    ghost.removeAttribute('data-shelf-card');
+    ghost.removeAttribute('data-id');
+    document.body.appendChild(ghost);
+    card.classList.add('shelf-src');
+    shelfDrag = {
+      card, ghost,
+      dx: ev.clientX - rect.left,
+      dy: ev.clientY - rect.top,
+      moved: false
+    };
+    document.body.classList.add('shelf-dragging');
+    window.addEventListener('pointermove', shelfDragMove, { passive: true });
+    window.addEventListener('pointerup', shelfDragEnd);
+    window.addEventListener('pointercancel', shelfDragEnd);
+  }
+  function shelfDragMove(ev) {
+    if (!shelfDrag) return;
+    const { card, ghost, dx, dy } = shelfDrag;
+    ghost.style.left = (ev.clientX - dx) + 'px';
+    ghost.style.top = (ev.clientY - dy) + 'px';
+    shelfDrag.moved = true;
+    const grid = card.parentElement;
+    const list = shelfCardsIn(grid).filter((el) => el !== card);
+    if (!list.length) return;
+    let best = null, bestD = Infinity;
+    list.forEach((el) => {
+      const r = el.getBoundingClientRect();
+      const d = Math.hypot(r.left + r.width / 2 - ev.clientX, r.top + r.height / 2 - ev.clientY);
+      if (d < bestD) { bestD = d; best = el; }
+    });
+    if (!best) return;
+    const r = best.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    /* 上下差得多就按「在目标上沿还是下沿」判，同一行里则按左右判 */
+    const before = Math.abs(ev.clientY - cy) > r.height / 4 ? ev.clientY < cy : ev.clientX < cx;
+    if (before ? card.nextElementSibling === best : card.previousElementSibling === best) return;
+    grid.insertBefore(card, before ? best : best.nextSibling);
+  }
+  function shelfDragEnd() {
+    window.removeEventListener('pointermove', shelfDragMove);
+    window.removeEventListener('pointerup', shelfDragEnd);
+    window.removeEventListener('pointercancel', shelfDragEnd);
+    document.body.classList.remove('shelf-dragging');
+    const d = shelfDrag;
+    shelfDrag = null;
+    if (!d) return;
+    if (d.ghost) d.ghost.remove();
+    if (d.card) d.card.classList.remove('shelf-src');
+    if (!d.moved) return;
+    commitShelfOrder(d.card);
+  }
+  /* 把 DOM 里的顺序写回 state.shelf。置顶的卷稳定地提到最前，
+     其它保持用户拖的样子；写完重排一次让画面与存档一致。 */
+  function commitShelfOrder(card, focusId) {
+    const grid = (card && card.parentElement) || $('#shelfBooks');
+    const ids = shelfCardsIn(grid).map((el) => el.dataset.id).filter(Boolean);
+    if (!ids.length) return;
+    const pinnedSet = new Set(state.pinned || []);
+    const head = ids.filter((id) => pinnedSet.has(id));
+    const tail = ids.filter((id) => !pinnedSet.has(id));
+    const next = head.concat(tail);
+    /* 筛掉/搜索时 DOM 里只有一部分卷：把没在画面上的卷按原相对顺序补在末尾，
+       绝不因为一次拖拽把它们从藏卷里删掉 */
+    const seen = new Set(next);
+    (state.shelf || []).forEach((id) => { if (!seen.has(id) && getBook(id)) { seen.add(id); next.push(id); } });
+    const changed = next.length !== state.shelf.length || next.some((id, i) => state.shelf[i] !== id);
+    if (!changed) return;
+    state.shelf = next;
+    save();
+    /* 键盘移动时说清落在第几卷；拖动时不必每帧报数，松手给一句就好 */
+    toast(focusId
+      ? `《${(getBook(focusId) || {}).title || ''}》已移到第 ${next.indexOf(focusId) + 1} 卷`
+      : '已按你的顺序排好');
+    rerender();
+    /* 键盘移动后把焦点还给同一张卡片的把手，不然焦点掉回页首，下一步就没法接着按了 */
+    if (focusId) requestAnimationFrame(() => {
+      const el = document.querySelector(`[data-shelf-card][data-id="${focusId}"] [data-shelf-grip]`);
+      if (el) el.focus();
+    });
+  }
+  /* 键盘也能排：把手是按钮，聚焦后按方向键一格一格挪 */
+  document.addEventListener('keydown', (e) => {
+    const grip = e.target.closest && e.target.closest('[data-shelf-grip]');
+    if (!grip) return;
+    const dir = (e.key === 'ArrowUp' || e.key === 'ArrowLeft') ? -1
+      : (e.key === 'ArrowDown' || e.key === 'ArrowRight') ? 1 : 0;
+    if (!dir) return;
+    e.preventDefault();
+    const card = grip.closest('[data-shelf-card]');
+    if (!card) return;
+    const sib = dir < 0 ? card.previousElementSibling : card.nextElementSibling;
+    if (!sib || !sib.matches('[data-shelf-card]')) return;
+    card.parentElement.insertBefore(dir < 0 ? card : sib, dir < 0 ? sib : card);
+    commitShelfOrder(card, card.dataset.id);
+  });
+  /* 只有按在把手上才开始拖：否则整张卡片是「打开这一卷」，一碰就跑不好用 */
+  document.addEventListener('pointerdown', (e) => {
+    const grip = e.target.closest && e.target.closest('[data-shelf-grip]');
+    if (!grip || e.button > 0) return;
+    /* 搜索中/整理中一律不接拖拽（把手这时本该是藏起来的，这里再兜一层） */
+    if (ui.shelfSearch || ui.editMode) return;
+    const card = grip.closest('[data-shelf-card]');
+    if (!card) return;
+    e.preventDefault();
+    shelfDragStart(card, e);
+  }, { passive: false });
+
+
   /* 书架搜索原先只认书名/作者/分类。想找「那句写在哪个卷里」得一本本点开翻——
      这里把本机有正文的卷全扫一遍：本地卷、内置卷、在线卷已缓存的部分都算，
      没有正文的卷直接跳过并在结果里说明，不假装「全书都搜过了」。 */
@@ -7679,6 +7825,8 @@ MJ.sources.register({
   /* ---------- 事件 ---------- */
   document.addEventListener('click', (e) => {
     if (ui.longPressed) { ui.longPressed = false; e.preventDefault(); return; }
+    /* 排序把手：点它只该「准备拖」，不该顺手把卷打开 */
+    if (e.target.closest('[data-shelf-grip]')) { e.preventDefault(); return; }
     /* 整理模式下行内任意位置都算勾选，别让点标题把面板关掉 */
     if (ui.noteMulti) {
       const row = e.target.closest('[data-note-item]');
