@@ -755,6 +755,26 @@ button.mc-day:focus-visible { outline: 2px solid var(--cinnabar); outline-offset
   border-radius: 3px;
   transition: background .3s ease;
 }
+/* 句级跟读：整段的暖底让给那一句，段落只留左侧朱砂竖线当「这一段」的定位，
+   否则一句压在整段底纹上，两层朱砂叠着看谁也看不清 */
+.reader-paper p.lp-active.lp-follow, .flip-page p.lp-active.lp-follow {
+  background: none;
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--cinnabar) 55%, transparent);
+}
+.lp-sent {
+  background: color-mix(in srgb, var(--cinnabar) 15%, transparent);
+  box-shadow: inset 0 -1px 0 0 color-mix(in srgb, var(--cinnabar) 42%, transparent);
+  border-radius: 2px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  transition: background .25s ease;
+}
+/* 夜墨的朱砂换成偏亮的 #d17663，同样的 15% 铺在深纸上发灰、像块脏渍；
+   加深一档、下划线也提亮，才认得出「这一句」而不是「这一块」 */
+body[data-theme="night"] .lp-sent {
+  background: color-mix(in srgb, var(--cinnabar) 26%, transparent);
+  box-shadow: inset 0 -1px 0 0 color-mix(in srgb, var(--cinnabar) 62%, transparent);
+}
 /* 目录面板里的「继续读」一键跳到上次章节 */
 .cat-resume { display: flex; align-items: center; gap: 6px; width: 100%; margin-bottom: 10px; padding: 9px 11px;
   border: 1px solid color-mix(in srgb, var(--cinnabar) 38%, transparent);
@@ -1864,6 +1884,11 @@ body[data-theme="night"] .rank-tab.active { background: #333c3e; color: #e8a08d;
 .listen-panel .rs-pills { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 /* 范围只有两档，别跟着定时用三列、留一个空格；副标说明「念完会怎样」，比原来一键切换好懂 */
 .listen-panel .rs-pills.lp-where-scope { grid-template-columns: repeat(3, 1fr); }
+/* 跟读两档：两列，各带一句说明 */
+.listen-panel .rs-pills.lp-follow-pills { grid-template-columns: repeat(2, 1fr); gap: 6px; }
+.lp-follow-pills .rs-pill { padding: 8px 6px; text-align: center; }
+.lp-follow-pills .rs-pill small { display: block; margin-top: 3px; font-size: 10px; line-height: 1.35; color: var(--lsub); }
+.lp-follow-pills .rs-pill.active small { color: var(--lmark); }
 .lp-where-scope .rs-pill small { display: block; margin-top: 2px; font-size: 10px; line-height: 1.4; color: var(--lsub); }
 .lp-where-scope .rs-pill.active small { color: var(--lmark); }
 /* 分角色朗读：三个并排的选择（关闭 / 旁白 / 对话），每个下面挂当前音色 */

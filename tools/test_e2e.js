@@ -822,7 +822,9 @@ const TTS_MOCK = () => {
       groups: [...document.querySelectorAll('#listenPanel .lp-group')].map((e) => e.textContent),
       scope: document.getElementById('ltWhere').textContent
     }));
-    ok('「听到哪儿」把范围和定时收在一页', wherePanel.groups.join('|') === '朗读范围|定时停止', JSON.stringify(wherePanel));
+    /* 跟读开关也收在这一页：范围、怎么跟、什么时候停，问的都是「听到哪儿」 */
+    ok('「听到哪儿」把范围、跟读与定时收在一页',
+      wherePanel.groups.join('|') === '朗读范围|边听边看|定时停止', JSON.stringify(wherePanel));
     await p.click('[data-action="listen-scope"][data-val="chapter"]');
     await p.waitForTimeout(300);
     const l2 = await live();

@@ -642,7 +642,7 @@
     shelf: [],
     progress: {},
     lastRead: '',
-    settings: { theme: 'day', fs: 19, lh: 2, paraGap: 1.1, indent: true, paper: 'xuan', lastDayPaper: 'xuan', font: 'song', chapterFont: '', underlineWidth: 1, cleanRules: [], s2t: false, pageMode: 'flip', flipAnim: 'realistic', columns: 'auto', rate: 1, voiceURI: '', voice2URI: '' },
+    settings: { theme: 'day', fs: 19, lh: 2, paraGap: 1.1, indent: true, paper: 'xuan', lastDayPaper: 'xuan', font: 'song', chapterFont: '', underlineWidth: 1, cleanRules: [], s2t: false, pageMode: 'flip', flipAnim: 'realistic', columns: 'auto', rate: 1, voiceURI: '', voice2URI: '', listenFollow: true },
     /* 只记真实开卷记录：hist 存最近 30 天的开卷日期，streak 为连续天数。
      * 旧版这里有 coins（墨币），没有消耗场景，已去掉。 */
     checkin: { last: '', days: 0, streak: 0, hist: [] },
@@ -6131,7 +6131,10 @@ MJ.sources.register({
     const b = getBook(listen.bookId); if (!b) return false;
     const parts = [chapterList(b)[listen.ch - 1].title].concat(paragraphs(b, listen.ch - 1));
     let pos = 0;
-    listen.paras = parts.map((p) => { pos += p.length + 1; return p; });
+    /* 每段在全章文本里的起点：句子的 start 是整章偏移，减掉段首才是段内位置，
+       句级高亮要靠它把「正在念的这句」对回 DOM 里的文字 */
+    listen.paraBase = [];
+    listen.paras = parts.map((p) => { listen.paraBase.push(pos); pos += p.length + 1; return p; });
     listen.text = parts.join('\n');
     listen.sents = listenSplit(parts);
     listen.sentIndex = 0; listen.charIndex = 0; listen.paraIndex = 0;
@@ -6233,33 +6236,139 @@ MJ.sources.register({
     clearTimeout(listenReviveTimer);
     listenReviveTimer = setTimeout(listenRevive, 800);
   });
+  /* ---------- 边听边看：把「正在念的那一句」在正文里标出来 ---------- */
+  /* 跟读开关：关掉就只出声，正文一页都不动。存在 settings 里，下次进来还认。 */
+  function listenFollowOn() { return state.settings.listenFollow !== false; }
+  let lpSentHost = null, lpSentKey = '', lpSentSpans = null;
+  /* 放开上一次包的那句：把 span 换回纯文本节点再 normalize，
+     否则反复包下去会把一段拆成几十个文本节点，取位置越算越慢。 */
+  function lpClearSentence() {
+    if (lpSentHost && lpSentHost.isConnected) {
+      const spans = lpSentHost.querySelectorAll('.lp-sent');
+      spans.forEach((sp) => {
+        try { sp.parentNode.replaceChild(document.createTextNode(sp.textContent), sp); } catch (e) { /* 忽略 */ }
+      });
+      if (spans.length) lpSentHost.normalize();
+      lpSentHost.classList.remove('lp-follow');
+    }
+    lpSentHost = null; lpSentKey = ''; lpSentSpans = null;
+  }
+  /* 句子在段里的位置。先按算好的字符偏移去对——多数时候一次就对；
+     对不上（净化规则改过字、注号按钮把文本切碎过）就退回按原文找。 */
+  function lpFindSentence(el, text, start, base) {
+    const want = text || '';
+    if (!want) return null;
+    const txt = el.textContent;
+    const guess = start - (Number(base) || 0);
+    const tries = [want, want.trim()];
+    for (let i = 0; i < tries.length; i++) {
+      const w = tries[i];
+      if (!w) continue;
+      if (guess >= 0 && txt.substr(guess, w.length) === w) return [guess, guess + w.length];
+    }
+    for (let i = 0; i < tries.length; i++) {
+      const w = tries[i];
+      if (!w) continue;
+      const k = txt.indexOf(w);
+      if (k >= 0) return [k, k + w.length];
+    }
+    return null;
+  }
+  /* 把 [a,b) 这段字符包成若干 .lp-sent：句子可能跨过 <mark>（划线）与注号按钮，
+     一个 Range 包不住跨节点，就按文本节点逐个包，视觉上仍是连续的一条。 */
+  function lpWrapRange(el, a, b) {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
+    const segs = [];
+    let off = 0, n;
+    while ((n = walker.nextNode())) {
+      const len = n.data.length;
+      if (off + len > a && off < b) segs.push({ n, s: off, e: off + len });
+      off += len;
+    }
+    const out = [];
+    segs.forEach((x) => {
+      const from = Math.max(a, x.s) - x.s;
+      const to = Math.min(b, x.e) - x.s;
+      if (to <= from) return;
+      try {
+        const r = document.createRange();
+        r.setStart(x.n, from);
+        r.setEnd(x.n, to);
+        const sp = document.createElement('span');
+        sp.className = 'lp-sent';
+        r.surroundContents(sp);
+        out.push(sp);
+      } catch (e) { /* 极端结构包不住就跳过这段，别为一句高亮把正文搞坏 */ }
+    });
+    return out;
+  }
+  /* 用户正拖着选字 / 开着划线编辑时不去动 DOM：一包 span，选区就散了 */
+  function lpBusyByUser() {
+    const he = $('#hlEdit');
+    if (he && !he.hidden) return true;
+    const sel = window.getSelection && window.getSelection();
+    return !!(sel && sel.rangeCount && !sel.isCollapsed);
+  }
+  function lpPaintSentence(host, s) {
+    if (!host || !s) return null;
+    const key = listen.ch + ':' + listen.sentIndex;
+    if (lpSentHost === host && lpSentKey === key
+      && lpSentSpans && lpSentSpans.length && lpSentSpans[0].isConnected) return lpSentSpans;
+    /* 先看用户在不在选字：正在选的时候连清都不能清，一改 DOM 选区就没了 */
+    if (lpBusyByUser()) return null;
+    lpClearSentence();
+    const base = (listen.paraBase || [])[s.para] || 0;
+    const rg = lpFindSentence(host, s.t, s.start, base);
+    if (!rg) return null;
+    const spans = lpWrapRange(host, rg[0], rg[1]);
+    if (!spans.length) return null;
+    lpSentHost = host; lpSentKey = key; lpSentSpans = spans;
+    host.classList.add('lp-follow');
+    return spans;
+  }
+  /* 只在这一句已经离开舒服的位置时才滚：句短时每句都居中，页面会一直抖 */
+  function lpEnsureVisible(spans) {
+    if (!spans || !spans.length) return false;
+    const a = spans[0].getBoundingClientRect();
+    const b = spans[spans.length - 1].getBoundingClientRect();
+    const vh = window.innerHeight || document.documentElement.clientHeight || 800;
+    const out = b.bottom > vh * 0.84 || a.top < vh * 0.12;
+    if (!out) return false;
+    const now = Date.now();
+    if (now - lastFollow < 700) return false;
+    lastFollow = now;
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    try { spans[0].scrollIntoView({ block: 'center', inline: 'nearest', behavior: reduce ? 'auto' : 'smooth' }); }
+    catch (e) { spans[0].scrollIntoView(); }
+    return true;
+  }
   function listenScrollToPara() {
     const b = getBook(listen.bookId); if (!b) return;
     if (readerRoot.dataset.currentBook !== b.id) return;
     const paras = readerRoot.querySelectorAll('#readerBody .reader-paper p');
-    const target = paras[Math.max(0, listen.paraIndex - 1)];
+    const s = listen.sents[listen.sentIndex];
+    const pi = s ? s.para : listen.paraIndex;
+    const target = paras[Math.max(0, pi - 1)];
     if (!target) return;
-    /* 高亮当前朗读的段落：与滚动解耦，段落一切换就更新，不受 2.5s 滚动节流影响。
-       Windows SAPI 不触发 onboundary 也能稳定高亮（用的是句子所属的段落信息）。 */
+    /* 段落底纹：与滚动解耦，段落一切换就更新（Windows SAPI 不触发 onboundary
+       时也有句子归属信息，靠的是 s.para，不是 paraIndex）。 */
     if (target !== lastLP) {
-      if (lastLP) lastLP.classList.remove('lp-active');
+      if (lastLP) { lastLP.classList.remove('lp-active'); lastLP.classList.remove('lp-follow'); }
       target.classList.add('lp-active');
       lastLP = target;
     }
-    const r = target.getBoundingClientRect();
-    if (Date.now() - lastFollow < 2500) return;
-    if (r.top > window.innerHeight * 0.8 || r.bottom < window.innerHeight * 0.15) {
-      lastFollow = Date.now();
-      target.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    }
+    if (!listenFollowOn()) { lpClearSentence(); return; }
+    const spans = lpPaintSentence(target, s);
+    if (!spans) return;
+    lpEnsureVisible(spans);
   }
-  /* 翻页模式听书跟随：当前朗读段落不在可视页时，自动翻到那一页并高亮。
-     翻页没有手动滚动条，必须靠翻页把「眼睛的落点」带过去——否则只能干听。 */
+  /* 翻页模式听书跟随：当前朗读段落不在可视页时，自动翻到那一页并高亮，
+     翻过去之后同样把「正在念的那一句」标出来。翻页没有滚动条，只能靠翻页
+     把眼睛的落点带过去——否则只能干听。 */
   function listenFlipFollow() {
     const b = getBook(listen.bookId); if (!b) return;
     if (state.settings.pageMode !== 'flip' || !$('#reader') || !flipState.pages.length) return;
     if (flipState.id !== b.id || flipState.ch !== listen.ch) return;
-    /* 用「正在朗读的这句」所属段落，比 paraIndex 更准：Windows SAPI 不触发 onboundary 时 paraIndex 会滞后一句 */
     const s = listen.sents[listen.sentIndex];
     const targetIdx = (s ? s.para : listen.paraIndex) + 1; // parts[0]=标题→h1(idx1)，段j→flipItems idx(2+j)=para+1
     let page = -1;
@@ -6271,6 +6380,11 @@ MJ.sources.register({
     const fp = $('#flipPage'); if (!fp) return;
     fp.querySelectorAll('.lp-active').forEach((el) => el.classList.remove('lp-active'));
     fp.querySelectorAll('[data-fi="' + targetIdx + '"]').forEach((el) => el.classList.add('lp-active'));
+    if (!listenFollowOn()) { lpClearSentence(); return; }
+    const host = fp.querySelector('[data-fi="' + targetIdx + '"]');
+    /* 翻页是整页重画的，上一次包的 span 连着 DOM 一起没了，这里必然重包一遍 */
+    lpClearSentence();
+    lpPaintSentence(host, s);
   }
   function listenFollowPara() {
     const b = getBook(listen.bookId); if (!b) return;
@@ -6696,6 +6810,7 @@ MJ.sources.register({
     renderListen();
     listenAnnounce('接着念《' + nb.title + '》第 1 章');
     toast('接着念《' + nb.title + '》');
+    listenSyncReaderCh();
     listenSpeak(false);
   }
   /* 锁屏 / 通知栏 / 耳机按键：没有这层，手机一锁屏就断，还得掏出来点播放 */
@@ -6748,6 +6863,16 @@ MJ.sources.register({
       keepAudio = null;
     }
   }
+  /* 边听边读时念到了下一章：正文还停在上一章，跟读就无从跟起，把它一起翻过去。
+     只在阅读器正开着这一卷、且听卷是收起的迷你条状态时做——听卷页铺开时正文在背后
+     看不见，翻它只是白白记一条翻章记录。 */
+  function listenSyncReaderCh() {
+    if (!listen.active || listen.expanded) return;
+    if (document.hidden || !$('#reader')) return;
+    if (readerRoot.dataset.currentBook !== listen.bookId) return;
+    if (Number(readerRoot.dataset.currentCh) === listen.ch) return;
+    go('reader/' + listen.bookId + '/' + listen.ch);
+  }
   async function listenGoChapter(ch, autoplay) {
     const b = getBook(listen.bookId); if (!b) return;
     const target = Math.max(1, Math.min(chapterList(b).length, ch));
@@ -6779,6 +6904,7 @@ MJ.sources.register({
     /* renderListen 会把播报节点整个换掉，所以这句要放在它后面 */
     const meta = chapterList(b)[target - 1] || {};
     listenAnnounce('第 ' + target + ' 章' + (meta.title ? '，' + meta.title : ''));
+    listenSyncReaderCh();
     if (autoplay || listen.playing) listenSpeak(false);
     else listenRenderDynamic();
   }
@@ -7051,8 +7177,16 @@ MJ.sources.register({
         `<button class="rs-pill ${listen.scope === k ? 'active' : ''}" data-action="listen-scope" data-val="${k}" aria-pressed="${listen.scope === k}">${l}<small>${tip}</small></button>`).join('');
       const timerPills = [[0, '不开启'], [15, '15 分钟'], [30, '30 分钟'], [45, '45 分钟'], [60, '60 分钟'], [90, '90 分钟']].map(([m, l]) =>
         `<button class="rs-pill ${listen.timerMin === m ? 'active' : ''}" data-action="listen-timer" data-val="${m}" aria-pressed="${listen.timerMin === m}">${l}</button>`).join('');
+      /* 跟读：边听边看时正文要不要跟着挪。有人听书是为了让眼睛歇着、手里干别的，
+         替他滚动反而是打扰；也有人正对着屏读，句子跑出视野就没法跟。做成明摆的开关。 */
+      const fOn = listenFollowOn();
+      const followPills = `<div class="lp-group">边听边看</div><div class="rs-pills lp-follow-pills">
+        <button class="rs-pill ${fOn ? 'active' : ''}" data-action="listen-follow" data-val="on" aria-pressed="${fOn}">跟读<small>念到哪句，正文跟到哪句</small></button>
+        <button class="rs-pill ${!fOn ? 'active' : ''}" data-action="listen-follow" data-val="off" aria-pressed="${!fOn}">只出声<small>正文不动，自己看自己的</small></button>
+      </div>`;
       p.innerHTML = head('听到哪儿')
         + '<div class="lp-group">朗读范围</div><div class="rs-pills lp-where-scope">' + scopePills + '</div>'
+        + followPills
         + '<div class="lp-group">定时停止</div>'
         + `<div class="lp-empty" id="ltTimerLeft">${listenTimerLeftText()}</div>`
         + '<div class="rs-pills">' + timerPills + '</div>';
@@ -7234,8 +7368,9 @@ MJ.sources.register({
     listenKeepAlive(false);
     const l = $('#listenRoot'); if (l) l.remove();
     const t = $('#ttsBtn'); if (t) t.classList.remove('tts-on');
-    if (lastLP) { try { lastLP.classList.remove('lp-active'); } catch (e) { /* 忽略 */ } lastLP = null; }
+    if (lastLP) { try { lastLP.classList.remove('lp-active'); lastLP.classList.remove('lp-follow'); } catch (e) { /* 忽略 */ } lastLP = null; }
     $$('#flipPage .lp-active').forEach((el) => el.classList.remove('lp-active'));
+    lpClearSentence();
     listenReleaseWakeLock();
     document.body.style.overflow = listen.prevOverflow || '';
     /* 听卷页撤了，把背后被它让开的阅读器 / 页面收回来 */
@@ -9368,7 +9503,12 @@ MJ.sources.register({
         if (history.state && history.state.mojuanListen) history.back();
         break;
       }
-      case 'listen-minimize': listen.expanded = false; renderListen(); break;
+      case 'listen-minimize':
+        listen.expanded = false; renderListen();
+        /* 听卷页铺开时念过了好几章，正文一直停在最初那章；收起的一刻把它对齐，
+           否则「边听边读」一进来，眼睛和耳朵就不在同一页上 */
+        listenSyncReaderCh();
+        break;
       case 'listen-expand': listen.expanded = true; renderListen(); break;
       case 'listen-toggle': listenToggle(); break;
       case 'listen-prev':
@@ -9394,6 +9534,20 @@ MJ.sources.register({
           series: ['朗读范围：连卷，念完这卷按书架顺序接着下一卷', '连卷听 · 念完这卷接着下一卷'] };
         listenAnnounce((say[next] || say.book)[0]);
         toast((say[next] || say.book)[1]);
+        break;
+      }
+      case 'listen-follow': {
+        const on = val !== 'off';
+        state.settings.listenFollow = on; save();
+        if (!on) {
+          lpClearSentence();
+          if (lastLP) lastLP.classList.remove('lp-follow');
+        }
+        const p = $('#listenPanel');
+        if (p && !p.hidden && p.dataset.kind === 'where') listenPanel('where');
+        listenRenderDynamic();
+        listenAnnounce(on ? '跟读已打开，念到哪句正文跟到哪句' : '跟读已关闭，只出声');
+        toast(on ? '跟读 · 念到哪句，正文跟到哪句' : '只出声 · 正文不动');
         break;
       }
       case 'listen-panel-close': {
