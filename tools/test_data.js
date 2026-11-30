@@ -734,6 +734,103 @@ const readState = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('mojua
     await ctx.close();
   }
 
+  /* ---------- 13. 合并备份：只补不删，设置不动 ---------- */
+  {
+    const { ctx, p, errs } = await scene(browser, seeded({
+      shelf: ['shijing'],
+      settings: { pageMode: 'scroll', theme: 'day' },
+      progress: { shijing: { ch: 5, pct: 0.5, updated: 100 } },
+      annotations: { shijing: [{ ch: 1, pi: 0, text: '本机批注', note: '', color: 'red', time: 10 }] },
+      bookmarks: { shijing: [{ title: '本机卷签', ch: 1, page: 0, time: 10 }] },
+      bookNotes: { shijing: '本机备注' },
+      localBooks: [{ id: 'mine1', local: true, title: '本机卷', author: '甲', desc: '本机导入', chapters: ['第一章'], addedAt: 1 }],
+      seconds: 300,
+      checkin: { last: '2026-11-01', days: 3, streak: 3, hist: ['2026-11-01'] }
+    }, { 'mojuan.sources.custom': '[{"id":"local"}]' }));
+    await p.goto(FILE + '#/me');
+    await p.waitForSelector('#backupFileInput', { state: 'attached', timeout: 8000 });
+
+    const backup = {
+      app: 'mojuan', version: 2,
+      state: {
+        v: 5,
+        shelf: ['shijing', 'lunyu'],
+        settings: { pageMode: 'scroll', theme: 'night' },
+        progress: {
+          shijing: { ch: 9, pct: 0.9, updated: 999 },
+          lunyu: { ch: 2, pct: 0.2, updated: 50 }
+        },
+        annotations: { shijing: [
+          { ch: 1, pi: 0, text: '本机批注', note: '', color: 'red', time: 10 },
+          { ch: 2, pi: 1, text: '备份批注', note: '', color: 'jade', time: 20 }
+        ] },
+        bookmarks: { shijing: [{ title: '备份卷签', ch: 3, page: 0, time: 30 }] },
+        bookNotes: { shijing: '备份备注' },
+        localBooks: [{ id: 'mine2', local: true, title: '备份卷', author: '乙', desc: '备份导入', chapters: ['第一章 外'], addedAt: 2 }],
+        seconds: 900,
+        checkin: { last: '2026-11-05', days: 8, streak: 2, hist: ['2026-11-05'] }
+      },
+      contents: { mine2: { title: '备份卷', chapters: [{ title: '第一章 外', paras: ['远道而来的正文。'] }] } },
+      extras: { 'mojuan.sources.custom': '[{"id":"backup"}]' }
+    };
+    const f = path.join(os.tmpdir(), 'mj-merge-test.json');
+    fs.writeFileSync(f, JSON.stringify(backup), 'utf8');
+    await p.evaluate(() => { document.getElementById('backupFileInput').dataset.mode = 'merge'; });
+    await p.setInputFiles('#backupFileInput', f);
+    await p.waitForTimeout(1900);
+    const st = await readState(p);
+
+    ok('合并后藏卷取并集且保留本地顺序',
+      st.shelf && st.shelf[0] === 'shijing' && st.shelf.indexOf('lunyu') > 0, JSON.stringify(st.shelf));
+    ok('进度取 updated 较新的一份', st.progress.shijing.ch === 9, JSON.stringify(st.progress.shijing));
+    ok('备份独有的进度也补进来', !!(st.progress.lunyu && st.progress.lunyu.ch === 2), JSON.stringify(st.progress.lunyu));
+    ok('批注按内容去重后并集',
+      st.annotations.shijing.length === 2
+      && st.annotations.shijing.some((a) => a.text === '本机批注')
+      && st.annotations.shijing.some((a) => a.text === '备份批注'), JSON.stringify(st.annotations.shijing));
+    ok('卷签两边都在', st.bookmarks.shijing.length === 2
+      && st.bookmarks.shijing.some((m) => m.title === '备份卷签'), JSON.stringify(st.bookmarks.shijing));
+    ok('整卷备注两边都在', /本机备注/.test(st.bookNotes.shijing) && /备份备注/.test(st.bookNotes.shijing), st.bookNotes.shijing);
+    ok('设置不被备份覆盖', st.settings.theme === 'day', st.settings.theme);
+    ok('阅读时长取较大者', st.seconds === 900, String(st.seconds));
+    ok('打卡日期取并集', (st.checkin.hist || []).length === 2, JSON.stringify(st.checkin.hist));
+    ok('本地卷按 id 并集', (st.localBooks || []).length === 2
+      && st.localBooks.some((b) => b.id === 'mine1') && st.localBooks.some((b) => b.id === 'mine2'),
+      JSON.stringify((st.localBooks || []).map((b) => b.id)));
+    ok('合并模式不动书源配置',
+      (await p.evaluate(() => localStorage.getItem('mojuan.sources.custom'))) === '[{"id":"local"}]');
+
+    /* 备份里多出来的那卷，正文要真的能读 */
+    await p.goto(FILE + '#/reader/mine2/1');
+    await p.waitForTimeout(2600);
+    const body = await p.evaluate(() => (document.querySelector('#readerPaper') || {}).textContent || '');
+    ok('合并进来的卷正文可正常阅读', /远道而来的正文/.test(body), JSON.stringify(body.slice(0, 80)));
+    ok('合并流程无报错', errs.length === 0, errs.join(' | '));
+    await ctx.close();
+
+    /* 同一份备份再合并一次：不该翻倍 */
+    const sc2 = await scene(browser, seeded({
+      shelf: ['shijing'],
+      progress: { shijing: { ch: 5, pct: 0.5, updated: 100 } },
+      seconds: 300,
+      localBooks: []
+    }));
+    await sc2.p.goto(FILE + '#/me');
+    await sc2.p.waitForSelector('#backupFileInput', { state: 'attached', timeout: 8000 });
+    for (let i = 0; i < 2; i++) {
+      await sc2.p.evaluate(() => { document.getElementById('backupFileInput').dataset.mode = 'merge'; });
+      await sc2.p.setInputFiles('#backupFileInput', f);
+      await sc2.p.waitForTimeout(1900);
+    }
+    const st2 = await readState(sc2.p);
+    ok('同一份备份合并两次不重复卷', st2.shelf.length === 2, JSON.stringify(st2.shelf));
+    ok('同一份备份合并两次时长不翻倍', st2.seconds === 900, String(st2.seconds));
+    ok('同一份备份合并两次批注不重复',
+      (st2.annotations.shijing || []).length === 2, JSON.stringify((st2.annotations.shijing || []).length));
+    ok('重复合并无报错', sc2.errs.length === 0, sc2.errs.join(' | '));
+    await sc2.ctx.close();
+  }
+
   await browser.close();
   console.log('\n数据安全 / 兼容专项：' + pass + ' PASS / ' + fail + ' FAIL');
   if (fail) process.exit(1);

@@ -1786,14 +1786,14 @@ MJ.sources.register({
       toast('上传失败：' + ((e && e.message) || '网络或跨域受限') + '（需服务允许 CORS）');
     }
   }
-  async function webdavDownload() {
+  async function webdavDownload(mode) {
     const w = state.webdav || {};
     if (!w.url) { toast('先填 WebDAV 地址'); return; }
     try {
       const res = await fetch(w.url, { method: 'GET', headers: webdavAuth() });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const text = await res.text();
-      await restoreBackup(text);
+      await restoreBackup(text, mode);
     } catch (e) {
       toast('下载失败：' + ((e && e.message) || '网络或跨域受限') + '（需服务允许 CORS）');
     }
@@ -1812,12 +1812,117 @@ MJ.sources.register({
         <p class="mm-hint">账号密码只存本机浏览器，请勿在公用设备使用。目标服务需允许跨域访问，否则会失败；这不是墨卷能绕过的限制。</p>
       </div>
       <div class="ce-foot"><div></div>
-        <button class="btn btn-ghost" data-action="wd-download">从 WebDAV 恢复</button>
+        <button class="btn btn-ghost" data-action="wd-download">覆盖恢复</button>
+        <button class="btn btn-ghost" data-action="wd-merge" title="只补上本机没有的卷与更新的进度">合并</button>
         <button class="btn btn-primary" data-action="wd-save">保存并上传</button></div></div>`;
     a11ySweep(root);
   }
 
-  async function restoreBackup(text) {
+  /* ---------- 合并恢复：只补不删 ----------
+   * 覆盖式恢复在多设备上很危险：手机导一份、电脑再导一份，后导的把先导的抹掉。
+   * 合并模式一律「并集 + 按时间取新」，冲突时本地优先；设置 / 书源 / 音色这类
+   * 跟设备绑定的东西一个都不动，免得在 A 机填好的代理被 B 机的空值冲掉。 */
+  function mergeBackupState(cur, inc) {
+    const out = normalizeState(JSON.parse(JSON.stringify(cur || {})));
+    const haveIds = new Set((out.localBooks || []).map((b) => b && b.id).filter(Boolean));
+
+    /* 藏卷：本地顺序不动，备份里多出来的追加在后面 */
+    (inc.shelf || []).forEach((id) => { if (id && out.shelf.indexOf(id) < 0) out.shelf.push(id); });
+
+    /* 进度：updated 更新的那份算数 */
+    Object.keys(inc.progress || {}).forEach((id) => {
+      const a = out.progress[id], b = inc.progress[id];
+      if (!b) return;
+      if (!a) { out.progress[id] = b; return; }
+      if ((Number(b.updated) || 0) > (Number(a.updated) || 0)) out.progress[id] = b;
+    });
+    if (!out.lastRead && inc.lastRead) out.lastRead = inc.lastRead;
+
+    /* 本地卷：按 id 并集；正文只写新增的那些（见 restoreBackup 的 payload） */
+    (inc.localBooks || []).forEach((b) => {
+      if (b && b.id && !haveIds.has(b.id)) { out.localBooks.push(b); haveIds.add(b.id); }
+    });
+
+    /* 封面：本地没有才补，已有的不动（本地可能是刚换过的） */
+    Object.keys(inc.covers || {}).forEach((id) => { if (!out.covers[id] && inc.covers[id]) out.covers[id] = inc.covers[id]; });
+
+    /* 卷签 / 批注：按内容去重后并集，再按章序排好 */
+    const bmKey = (m) => [m.ch, m.page || 0, m.title || ''].join('|');
+    const anKey = (a) => [a.ch, a.pi || 0, a.text || ''].join('|');
+    [['bookmarks', bmKey], ['annotations', anKey]].forEach(([k, keyOf]) => {
+      Object.keys(inc[k] || {}).forEach((bid) => {
+        const mine = out[k][bid] || (out[k][bid] = []);
+        const seen = new Set(mine.map(keyOf));
+        (inc[k][bid] || []).forEach((item) => {
+          if (!item) return;
+          const kk = keyOf(item);
+          if (seen.has(kk)) return;
+          seen.add(kk); mine.push(item);
+        });
+        mine.sort((x, y) => ((Number(x.ch) || 1) - (Number(y.ch) || 1))
+          || ((Number(x.pi != null ? x.pi : x.page) || 0) - (Number(y.pi != null ? y.pi : y.page) || 0)));
+      });
+    });
+
+    /* 整卷备注：本地空着就用备份的；两边都写过就各留一段，别让谁的被静默吃掉 */
+    Object.keys(inc.bookNotes || {}).forEach((bid) => {
+      const a = String(out.bookNotes[bid] || '').trim();
+      const b = String(inc.bookNotes[bid] || '').trim();
+      if (!a) { if (b) out.bookNotes[bid] = b; return; }
+      if (b && a !== b && a.indexOf(b) < 0) {
+        out.bookNotes[bid] = (a + '\n\n—— 来自另一台设备的备注 ——\n' + b).slice(0, 4000);
+      }
+    });
+
+    /* 标签 / 置顶：并集，本地优先 */
+    Object.keys(inc.bookTags || {}).forEach((id) => { if (!out.bookTags[id]) out.bookTags[id] = inc.bookTags[id]; });
+    (inc.pinned || []).forEach((id) => { if (id && out.pinned.indexOf(id) < 0) out.pinned.push(id); });
+
+    /* 阅读统计：时长取较大者 —— 相加会把「同一份备份合并两次」算成双倍。
+       每日时长按天取大，事件流按 时间+书+章 去重后留最近 500 条。 */
+    out.seconds = Math.max(Number(out.seconds) || 0, Number(inc.seconds) || 0);
+    Object.keys(inc.readLog || {}).forEach((d) => {
+      out.readLog[d] = Math.max(Number(out.readLog[d]) || 0, Number(inc.readLog[d]) || 0);
+    });
+    if (Array.isArray(inc.readEvents) && inc.readEvents.length) {
+      const seen = new Set((out.readEvents || []).map((e) => e.t + '|' + e.id + '|' + e.ch));
+      (inc.readEvents || []).forEach((e) => {
+        if (!e) return;
+        const k = e.t + '|' + e.id + '|' + e.ch;
+        if (seen.has(k)) return;
+        seen.add(k); out.readEvents.push(e);
+      });
+      out.readEvents.sort((a, b) => (a.t || 0) - (b.t || 0));
+      out.readEvents = out.readEvents.slice(-500);
+    }
+
+    /* 打卡：日期并集，天数与连续天数取较大者 */
+    const ck = inc.checkin || {};
+    out.checkin.hist = Array.from(new Set([].concat(out.checkin.hist || [], ck.hist || []))).sort();
+    out.checkin.days = Math.max(Number(out.checkin.days) || 0, Number(ck.days) || 0);
+    out.checkin.streak = Math.max(Number(out.checkin.streak) || 0, Number(ck.streak) || 0);
+    if (String(ck.last || '') > String(out.checkin.last || '')) out.checkin.last = ck.last;
+
+    /* 寻卷关键词：并集，最近 8 条 */
+    out.history = Array.from(new Set([].concat(inc.history || [], out.history || []))).slice(0, 8);
+
+    /* 听书位置：取 updated 更新的 */
+    Object.keys(inc.listenPos || {}).forEach((id) => {
+      const a = out.listenPos[id], b = inc.listenPos[id];
+      if (!a || (b && (Number(b.updated) || 0) > (Number(a.updated) || 0))) out.listenPos[id] = b;
+    });
+
+    /* 订阅源 / 书单：按 id、按名称并集 */
+    const subIds = new Set((out.subscriptions || []).map((s) => s && s.id));
+    (inc.subscriptions || []).forEach((s) => { if (s && s.id && !subIds.has(s.id)) { out.subscriptions.push(s); subIds.add(s.id); } });
+    const listNames = new Set((out.lists || []).map((l) => l && l.name));
+    (inc.lists || []).forEach((l) => { if (l && l.name && !listNames.has(l.name)) { out.lists.push(l); listNames.add(l.name); } });
+    Object.keys(inc.subRead || {}).forEach((id) => { if (!out.subRead[id]) out.subRead[id] = inc.subRead[id]; });
+
+    return out;
+  }
+
+  async function restoreBackup(text, mode) {
     let obj;
     try { obj = JSON.parse(String(text).replace(/^\uFEFF/, '')); }
     catch (e) { toast('文件不是有效的备份 JSON'); return; }
@@ -1830,24 +1935,30 @@ MJ.sources.register({
     const contents = obj.contents || {};
     const extras = (obj.extras && typeof obj.extras === 'object') ? obj.extras : {};
     const n = Object.keys(contents).length;
-    if (!confirm('确定从这份备份恢复吗？\n\n将覆盖当前的藏卷、进度、卷签、划线批注、封面、设置、书源与音色配置，以及 ' + n + ' 卷本地卷正文。此操作不可撤销。')) return;
+    const merge = mode === 'merge';
+    const tip = merge
+      ? '把这份备份合并进当前书架？\n\n只补上本机没有的卷、更新的进度、多出来的卷签与批注；本机已有的内容不会被删，设置、书源与音色配置也不动。'
+      : '确定从这份备份恢复吗？\n\n将覆盖当前的藏卷、进度、卷签、划线批注、封面、设置、书源与音色配置，以及 ' + n + ' 卷本地卷正文。此操作不可撤销。';
+    if (!confirm(tip)) return;
 
     /* 先落正文，再覆盖 state：任何一步失败，旧的 state 和旧正文都还在。
        IDB 事务本身是原子的，所以不做 clear() —— 只 put 新键、删掉备份里
-       没有的旧键；一旦事务中止浏览器自动回滚，不会把本地卷清空。 */
-    const putIDB = async () => {
+       没有的旧键；一旦事务中止浏览器自动回滚，不会把本地卷清空。
+       合并模式只 put 备份里「本机还没有」的那些卷，且绝不删旧键。 */
+    const putIDB = async (payload, prune) => {
       try {
         const db = await openDB();
         await new Promise((res, rej) => {
           const tx = db.transaction('books', 'readwrite');
           const st = tx.objectStore('books');
-          Object.keys(contents).forEach((k) => st.put(contents[k], k));
+          Object.keys(payload).forEach((k) => st.put(payload[k], k));
+          if (!prune) { tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error || new Error('正文写入失败')); tx.onabort = () => rej(tx.error || new Error('事务被中止')); return; }
           const stale = [];
           const cur = st.openKeyCursor();
           cur.onsuccess = (ev) => {
             const c = ev.target.result;
             if (!c) { stale.forEach((k) => st.delete(k)); return; }
-            if (!(String(c.key) in contents)) stale.push(c.key);
+            if (!(String(c.key) in payload)) stale.push(c.key);
             c.continue();
           };
           tx.oncomplete = () => res();
@@ -1858,8 +1969,8 @@ MJ.sources.register({
         return true;
       } catch (e) { return false; }
     };
-    const putLS = () => {
-      const keys = Object.keys(contents);
+    const putLS = (payload, prune) => {
+      const keys = Object.keys(payload);
       /* localStorage 没有事务：配额在第 N 卷爆掉时，前 N-1 卷已经写进去了。
          先把旧值记下来，失败就整体回滚，否则「原有数据未改动」是一句谎话。 */
       const before = {};
@@ -1867,14 +1978,16 @@ MJ.sources.register({
       try {
         keys.forEach((k) => { before[LS_PREFIX + k] = localStorage.getItem(LS_PREFIX + k); });
         for (; written < keys.length; written++) {
-          localStorage.setItem(LS_PREFIX + keys[written], JSON.stringify(contents[keys[written]]));
+          localStorage.setItem(LS_PREFIX + keys[written], JSON.stringify(payload[keys[written]]));
         }
-        const del = [];
-        for (let i = 0; i < localStorage.length; i++) {
-          const k = localStorage.key(i);
-          if (k && k.indexOf(LS_PREFIX) === 0 && !(k.slice(LS_PREFIX.length) in contents)) del.push(k);
+        if (prune) {
+          const del = [];
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && k.indexOf(LS_PREFIX) === 0 && !(k.slice(LS_PREFIX.length) in payload)) del.push(k);
+          }
+          del.forEach((k) => localStorage.removeItem(k));
         }
-        del.forEach((k) => localStorage.removeItem(k));
         return true;
       } catch (e) {
         /* 先删掉这次写进去的键再还原旧值：新值还占着空间时，旧值更大的话
@@ -1889,28 +2002,40 @@ MJ.sources.register({
         return false;
       }
     };
+    /* 合并模式：正文只写本机还没有的卷，已有的以本机为准（可能已经重切过章节） */
+    let payload = contents, prune = true;
+    if (merge) {
+      const localIds = new Set((state.localBooks || []).map((b) => b && b.id));
+      payload = {};
+      Object.keys(contents).forEach((k) => { if (!localIds.has(k)) payload[k] = contents[k]; });
+      prune = false;
+    }
     try {
-      const idbOK = await putIDB();
-      if (!idbOK && !putLS()) {
+      const idbOK = await putIDB(payload, prune);
+      if (!idbOK && !putLS(payload, prune)) {
         toast('恢复失败：本地卷正文没能完整写入（本机空间不足），已尝试还原原有数据；清理空间后再试');
         return;
       }
       /* 用与启动加载同一套规范化，缺字段的旧备份也不会让页面崩。
          内存里的 state 必须一起换：否则 reload 时 pagehide 的 flushSave()
          会把旧 state 写回 localStorage，刚恢复的数据瞬间被覆盖回去。 */
-      const merged = normalizeState(obj.state);
-      state = merged;
+      const incoming = normalizeState(obj.state);
+      state = merge ? mergeBackupState(state, incoming) : incoming;
       /* 备份里的封面要写进自己的键；主体走 save() 的瘦身路径，
          免得一份几十 MB 的备份因为封面挤不进配额就把整个恢复判成失败。 */
       markCoversDirty();
       const restored = save();
-      EXTRA_KEYS.forEach((k) => {
-        try {
-          if (extras[k] != null) localStorage.setItem(k, extras[k]);
-          else localStorage.removeItem(k);
-        } catch (e) { /* 单个配置失败不影响主体 */ }
-      });
-      toast(restored ? '恢复完成，正在重新载入…' : '恢复完成（本机空间不足，部分封面可能没能长期保存），正在重新载入…');
+      /* 合并模式不碰书源与音色：那是这台设备自己的配置，不是备份里那台设备的 */
+      if (!merge) {
+        EXTRA_KEYS.forEach((k) => {
+          try {
+            if (extras[k] != null) localStorage.setItem(k, extras[k]);
+            else localStorage.removeItem(k);
+          } catch (e) { /* 单个配置失败不影响主体 */ }
+        });
+      }
+      const okMsg = restored ? '恢复完成，正在重新载入…' : '恢复完成（本机空间不足，部分封面可能没能长期保存），正在重新载入…';
+      toast(merge ? '已合并备份，正在重新载入…' : okMsg);
       setTimeout(() => location.reload(), 600);
     } catch (e) {
       toast('恢复失败：' + (e && e.message ? e.message : '未知错误'));
@@ -2017,7 +2142,7 @@ MJ.sources.register({
       <div style="width:62px;flex:none">${coverHtml(b)}</div>
       <div class="book-row-info">
         <h3 role="heading" aria-level="2">${markText(b.title, opts.mark)} <span class="muted" style="font-size:11px;font-weight:400">/ ${markText(b.author, opts.mark)}</span></h3>
-        <p>${opts.hint ? `<b style="color:var(--cinnabar);font-weight:500">${esc(opts.hint)}</b> ` : ''}${esc(b.desc)}</p>
+        <p>${opts.hint ? `<b style="color:var(--cinnabar);font-weight:500">${esc(opts.hint)}</b> ` : ''}${esc(b.desc || '')}</p>
         <div class="row-tags"><span class="tag tag-red">${esc(b.status)}</span><span class="tag">${esc(b.category)}</span>
           <span class="tag">${esc(b.words)}</span><span class="tag">${chapNum(b)} 篇</span>${miniTags(b)}</div>
       </div>
@@ -2592,7 +2717,7 @@ MJ.sources.register({
           <div class="stat"><b>${b.local ? (b.tags[1] || 'TXT') : (b.online ? '在线' : '公版')}</b><span>${b.local ? '文件格式' : '卷源'}</span></div>
           <div class="stat"><b>${bp > 0 ? Math.max(1, Math.round(bp * 100)) + '%' : '—'}</b><span>已读</span></div>
         </div>
-        <p class="detail-desc ${ui.descOpen ? '' : 'clamp'}" id="bookDesc">${esc(b.desc)}</p>
+        <p class="detail-desc ${ui.descOpen ? '' : 'clamp'}" id="bookDesc">${esc(b.desc || '')}</p>
         <button class="link-more" style="align-self:flex-start;margin-bottom:14px" data-action="toggle-desc">${ui.descOpen ? '收起' : '展开简介'} ${icon('right', 'ic-sm')}</button>
         <div class="detail-tags">${(b.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>
         <div class="detail-actions">
@@ -2632,7 +2757,7 @@ MJ.sources.register({
           : b.online
           ? `<div class="review"><p>这卷来自「${esc((SRC.get(b.sourceId) || {}).name || '在线书源')}」，正文在开卷时从公共书库取回，需要联网。读到哪一章就取哪一章，不占本地空间。</p>
               <div class="row-tags" style="margin-top:8px"><span class="tag">公共书库</span><span class="tag">需联网</span></div></div>`
-          : `<div class="review"><p>${esc(b.desc)}</p>
+          : `<div class="review"><p>${esc(b.desc || '')}</p>
               <p class="muted" style="font-size:12px;margin-top:8px">作者${esc(b.author)}，作品已入公有领域，可自由阅读与分发。全文随墨卷离线内置，断网也能读。</p>
               <div class="row-tags" style="margin-top:8px"><span class="tag">公有领域</span><span class="tag">离线可读</span>${(b.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div></div>`}
         <div class="book-note">
@@ -2911,6 +3036,7 @@ MJ.sources.register({
         })()}
         <div class="setting-row" data-action="export-backup">${icon('clock')}<div class="st">导出完整备份<small>藏卷、进度、笔记、封面、设置、自定义书源与在线音色、本地卷正文，存成一个 JSON 文件</small></div>${icon('right', 'ic-sm')}</div>
         <div class="setting-row" data-action="import-backup">${icon('book')}<div class="st">从备份恢复<small>选择之前导出的 .json，会覆盖当前所有数据</small></div>${icon('right', 'ic-sm')}</div>
+        <div class="setting-row" data-action="merge-backup">${icon('book')}<div class="st">合并备份（只补不删）<small>换设备、多台同步时用：只补上本机没有的卷与更新的进度，已有的内容与设置不动</small></div>${icon('right', 'ic-sm')}</div>
         <div class="setting-row" data-action="export-book-notes">${icon('brush')}<div class="st">导出书籍备注<small>把每本书的整书备注整理成一个 TXT</small></div>${icon('right', 'ic-sm')}</div>
         <div class="setting-row" data-action="webdav-config">${icon('store')}<div class="st">WebDAV 云备份<small>${state.webdav && state.webdav.url ? '已配置 · 可上传 / 恢复' : '填一个支持跨域的 WebDAV 地址，上传或恢复备份'}</small></div>${icon('right', 'ic-sm')}</div>
         <div class="setting-row" data-action="export-annotations">${icon('brush')}<div class="st">导出划线与批注<small>${noteFilterActive() ? '按「我的笔记」当前的搜索 / 按卷 / 颜色筛选导出' : '把所有卷的笔记整理成一个 TXT'}，方便留存或搬运</small></div>${icon('right', 'ic-sm')}</div>
@@ -6856,7 +6982,16 @@ MJ.sources.register({
         toast(okSave ? '已清理 ' + ids.length + ' 张封面图' : '封面图已清理，但空间仍然不够，建议导出备份后清理已导入的卷');
         break;
       }
-      case 'import-backup': $('#backupFileInput').click(); break;
+      case 'import-backup': {
+        const inp = $('#backupFileInput');
+        if (inp) { inp.dataset.mode = 'replace'; inp.click(); }
+        break;
+      }
+      case 'merge-backup': {
+        const inp = $('#backupFileInput');
+        if (inp) { inp.dataset.mode = 'merge'; inp.click(); }
+        break;
+      }
       case 'export-volume': exportVolume(id); break;
       case 'delete-local': deleteLocalBook(id); break;
       case 'edit-local': openMetaEditor(id); break;
@@ -6938,7 +7073,16 @@ MJ.sources.register({
           user: (($('#wdUser') || {}).value || '').trim(),
           pass: ($('#wdPass') || {}).value || ''
         });
-        save(); webdavDownload();
+        save(); webdavDownload('replace');
+        break;
+      }
+      case 'wd-merge': {
+        state.webdav = Object.assign({}, state.webdav, {
+          url: (($('#wdUrl') || {}).value || '').trim(),
+          user: (($('#wdUser') || {}).value || '').trim(),
+          pass: ($('#wdPass') || {}).value || ''
+        });
+        save(); webdavDownload('merge');
         break;
       }
       case 'list-add': openListEditor('add'); break;
@@ -8288,13 +8432,15 @@ MJ.sources.register({
   });
   $('#backupFileInput').addEventListener('change', (e) => {
     const f = e.target.files && e.target.files[0];
+    const mode = e.target.dataset.mode === 'merge' ? 'merge' : 'replace';
     if (f) {
       const fr = new FileReader();
-      fr.onload = () => restoreBackup(fr.result);
+      fr.onload = () => restoreBackup(fr.result, mode);
       fr.onerror = () => toast('备份文件读取失败');
       fr.readAsText(f, 'utf-8');
     }
     e.target.value = '';
+    delete e.target.dataset.mode;
   });
   $('#sourceFileInput').addEventListener('change', (e) => {
     const f = e.target.files && e.target.files[0];
