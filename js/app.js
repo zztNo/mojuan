@@ -4118,6 +4118,10 @@ MJ.sources.register({
     const d1 = new Date(at || Date.now()); d1.setHours(0, 0, 0, 0);
     const span = Math.max(0, Math.round((d1 - d0) / 86400000)) + 1;
     const ann = annotationList(b.id) || [];
+    /* 卷首留句：取最早留下的一条摘记。不挑「最好」的那条——机器挑不出好，
+       但「最早」是这卷里第一次让人停笔的地方，它自己会说话。 */
+    const firstAnn = ann.filter((x) => x && String(x.text || '').trim())
+      .sort((x, y) => (Number(x.time) || 0) - (Number(y.time) || 0))[0] || null;
     return {
       at, startAt, total,
       chapters: mark ? Math.max(1, Math.round(Number(mark.ch) || total)) : total,
@@ -4126,7 +4130,10 @@ MJ.sources.register({
       quotes: ann.filter((x) => x && x.text).length,
       noted: ann.filter((x) => x && String(x.note || '').trim()).length,
       marks: (bookmarkList(b.id) || []).length,
-      chars: charNum(b)
+      chars: charNum(b),
+      line: firstAnn
+        ? { text: String(firstAnn.text).replace(/\s+/g, ' ').trim(), ch: Number(firstAnn.ch) || 1 }
+        : null
     };
   }
   function paintFinishCard(canvas, b) {
@@ -4138,9 +4145,21 @@ MJ.sources.register({
       : { bg: '#f4ecdd', ink: '#2a2622', sub: '#8b8173', line: 'rgba(42,38,34,.14)', seal: '#a8382c' };
     const serif = '"Songti SC","SimSun","Noto Serif CJK SC",serif';
     const W = FINISH_CARD_W, padX = 96, innerW = W - padX * 2;
-    const H = 920;
-    canvas.width = W; canvas.height = H;
+    /* 高度先算：有摘记时卡上要多一段「最想留下的一句」，最多三行，长的收成省略号。
+       无摘记就还是原来的 920，老卡的样子一分不变。 */
+    canvas.width = W;
     const ctx = canvas.getContext('2d');
+    let qLines = [];
+    if (st.line) {
+      ctx.font = '34px ' + serif;
+      qLines = quoteWrap(ctx, st.line.text, innerW - 44);
+      if (qLines.length > 3) {
+        qLines = qLines.slice(0, 3);
+        qLines[2] = quoteFit(ctx, qLines[2] + '…', innerW - 44);
+      }
+    }
+    const H = qLines.length ? 1000 + qLines.length * 56 : 920;
+    canvas.height = H;
     ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
     ctx.strokeStyle = C.line; ctx.lineWidth = 2;
     ctx.strokeRect(36, 36, W - 72, H - 72);
@@ -4204,6 +4223,21 @@ MJ.sources.register({
     ctx.fillStyle = C.ink; ctx.font = '32px ' + serif;
     ctx.fillText(st.at ? cnDay(st.at) : '今日', padX + 108, gy + 262);
 
+    /* 最想留下的一句：朱砂竖线 + 三行以内的原文，底下一行小字说清出处 */
+    if (qLines.length) {
+      const qy = gy + 322;
+      ctx.fillStyle = C.sub; ctx.font = '21px ' + serif;
+      ctx.fillText('这 一 卷 最 想 留 下 的 一 句', padX, qy);
+      const ty = qy + 46;
+      const th = qLines.length * 56;
+      ctx.fillStyle = C.seal;
+      ctx.fillRect(padX, ty - 30, 4, th + 4);
+      ctx.fillStyle = C.ink; ctx.font = '34px ' + serif;
+      qLines.forEach((ln, i) => ctx.fillText(ln, padX + 34, ty + i * 56));
+      ctx.fillStyle = C.sub; ctx.font = '24px ' + serif;
+      ctx.fillText('—— 第 ' + st.line.ch + ' 章 · 这卷里最早留下的一条', padX + 34, ty + th + 20);
+    }
+
     /* 落款：短横线 + 朱印 + 一行小字 */
     const yRule = H - 176;
     ctx.strokeStyle = C.line; ctx.lineWidth = 2;
@@ -4259,7 +4293,8 @@ MJ.sources.register({
     /* 卡上画的是数，读屏只看得见标签：把概要写进 aria-label，不然视障用户只听到「一张图」 */
     const st = finishStats(b);
     const sum = '《' + b.title + '》读竟卡：共 ' + st.total + ' 章，读了 ' + st.days + ' 天，摘记 '
-      + st.quotes + ' 条，批注 ' + st.noted + ' 条，卷签 ' + st.marks + ' 枚';
+      + st.quotes + ' 条，批注 ' + st.noted + ' 条，卷签 ' + st.marks + ' 枚'
+      + (st.line ? '；最想留下的一句：' + st.line.text : '');
     root.innerHTML = `<div class="sh-backdrop" data-action="finish-close"></div>
       <div class="sh-card qc-card" role="dialog" aria-label="${esc(sum)}">
         <div class="sh-head"><b>读 竟</b>
@@ -4271,7 +4306,7 @@ MJ.sources.register({
             <button class="btn btn-primary btn-sm" data-action="finish-save">保存图片</button>
             ${done ? '<button class="btn btn-ghost btn-sm btn-danger" data-action="finish-undo">取消读完</button>' : ''}
           </div>
-          <div class="qc-tip">这一卷的账：读了几天、留下几条摘记，都在卡上。存成图片可以留着，也可以发出去。</div>
+          <div class="qc-tip">这一卷的账：读了几天、留下几条摘记，都在卡上。${st.line ? '卡上那句是你在这卷里最早留下的一条摘记——不挑最好的，挑最早的。' : '这卷还没留下摘记，选中一段文字划线，卡上就会多出一句。'}</div>
         </div>
       </div>`;
     syncModalInert();

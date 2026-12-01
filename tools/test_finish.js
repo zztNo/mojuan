@@ -131,7 +131,7 @@ const cardInfo = (p) => p.evaluate(() => {
   const c1 = await cardInfo(p);
   ok('A6 读竟卡弹出来了', !!c1, c1 && c1.w);
   ok('A7 抬头写「读 竟」', c1.head.replace(/\s/g, '') === '读竟', c1.head);
-  ok('A8 画布是 1080×920', c1.w === 1080 && c1.h === 920, c1.w + '×' + c1.h);
+  ok('A8 画布宽 1080、够高（有摘记时多留一句的位置）', c1.w === 1080 && c1.h >= 920, c1.w + '×' + c1.h);
   ok('A9 卡上写明已记为读完', /已记为读完/.test(c1.label), c1.label);
   ok('A10 对话框标签把账读了出来的', /共 3 章/.test(c1.dlg) && /读竟卡/.test(c1.dlg), c1.dlg);
 
