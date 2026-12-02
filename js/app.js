@@ -4362,6 +4362,40 @@ MJ.sources.register({
       }).join('')}</div></div>`;
   }
 
+  /* ---------- 墨斋的「已竟」书架 ----------
+     读完的卷不再只靠书架角上一枚小印认，墨斋单开一格收着：
+     按读完的日子倒序，点一条就重看那天的读竟卡。
+     卷被删了、书源撤了的，这里自动不出现——不报错，也不留空行。 */
+  function finDay(ts) {
+    const d = new Date(Number(ts) || Date.now());
+    const md = (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日';
+    return d.getFullYear() === new Date().getFullYear() ? md : d.getFullYear() + ' 年 ' + md;
+  }
+  function finishedShelfHtml() {
+    const fin = state.finished || {};
+    const rows = Object.keys(fin).map((id) => {
+      const b = getBook(id), m = fin[id];
+      if (!b || !m) return null;
+      const st = finishStats(b);
+      return {
+        b, at: Number(m.at) || 0,
+        total: st ? st.total : Math.max(1, Math.round(Number(m.ch) || 1)),
+        quotes: st ? st.quotes : 0,
+        noted: st ? st.noted : 0
+      };
+    }).filter(Boolean).sort((x, y) => y.at - x.at);
+    if (!rows.length) return '';
+    const qs = rows.reduce((a, r) => a + r.quotes, 0);
+    return `<div class="section">${sectionHead('已竟 · ' + rows.length + ' 卷', '去书架', 'go-shelf')}
+      <div class="fin-shelf">${rows.map((r) => `<button class="fin-item" data-action="open-finish-card" data-val="${r.b.id}" title="重看《${esc(r.b.title)}》的读竟卡">
+          <span class="fin-seal">竟</span>
+          <span class="fin-txt"><b>《${esc(r.b.title)}》</b>
+            <small>${esc(r.b.author || '佚名')} · 共 ${r.total} 章 · ${finDay(r.at)} 读完</small></span>
+          <span class="fin-meta">${r.quotes ? r.quotes + ' 摘' : ''}${r.noted ? ' · ' + r.noted + ' 批' : ''}</span>
+        </button>`).join('')}</div>
+      <div class="fin-note">读完的卷收在这里，点一条重看那天的读竟卡。${qs ? '这几卷里留下 ' + qs + ' 条摘记。' : ''}</div>
+    </div>`;
+  }
   function pageMe() {
     /* 开卷 = 有阅读记录的书（打开过就算）；读过篇目 = 每本读过的章数累加 */
     const opened = Object.keys(state.progress || {}).length;
@@ -4382,6 +4416,7 @@ MJ.sources.register({
       <div class="stat-card"><b>${chapterCount}</b><span>读过篇目</span></div>
       <div class="stat-card"><b>${opened}</b><span>开卷（卷）</span></div>
     </div>`;
+    html += finishedShelfHtml();
     html += readLogHtml();
     html += readHeatmapHtml();
     html += readTimelineHtml();
@@ -9904,6 +9939,12 @@ MJ.sources.register({
         paintYearCard($('#yearCanvas'), ui.yearReport);
         break;
       case 'finish-book': finishBook(getBook(val || state.lastRead)); break;
+      case 'open-finish-card': {
+        /* 只重看卡：不写标记、不改进度，墨斋里点一百次也不动账 */
+        const fb = getBook(val);
+        if (fb) openFinishCard(fb); else toast('这一卷已经不在架上了');
+        break;
+      }
       case 'finish-close': closeFinishCard(); break;
       case 'finish-save': saveFinishCard(); break;
       case 'finish-undo': unfinishBook(getBook(ui.finishBook || val || state.lastRead)); break;
