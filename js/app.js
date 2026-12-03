@@ -643,7 +643,7 @@
     shelf: [],
     progress: {},
     lastRead: '',
-    settings: { theme: 'day', fs: 19, lh: 2, paraGap: 1.1, indent: true, paper: 'xuan', lastDayPaper: 'xuan', font: 'song', chapterFont: '', underlineWidth: 1, cleanRules: [], s2t: false, pageMode: 'flip', flipAnim: 'realistic', columns: 'auto', rate: 1, rateByBook: {}, ratePerBook: false, voiceURI: '', voice2URI: '', listenFollow: true, imagePaper: 'auto' },
+    settings: { theme: 'day', fs: 19, lh: 2, paraGap: 1.1, indent: true, paper: 'xuan', lastDayPaper: 'xuan', font: 'song', chapterFont: '', underlineWidth: 1, cleanRules: [], s2t: false, pageMode: 'flip', flipAnim: 'realistic', columns: 'auto', rate: 1, rateByBook: {}, ratePerBook: false, fsByBook: {}, fsPerBook: false, voiceURI: '', voice2URI: '', listenFollow: true, imagePaper: 'auto' },
     /* 只记真实开卷记录：hist 存最近 30 天的开卷日期，streak 为连续天数。
      * 旧版这里有 coins（墨币），没有消耗场景，已去掉。 */
     checkin: { last: '', days: 0, streak: 0, hist: [] },
@@ -750,6 +750,26 @@
           }
           s.rateByBook = clean;
           s.ratePerBook = !!src.ratePerBook;
+          /* 按卷字号行距：表里每条都得是 {fs, lh}，字号 15–28 之外的不收，
+             行距只认 1.7/2/2.3 三档——旧备份里塞个 0 会把正文压成一条线 */
+          const tclean = {};
+          if (src.fsByBook && typeof src.fsByBook === 'object') {
+            Object.keys(src.fsByBook).forEach((k) => {
+              const v = src.fsByBook[k];
+              if (!k || !v || typeof v !== 'object') return;
+              const fs = Math.round(Number(v.fs));
+              const lh = Number(v.lh);
+              const rec = {};
+              if (Number.isFinite(fs) && fs >= 15 && fs <= 28) rec.fs = fs;
+              if ([1.7, 2, 2.3].indexOf(lh) >= 0) rec.lh = lh;
+              if (rec.fs || rec.lh) tclean[k] = rec;
+            });
+          }
+          /* 表最多 40 卷：备份里带回来一张几千条的表，不该让它一直拖着 */
+          const tkeys = Object.keys(tclean);
+          if (tkeys.length > 40) tkeys.slice(0, tkeys.length - 40).forEach((k) => delete tclean[k]);
+          s.fsByBook = tclean;
+          s.fsPerBook = !!src.fsPerBook;
           /* 图版只认这四档，别让旧备份里一个没见过的值把图片画成一片黑 */
           s.imagePaper = ['auto', 'off', 'dim', 'invert'].indexOf(src.imagePaper) >= 0 ? src.imagePaper : 'auto';
           return s;
@@ -4437,6 +4457,9 @@ MJ.sources.register({
         <div class="setting-row">${icon('settings')}<div class="st">正文字号<small>当前 ${state.settings.fs}px · 在读墨器里也能调</small></div>
           <div style="display:flex;gap:8px"><button class="btn btn-ghost btn-sm" data-action="set-font" data-val="-">A-</button>
           <button class="btn btn-ghost btn-sm" data-action="set-font" data-val="+">A+</button></div></div>
+        <div class="setting-row">${icon('settings')}<div class="st">按卷记字号行距<small>${state.settings.fsPerBook ? '读墨器里调的字号行距只记这一卷，别的卷仍用上面的默认' : '所有卷共用一个字号；打开后每卷各记各的'}</small></div>
+          <button class="switch ${state.settings.fsPerBook ? 'on' : ''}" data-action="toggle-type-book" role="switch"
+            aria-checked="${state.settings.fsPerBook}" aria-label="按卷记字号行距"></button></div>
         <div class="setting-row">${icon('brush')}<div class="st">正文字体<small>当前 ${FONT_NAMES[state.settings.font] || '宋体'} · 在读墨器里也能调</small></div>
           <div class="rs-pills">${Object.keys(FONT_NAMES).map((k) =>
             `<button class="rs-pill ${state.settings.font === k ? 'active' : ''}" data-action="set-fontfamily" data-val="${k}" style="padding:5px 8px;font-size:11.5px">${FONT_NAMES[k]}</button>`).join('')}</div></div>
@@ -4761,11 +4784,55 @@ MJ.sources.register({
     if ($('#reader')) { applyReaderStyle(); syncReaderMenu(); }
     return night;
   }
+  /* ---------- 按卷记字号行距 ----------
+     文言小字可以密排，白话小说大字松排才读得进；共用一个数，翻一本就得重设一次。
+     表只存真动过的那几卷，最多 40 卷；阅读设置面板里改的是「这一卷」，
+     墨斋设置里改的仍是所有卷的默认。 */
+  const TYPE_BOOK_MAX = 40;
+  const FS_MIN = 15, FS_MAX = 28;
+  const LH_STEPS = [1.7, 2, 2.3];
+  function curBookId() {
+    const root = $('#readerRoot');
+    if (root && root.dataset.currentBook) return root.dataset.currentBook;
+    /* 从 hash 直进阅读器时 lastRead 还没写（那条记录在翻章时才落），路由才是最准的 */
+    const m = (location.hash || '').match(/#\/reader\/([^/]+)/);
+    return (m && decodeURIComponent(m[1])) || state.lastRead || '';
+  }
+  function bookTypeOf(id) {
+    if (!id) return null;
+    const v = (state.settings.fsByBook || {})[id];
+    if (!v || typeof v !== 'object') return null;
+    const fs = Number(v.fs), lh = Number(v.lh);
+    const out = {};
+    if (Number.isFinite(fs) && fs >= FS_MIN && fs <= FS_MAX) out.fs = Math.round(fs);
+    if (LH_STEPS.indexOf(lh) >= 0) out.lh = lh;
+    return (out.fs || out.lh) ? out : null;
+  }
+  function rememberBookType(id, patch) {
+    if (!id) return;
+    const m = Object.assign({}, state.settings.fsByBook || {});
+    const cur = m[id] && typeof m[id] === 'object' ? Object.assign({}, m[id]) : {};
+    if (patch && patch.fs) cur.fs = Math.round(patch.fs);
+    if (patch && patch.lh) cur.lh = patch.lh;
+    if (cur.fs || cur.lh) m[id] = cur;
+    const keys = Object.keys(m);
+    if (keys.length > TYPE_BOOK_MAX) keys.slice(0, keys.length - TYPE_BOOK_MAX).forEach((k) => delete m[k]);
+    state.settings.fsByBook = m;
+  }
+  /* 正文实际用的字号行距：本卷有记录就用本卷的，没有才落到墨斋里的默认 */
+  function readerType() {
+    const t = state.settings.fsPerBook ? bookTypeOf(curBookId()) : null;
+    return {
+      fs: (t && t.fs) || state.settings.fs,
+      lh: (t && t.lh) || state.settings.lh
+    };
+  }
   function applyReaderStyle() {
     const r = $('#reader'); if (!r) return;
     const paper = r.querySelector('#readerPaper');
-    paper.style.setProperty('--fs', state.settings.fs + 'px');
-    paper.style.setProperty('--lh', state.settings.lh);
+    const ty = readerType();
+    paper.style.setProperty('--fs', ty.fs + 'px');
+    paper.style.setProperty('--lh', ty.lh);
     paper.style.setProperty('--ff', FONT_STACKS[state.settings.font] || FONT_STACKS.song);
     /* 章名字体可单独选，留空则随正文 */
     paper.style.setProperty('--chapter-ff', state.settings.chapterFont
@@ -4833,8 +4900,9 @@ MJ.sources.register({
     const m = document.createElement('div');
     m.className = 'reader-paper flip-measure';
     m.style.width = W + 'px';
-    m.style.setProperty('--fs', state.settings.fs + 'px');
-    m.style.setProperty('--lh', state.settings.lh);
+    const mty = readerType();
+    m.style.setProperty('--fs', mty.fs + 'px');
+    m.style.setProperty('--lh', mty.lh);
     m.style.setProperty('--ff', FONT_STACKS[state.settings.font] || FONT_STACKS.song);
     m.style.setProperty('--para-gap', (Number(state.settings.paraGap) || 1.1) + 'em');
     m.style.setProperty('--indent', state.settings.indent === false ? '0' : '2em');
@@ -8851,14 +8919,19 @@ MJ.sources.register({
     if (kind === 'settings') {
       const fsList = [16, 18, 19, 21, 24];
       const paperList = [['xuan', '#f7f2e6'], ['bamboo', '#e9efe4'], ['sheep', '#f2e5cd'], ['night', '#161a1c']];
+      /* 按卷记时，面板里显示与改动的都是「这一卷」的值，不是墨斋里的默认 */
+      const ty = readerType();
+      const scopedHint = state.settings.fsPerBook
+        ? '<div class="rs-hint">按卷记：这里调的字号与行距只记这一卷，墨斋里的默认不动。</div>' : '';
       panel.hidden = false;
       panel.innerHTML = `<div class="reader-settings">
         <div class="rs-row"><label>字体</label><div class="rs-pills">${Object.keys(FONT_NAMES).map((k) =>
           `<button class="rs-pill ${state.settings.font === k ? 'active' : ''}" data-action="set-fontfamily" data-val="${k}">${FONT_NAMES[k]}</button>`).join('')}</div></div>
-        <div class="rs-row"><label>字号 ${state.settings.fs}px</label><div class="rs-pills">${fsList.map((f) =>
-          `<button class="rs-pill ${state.settings.fs === f ? 'active' : ''}" data-action="set-font" data-val="${f}">${f}</button>`).join('')}<button class="rs-pill" data-action="set-font" data-val="-">A−</button><button class="rs-pill" data-action="set-font" data-val="+">A＋</button></div></div>
+        <div class="rs-row"><label id="rsFsLabel">字号 ${ty.fs}px</label><div class="rs-pills">${fsList.map((f) =>
+          `<button class="rs-pill ${ty.fs === f ? 'active' : ''}" data-action="set-font" data-val="${f}">${f}</button>`).join('')}<button class="rs-pill" data-action="set-font" data-val="-">A−</button><button class="rs-pill" data-action="set-font" data-val="+">A＋</button></div></div>
         <div class="rs-row"><label>行距</label><div class="rs-pills">${[1.7, 2, 2.3].map((l, i) =>
-          `<button class="rs-pill ${state.settings.lh === l ? 'active' : ''}" data-action="set-lh" data-val="${l}">${['紧凑', '适中', '疏朗'][i]}</button>`).join('')}</div></div>
+          `<button class="rs-pill ${ty.lh === l ? 'active' : ''}" data-action="set-lh" data-val="${l}">${['紧凑', '适中', '疏朗'][i]}</button>`).join('')}</div></div>
+        ${scopedHint}
         <div class="rs-row"><label>段距</label><div class="rs-pills">${[[0.55, '紧凑'], [1.1, '适中'], [1.7, '疏朗']].map(([g, l]) =>
           `<button class="rs-pill ${(Number(state.settings.paraGap) || 1.1) === g ? 'active' : ''}" data-action="set-paragap" data-val="${g}">${l}</button>`).join('')}</div></div>
         <div class="rs-row"><label>首行缩进</label><div class="rs-pills">
@@ -10180,18 +10253,35 @@ MJ.sources.register({
         break;
       }
       case 'set-font': {
-        if (val === '+' || val === '-') state.settings.fs = Math.max(15, Math.min(28, state.settings.fs + (val === '+' ? 1 : -1)));
-        else state.settings.fs = Number(val);
+        /* 墨斋里调的是默认，基准也得是默认——拿本卷的值当起点，A+ 一下就成了 25 */
+        const inReader = !!$('#reader');
+        const t0 = inReader ? readerType() : { fs: state.settings.fs, lh: state.settings.lh };
+        let fs = val === '+' ? t0.fs + 1 : val === '-' ? t0.fs - 1 : Math.round(Number(val));
+        if (!Number.isFinite(fs)) break;
+        fs = Math.max(FS_MIN, Math.min(FS_MAX, fs));
+        /* 阅读器里调的是「这一卷」，墨斋里调的是所有卷的默认：两边都不该带着对方走 */
+        const fbid = inReader ? curBookId() : '';
+        if (fbid && state.settings.fsPerBook) rememberBookType(fbid, { fs });
+        else state.settings.fs = fs;
         save(); restyleReader();
         if (!$('#reader')) { rerender(); break; }
-        $$('#readerPanel .rs-pill').forEach((p) => { if (p.dataset.action === 'set-font') p.classList.toggle('active', Number(p.dataset.val) === state.settings.fs); });
+        const now = readerType();
+        $$('#readerPanel .rs-pill').forEach((p) => { if (p.dataset.action === 'set-font') p.classList.toggle('active', Number(p.dataset.val) === now.fs); });
+        const lab = $('#rsFsLabel');
+        if (lab) lab.textContent = '字号 ' + now.fs + 'px';
         break;
       }
       case 'set-lh': {
-        state.settings.lh = Number(val); save(); restyleReader();
+        const lh = Number(val);
+        if (LH_STEPS.indexOf(lh) < 0) break;
+        const lbid = $('#reader') ? curBookId() : '';
+        if (lbid && state.settings.fsPerBook) rememberBookType(lbid, { lh });
+        else state.settings.lh = lh;
+        save(); restyleReader();
         if (!$('#reader')) { rerender(); break; }
         /* 只改高亮，不重建面板——重建会把面板滚回顶部，调一次行距跳一次，很难用 */
-        $$('#readerPanel .rs-pill').forEach((p) => { if (p.dataset.action === 'set-lh') p.classList.toggle('active', Number(p.dataset.val) === state.settings.lh); });
+        const now2 = readerType();
+        $$('#readerPanel .rs-pill').forEach((p) => { if (p.dataset.action === 'set-lh') p.classList.toggle('active', Number(p.dataset.val) === now2.lh); });
         break;
       }
       case 'set-paragap': {
@@ -10827,6 +10917,18 @@ MJ.sources.register({
         save();
         listenPanel('rate');
         toast(state.settings.ratePerBook ? '这一卷的语速已记下' : '改回所有卷共用一个语速');
+        break;
+      }
+      case 'toggle-type-book': {
+        state.settings.fsPerBook = !state.settings.fsPerBook;
+        /* 打开这一刻把正在读的这卷按当前字号行距记下来：否则下次开卷它落到默认值，
+           用户会以为开关没生效 */
+        if (state.settings.fsPerBook) {
+          const bid = curBookId();
+          if (bid) rememberBookType(bid, { fs: state.settings.fs, lh: state.settings.lh });
+        }
+        save(); rerender();
+        toast(state.settings.fsPerBook ? '这一卷的字号行距已记下' : '改回所有卷共用一个字号');
         break;
       }
       case 'reader-step': {
