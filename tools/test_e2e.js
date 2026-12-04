@@ -2924,7 +2924,8 @@ const TTS_MOCK = () => {
       };
     });
     ok('BC1 宽屏漫画并排两图', d1.per === '2' && d1.n === 2, JSON.stringify(d1));
-    ok('BC2 两图等宽且纸张放宽', d1.widths[0] === d1.widths[1] && d1.paper > 1000, JSON.stringify(d1));
+    /* 双页按高度收之后，宽度由各自宽高比算出来；同高的两页会差个亚像素（431/432） */
+    ok('BC2 两图等宽且纸张放宽', Math.abs(d1.widths[0] - d1.widths[1]) <= 1 && d1.paper > 1000, JSON.stringify(d1));
     /* 窄屏让位：一屏一图，不留半屏空白 */
     await p.setViewportSize({ width: 430, height: 900 });
     await p.waitForTimeout(700);

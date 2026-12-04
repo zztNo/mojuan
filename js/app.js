@@ -643,7 +643,7 @@
     shelf: [],
     progress: {},
     lastRead: '',
-    settings: { theme: 'day', fs: 19, lh: 2, paraGap: 1.1, indent: true, paper: 'xuan', lastDayPaper: 'xuan', font: 'song', chapterFont: '', underlineWidth: 1, cleanRules: [], s2t: false, pageMode: 'flip', flipAnim: 'realistic', columns: 'auto', rate: 1, rateByBook: {}, ratePerBook: false, fsByBook: {}, fsPerBook: false, voiceURI: '', voice2URI: '', listenFollow: true, imagePaper: 'auto' },
+    settings: { theme: 'day', fs: 19, lh: 2, paraGap: 1.1, indent: true, paper: 'xuan', lastDayPaper: 'xuan', font: 'song', chapterFont: '', underlineWidth: 1, cleanRules: [], s2t: false, pageMode: 'flip', flipAnim: 'realistic', columns: 'auto', rate: 1, rateByBook: {}, ratePerBook: false, fsByBook: {}, fsPerBook: false, voiceURI: '', voice2URI: '', listenFollow: true, imagePaper: 'auto', comicPages: 'auto', comicRTL: false, comicSpread: true },
     /* 只记真实开卷记录：hist 存最近 30 天的开卷日期，streak 为连续天数。
      * 旧版这里有 coins（墨币），没有消耗场景，已去掉。 */
     checkin: { last: '', days: 0, streak: 0, hist: [] },
@@ -772,6 +772,11 @@
           s.fsPerBook = !!src.fsPerBook;
           /* 图版只认这四档，别让旧备份里一个没见过的值把图片画成一片黑 */
           s.imagePaper = ['auto', 'off', 'dim', 'invert'].indexOf(src.imagePaper) >= 0 ? src.imagePaper : 'auto';
+          /* 漫画版式：三档白名单；右起与跨页独占只有「明确关掉」才算关，
+             旧备份里没有这两个键，按默认开着走 */
+          s.comicPages = ['auto', 'one', 'two'].indexOf(src.comicPages) >= 0 ? src.comicPages : 'auto';
+          s.comicRTL = !!src.comicRTL;
+          s.comicSpread = src.comicSpread === undefined ? true : !!src.comicSpread;
           return s;
         })(),
         checkin: Object.assign({}, DEFAULTS.checkin, (raw || {}).checkin || {}),
@@ -4652,9 +4657,19 @@ MJ.sources.register({
     const comicImg = comicImgs[ch - 1] || null;
     /* 宽屏两台并排：一张一页的漫画在 27 寸屏上会缩成细长纸带，
        两图并排正好接近实体书的对开。没有下一张时不硬拆，免得留半屏空白。 */
-    const comicTwo = isComic && wantCols() === 2 && !!comicImgs[ch];
+    let comicTwo = isComic && comicCols() === 2 && !!comicImgs[ch];
+    /* 跨页大图（扉页、彩页）塞进半屏只剩邮票大：知道是横的就让它独占一屏。
+       配到的那一对里只要混着横图，也只显示前一张，横图另起一屏 */
+    if (comicTwo && state.settings.comicSpread && (comicWide(b.id, ch) || comicWide(b.id, ch + 1))) comicTwo = false;
     const comicNext = comicTwo ? comicImgs[ch] : null;
+    const comicRTL = comicTwo && !!state.settings.comicRTL;
     ui.comicPer = comicTwo ? 2 : 1;
+    /* 右起：后一张落在左边（DOM 里先出现），屏幕上就是「左后右前」，跟日漫的翻法一致。
+       data-n 记住这张是第几图——宽高比、就地收拢都按它认，不按 DOM 次序认 */
+    const ctag = (src, n) => `<img${n === ch ? ' id="comicImg"' : ' class="comic-img2"'} data-n="${n}" src="${src}" alt="第 ${n} 图" draggable="false">`;
+    const curTag = comicImg ? ctag(comicImg, ch) : '';
+    const nextTag = comicNext ? ctag(comicNext, ch + 1) : '';
+    const comicTags = comicRTL ? nextTag + curTag : curTag + nextTag;
     /* 只有一句提示时分页没有意义，直接走滚动布局 */
     const flip = state.settings.pageMode === 'flip' && !errMsg && !isComic;
     const errBlock = `<div class="reader-error">
@@ -4675,10 +4690,8 @@ MJ.sources.register({
           <div class="reader-chapter-no">${esc(b.title)} · ${esc(b.author)}</div>
           <h1>${esc(cur.title)}</h1>
           ${errMsg ? errBlock : (isComic
-            ? `<div class="comic-page${comicTwo ? ' dual' : ''}" data-ch="${ch}" data-per="${comicTwo ? 2 : 1}">
-                ${comicImg ? `<img id="comicImg" src="${comicImg}" alt="第 ${ch} 图" draggable="false">`
-                  : '<div class="reader-error"><p>这一图没能读取，请重新导入这卷</p></div>'}
-                ${comicNext ? `<img class="comic-img2" src="${comicNext}" alt="第 ${ch + 1} 图" draggable="false">` : ''}
+            ? `<div class="comic-page${comicTwo ? ' dual' : ''}" data-ch="${ch}" data-per="${comicTwo ? 2 : 1}"${comicRTL ? ' data-rtl="1"' : ''}>
+                ${comicTags || '<div class="reader-error"><p>这一图没能读取，请重新导入这卷</p></div>'}
                </div>
                <div class="comic-tools" id="comicTools">
                  <button class="btn btn-ghost btn-sm" data-action="comic-zoom" data-val="-" title="缩小">−</button>
@@ -5061,6 +5074,67 @@ MJ.sources.register({
   function comicPer() {
     const pg = $('.comic-page');
     return pg ? Number(pg.dataset.per || 1) : 1;
+  }
+  /* 漫画版式：'auto' 跟着窗口宽度（跟文字栏数同一套规矩），单页 / 双页是显式要求，
+     哪怕手机屏上两页挤成邮票也照办——用户点的那一下就是他的意思 */
+  const COMIC_PAGES = ['auto', 'one', 'two'];
+  /* 一眼看出是不是跨页：单页漫画的宽高比在 0.6–0.75 之间，副封面、跨页彩页
+     一摊开就是 1.4 往上。1.15 卡在两者中间，不会误伤偏方的单页 */
+  const COMIC_SPREAD_R = 1.15;
+  /* 已经量过的宽高比：卷号|图号 → w/h。只在内存里，换页重画时不必再等图解码 */
+  const comicAspect = new Map();
+  function comicCols() {
+    const m = COMIC_PAGES.indexOf(state.settings.comicPages) >= 0 ? state.settings.comicPages : 'auto';
+    if (m === 'one') return 1;
+    if (m === 'two') return 2;
+    return wantCols();
+  }
+  function comicWide(id, ch) {
+    const a = comicAspect.get(id + '|' + ch);
+    return typeof a === 'number' && a >= COMIC_SPREAD_R;
+  }
+  /* 图装好之后做两件事：记住宽高比（下一屏配页就用得上）；
+     若这一屏已经并排、却发现其中有横图，就地收成一图——不整页重画，
+     滚动位置、缩放、切边都还在。留哪一张按 data-n 认：右起时 DOM 第一张是后一页 */
+  function bindComicImages() {
+    const pg = $('.comic-page'); if (!pg) return;
+    const id = readerRoot.dataset.currentBook;
+    const ch = Number(readerRoot.dataset.currentCh) || 1;
+    $$('.comic-page img').forEach((im) => {
+      const note = () => {
+        const n = Number(im.dataset.n) || ch;
+        if (!im.naturalWidth || !im.naturalHeight) return;
+        comicAspect.set(id + '|' + n, im.naturalWidth / im.naturalHeight);
+        const cur = $('.comic-page');
+        if (!state.settings.comicSpread || !cur || cur.dataset.per !== '2' || cur.dataset.settled) return;
+        const imgs = $$('.comic-page img');
+        const wide = imgs.some((x) => x.naturalWidth && x.naturalWidth / x.naturalHeight >= COMIC_SPREAD_R);
+        if (!wide) return;
+        cur.dataset.settled = '1';
+        imgs.forEach((x) => { if (Number(x.dataset.n) !== ch) x.remove(); });
+        cur.dataset.per = '1';
+        cur.classList.remove('dual');
+        ui.comicPer = 1;
+      };
+      if (im.complete && im.naturalWidth) note();
+      else im.addEventListener('load', note, { once: true });
+    });
+  }
+  /* 版式改了要重画正文：一屏该放几张图、谁在左谁在右，都在渲染时定死。
+     面板和遮罩就长在 #readerRoot 里，重画会把它们一起冲掉——所以开着面板重画时
+     要顺手摊回来，不然刚点的那一下等于把面板关了 */
+  function repaintReader(keepPanel) {
+    const id = readerRoot.dataset.currentBook;
+    const ch = Number(readerRoot.dataset.currentCh) || 1;
+    const b = getBook(id);
+    if (!b || !$('#reader')) return;
+    readerRoot.innerHTML = readerHtml(b, ch);
+    a11ySweep(readerRoot);
+    applyReaderStyle();
+    bindComicImages();
+    if (keepPanel) openPanel('settings');
+    if (readerRoot.dataset.mode === 'para') { ui.paraGroup = 0; applyParaGroup(); }
+    requestAnimationFrame(() => paginateAndRender(b, ch, readerToken));
   }
   /* 上下图/上下章共用：漫画按「屏」走，文字按章走。
      并排显示到最后一屏时，再点下一章不该把自己重渲染成落单的最后一张。 */
@@ -8768,6 +8842,7 @@ MJ.sources.register({
     document.body.style.overflow = 'hidden';
     readerRoot.innerHTML = readerHtml(b, ch);
     a11ySweep(readerRoot);
+    bindComicImages();
     announceChapter(b, ch, prevBook === id ? prevCh : null);
     setBgInert(true);
     /* 刚进阅读器（不是换章）时把焦点交给正文，读屏才知道翻到了哪一卷 */
@@ -8916,7 +8991,33 @@ MJ.sources.register({
     const from = document.activeElement;
     if (from && from !== document.body && !from.closest('#catalogDrawer') && !from.closest('#readerPanel')) ui.panelFrom = from;
     mask.hidden = false; drawer.hidden = true;
-    if (kind === 'settings') {
+    if (kind === 'settings' && b.kind === 'comic') {
+      /* 漫画卷不摆字号、行距、章名字体这些管不着正文的行——一屏里七八行废的，
+         真要调的版式反而要往下翻 */
+      panel.hidden = false;
+      const paperList2 = [['xuan', '#f7f2e6'], ['bamboo', '#e9efe4'], ['sheep', '#f2e5cd'], ['night', '#161a1c']];
+      panel.innerHTML = `<div class="reader-settings">
+        <div class="rs-row"><label>版式</label><div class="rs-pills">${[['auto', '自动'], ['one', '单页'], ['two', '双页']].map(([k, l]) =>
+          `<button class="rs-pill ${(state.settings.comicPages || 'auto') === k ? 'active' : ''}" data-action="set-comicpages" data-val="${k}">${l}</button>`).join('')}</div></div>
+        <div class="rs-row"><label>方向</label><div class="rs-pills">
+          <button class="rs-pill ${state.settings.comicRTL ? '' : 'active'}" data-action="set-comicorder" data-val="ltr">左起</button>
+          <button class="rs-pill ${state.settings.comicRTL ? 'active' : ''}" data-action="set-comicorder" data-val="rtl">右起</button>
+        </div></div>
+        <div class="rs-hint">右起是日式漫画的翻法：双页时后一张排在左边。单页时不分左右。</div>
+        <div class="rs-row"><label>大图</label><div class="rs-pills">
+          <button class="rs-pill ${state.settings.comicSpread ? 'active' : ''}" data-action="set-comicspread" data-val="1">独占一屏</button>
+          <button class="rs-pill ${state.settings.comicSpread ? '' : 'active'}" data-action="set-comicspread" data-val="0">照常配页</button>
+        </div></div>
+        <div class="rs-hint">横着摊开的扉页、彩页不再被挤进半屏，整屏看完再翻下一张。</div>
+        <div class="rs-row"><label>图版</label><div class="rs-pills">${[['auto', '随纸张'], ['off', '原样'], ['dim', '压暗'], ['invert', '反色']].map(([k, l]) =>
+          `<button class="rs-pill ${(state.settings.imagePaper || 'auto') === k ? 'active' : ''}" data-action="set-imgpaper" data-val="${k}">${l}</button>`).join('')}</div></div>
+        <div class="rs-hint" id="imgPaperHint">${imagePaperMode() === 'invert'
+          ? '反色：白底黑线的扫描卷翻成黑底白线，夜里不刺眼；彩页会变成负片，读完记得切回来。'
+          : '夜墨下白底的扫描图会亮一屏。「随纸张」在夜墨时压暗；黑白扫描漫用「反色」更彻底。'}</div>
+        <div class="rs-row"><label>纸张</label><div class="rs-pills">${paperList2.map(([k, c]) =>
+          `<button class="rs-pill ${state.settings.paper === k ? 'active' : ''}" data-action="set-paper" data-val="${k}"><span class="paper-dot" style="background:${c};vertical-align:middle;margin-right:6px"></span>${({ xuan: '宣纸', bamboo: '青竹', sheep: '羊皮', night: '夜墨' })[k]}</button>`).join('')}</div></div>
+      </div>`;
+    } else if (kind === 'settings') {
       const fsList = [16, 18, 19, 21, 24];
       const paperList = [['xuan', '#f7f2e6'], ['bamboo', '#e9efe4'], ['sheep', '#f2e5cd'], ['night', '#161a1c']];
       /* 按卷记时，面板里显示与改动的都是「这一卷」的值，不是墨斋里的默认 */
@@ -9634,6 +9735,23 @@ MJ.sources.register({
         const pg = $('.comic-page'); if (!pg) break;
         pg.classList.toggle('cropped');
         toast(pg.classList.contains('cropped') ? '切边模式：铺满屏幕' : '适应宽度');
+        break;
+      }
+      /* 漫画版式三件事：一屏放几张、谁在左、横图要不要独占。
+         每一件都改「这一屏该怎么排」，所以都要重画正文；面板本身不重画，只改高亮 */
+      case 'set-comicpages': {
+        state.settings.comicPages = COMIC_PAGES.indexOf(val) >= 0 ? val : 'auto';
+        save(); repaintReader(true);
+        break;
+      }
+      case 'set-comicorder': {
+        state.settings.comicRTL = val === 'rtl';
+        save(); repaintReader(true);
+        break;
+      }
+      case 'set-comicspread': {
+        state.settings.comicSpread = val !== '0';
+        save(); repaintReader(true);
         break;
       }
       case 'check-sources': checkSources(); break;

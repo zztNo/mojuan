@@ -1219,11 +1219,17 @@ body[data-theme="night"] .lp-sent {
   transform-origin: top center; transition: transform .18s ease;
 }
 .comic-page.cropped img { width: auto; max-width: none; height: 100vh; object-fit: cover; object-position: center; }
-/* 双图并排：两栏等分，中缝一道发丝线，像实体书对开 */
-.comic-page.dual { display: flex; align-items: flex-start; justify-content: center; gap: 0; }
+/* 双图并排：像实体书摊开。双页时按可用高度收，两页一屏看全——
+   按宽度铺满的话 600×900 的页在 1200 宽的窗口里要 877 高，屏幕只看得见三分之二，
+   「对开」就成了两块竖长条。底对齐（不顶对齐）：两页裁切高度差几像素时脚下齐平、中缝才连得上 */
+.comic-page.dual { display: flex; align-items: flex-end; justify-content: center; gap: 0; }
 /* 两图并排时纸张也要放宽，否则 720px 里各分 360，还没手机屏宽 */
 .reader-paper:has(.comic-page.dual) { max-width: 1180px; }
-.comic-page.dual img { flex: 1 1 50%; width: 50%; min-width: 0; }
+/* object-fit: contain 兜底：宽窗口下高度算得再准，单页太宽时也不会被拉变形 */
+.comic-page.dual img {
+  flex: 0 1 auto; width: auto; height: calc(100dvh - 214px);
+  max-width: 50%; object-fit: contain;
+}
 .comic-page.dual img + img { border-left: 1px solid color-mix(in srgb, var(--reader-ink) 14%, transparent); }
 .comic-page.dual.cropped img { flex: 1 1 0; width: auto; height: 100vh; object-fit: cover; }
 /* ---------- 图版：夜读时把白底的图压暗或反色 ----------
