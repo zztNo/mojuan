@@ -917,7 +917,7 @@
     noteSearch: '', noteBook: '', noteColor: '', hlColor: 'red', seekDragAt: 0, metaDraft: null,
     noteMulti: false, notePicked: new Set(), noteLimit: 200, paraGroup: 0,
     sheetItems: [], sheetTheme: 'day', sheetMode: 'roll', mediaKey: '', mediaPosAt: 0,
-    finishBook: '', finishTheme: '',
+    finishBook: '', finishTheme: '', annNote: null,
     autoPage: false, autoPageMs: 6000,
     searchHits: [], searchIdx: -1, searchNavOn: false, searchBook: '',
     searchRange: 'all', searchRegex: false, searchErr: '',
@@ -4341,6 +4341,97 @@ MJ.sources.register({
     const r = $('#finishCard');
     if (r) mjExitDo(r, 'mj-fade-out', () => r.remove());
   }
+  /* ---------- 笔记就地补批注 ----------
+     攒下半本书的划线以后，「我的笔记」里想给某一条补一句，原先得跳回正文那一章、
+     找到那句话、再重划一次才能写——为了写十个字跑三屏。这里摊一张小卡就地写：
+     原文在上、批注在下，存完接着看下一条。改、清除走同一条路，列表不倒序。 */
+  const ANN_NOTE_MAX = 600;
+  function openAnnNote(bid, idx) {
+    const list = (state.annotations || {})[bid] || [];
+    const a = list[idx];
+    if (!a) { toast('这条笔记已经不在列表里了'); return; }
+    ui.annNote = { bid, idx };
+    let root = $('#annNote');
+    if (!root) { root = document.createElement('div'); root.id = 'annNote'; document.body.appendChild(root); }
+    mjExitCancel(root);
+    const bt = (getBook(bid) || {}).title || '已删除的卷';
+    const quote = a.text.length > 110 ? a.text.slice(0, 110) + '…' : a.text;
+    root.innerHTML = `<div class="sh-backdrop" data-action="ann-note-cancel"></div>
+      <div class="sh-card ann-note-card" role="dialog" aria-label="给《${esc(bt)}》第 ${a.ch} 章这条划线的批注">
+        <div class="sh-head"><b>批 注</b>
+          <button class="icon-btn" data-action="ann-note-cancel" title="关闭">${icon('close', 'ic-sm')}</button></div>
+        <div class="sh-body">
+          <div class="ann-note-quote"><i class="ann-dot hl-${esc(a.color || 'red')}"></i>${esc(quote)}</div>
+          <div class="ann-note-meta">《${esc(bt)}》 · 第 ${a.ch} 章${a.note ? ' · 已有批注' : ''}</div>
+          <textarea id="annNoteInput" rows="4" maxlength="${ANN_NOTE_MAX}" placeholder="写点想法…">${esc(a.note || '')}</textarea>
+          <div class="ann-note-count" id="annNoteCount">${(a.note || '').length} / ${ANN_NOTE_MAX}</div>
+          <div class="qc-acts">
+            ${a.note ? '<button class="btn btn-ghost btn-sm btn-danger" data-action="ann-note-clear">清除批注</button>' : ''}
+            <button class="btn btn-ghost btn-sm" data-action="ann-note-cancel">取消</button>
+            <button class="btn btn-primary btn-sm" data-action="ann-note-save">保存</button>
+          </div>
+        </div>
+      </div>`;
+    syncModalInert();
+    const inp = $('#annNoteInput');
+    if (inp) {
+      inp.addEventListener('input', () => {
+        const c = $('#annNoteCount');
+        if (c) c.textContent = inp.value.length + ' / ' + ANN_NOTE_MAX;
+      });
+      /* 批注要换行，回车不能当提交；Ctrl/⌘ + 回车才是「写完存下」 */
+      inp.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); saveAnnNote(); }
+      });
+      /* 接在末尾等，方便接着写；不整段选中，改一半的批注不该被回车一下全抹掉 */
+      inp.focus({ preventScroll: true });
+      const n = inp.value.length;
+      try { inp.setSelectionRange(n, n); } catch (e) { /* 忽略 */ }
+    }
+  }
+  function closeAnnNote() {
+    const r = $('#annNote');
+    ui.annNote = null;
+    if (r) mjExitDo(r, 'mj-fade-out', () => r.remove());
+  }
+  /* 存完把焦点送回刚才那一行：用键盘一路改下来的人，不必再从页首 Tab 一遍 */
+  function focusAnnRow(t) {
+    if (!t) return;
+    const btn = $$('[data-action="ann-note-open"]').find((x) =>
+      x.dataset.id === t.bid && Number(x.dataset.val) === t.idx);
+    if (btn) btn.focus({ preventScroll: true });
+  }
+  function saveAnnNote() {
+    const t = ui.annNote;
+    const inp = $('#annNoteInput');
+    if (!t || !inp) return;
+    const txt = inp.value.trim();
+    /* 空的保存多半是想删掉批注，但「不写」和「删掉」是两件事——让它走明写着的「清除批注」 */
+    if (!txt) { toast('写点东西再保存；要撤掉批注点「清除批注」'); inp.focus(); return; }
+    const list = (state.annotations || {})[t.bid] || [];
+    const a = list[t.idx];
+    if (!a) { closeAnnNote(); return; }
+    if ((a.note || '') === txt) { closeAnnNote(); toast('批注没变'); return; }
+    a.note = txt;
+    save();
+    closeAnnNote();
+    rerender();
+    focusAnnRow(t);
+    toast('批注已存');
+  }
+  function clearAnnNote() {
+    const t = ui.annNote;
+    if (!t) return;
+    const list = (state.annotations || {})[t.bid] || [];
+    const a = list[t.idx];
+    closeAnnNote();
+    if (!a || !a.note) return;
+    a.note = '';
+    save();
+    rerender();
+    focusAnnRow(t);
+    toast('批注已清除，划线还在');
+  }
   function saveFinishCard() {
     const cv = $('#finishCanvas');
     if (!cv || !cv.width) { toast('图片还没画好'); return; }
@@ -4553,6 +4644,7 @@ MJ.sources.register({
             return `<div class="setting-row${ui.noteMulti ? ' note-multi' : ''}${on ? ' picked' : ''}" data-note-item="1" data-note-book="${esc(bid)}" data-note-key="${esc(key)}" data-note-color="${esc(a.color || 'red')}" data-note-search="${esc(hay)}">
               ${ui.noteMulti ? `<span class="note-pick ${on ? 'on' : ''}">${on ? icon('check', 'ic-sm') : ''}</span>` : ''}
               <div class="st" style="cursor:pointer" data-action="open-annotation" data-id="${esc(bid)}" data-val="${i}">《${esc(bt)}》<small><i class="ann-dot hl-${esc(a.color || 'red')}"></i>${esc(frag)}${a.note ? ' · 批注：' + esc(a.note) : ''} · 第 ${a.ch} 章</small></div>
+              <button class="btn btn-ghost btn-sm" data-action="ann-note-open" data-id="${esc(bid)}" data-val="${i}" title="${a.note ? '改这条批注' : '给这条划线补一句批注'}">${a.note ? '改批注' : '批注'}</button>
               <button class="btn btn-ghost btn-sm btn-danger" data-action="annotation-del-global" data-id="${esc(bid)}" data-val="${i}">删除</button>
             </div>`;
             }).join('');
@@ -8905,7 +8997,7 @@ MJ.sources.register({
      键盘 Tab 几下就跑到后面的书卡上了，读屏也会把整页再念一遍。
      这里按「有没有弹窗」统一给主干设 inert，弹窗一关就还回去。
      弹窗是 append / remove 的，用 body 的 childList 观察最省事，不必每处开关都改。 */
-  const MODAL_SELS = ['#shortcutHelp', '#dayDetail', '#monthCal', '#yearReport', '#yearCompare', '#yearCard', '#finishCard', '#quoteCard', '#quoteSheet', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
+  const MODAL_SELS = ['#shortcutHelp', '#dayDetail', '#monthCal', '#yearReport', '#yearCompare', '#yearCard', '#finishCard', '#quoteCard', '#quoteSheet', '#annNote', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
   let modalWasOpen = false;
   function findOpenModal() {
     for (let i = 0; i < MODAL_SELS.length; i++) {
@@ -8938,9 +9030,14 @@ MJ.sources.register({
         if (first) first.focus({ preventScroll: true });
       }
     } else if (!on && modalWasOpen) {
-      /* 打开时焦点可能本来就在 body 上（刚换过路由），退到阅读器或页面容器，别留在 body */
-      const back = (ui.modalFrom && document.contains(ui.modalFrom)) ? ui.modalFrom : ($('#reader') || $('#view'));
-      if (back) back.focus({ preventScroll: true });
+      /* 打开时焦点可能本来就在 body 上（刚换过路由），退到阅读器或页面容器，别留在 body。
+         但只在焦点真掉到 body 上时才兜底：存完批注这类先在关闭前把焦点放回了原处，
+         这里再抢一次会把它送回 #view，键盘用户白按一路 Tab。 */
+      const a = document.activeElement;
+      if (!a || a === document.body) {
+        const back = (ui.modalFrom && document.contains(ui.modalFrom)) ? ui.modalFrom : ($('#reader') || $('#view'));
+        if (back) back.focus({ preventScroll: true });
+      }
       ui.modalFrom = null;
     }
     modalWasOpen = on;
@@ -11148,6 +11245,10 @@ MJ.sources.register({
         setTimeout(() => focusSearchHit(a.pi), 320);
         break;
       }
+      case 'ann-note-open': openAnnNote(id, Number(val)); break;
+      case 'ann-note-save': saveAnnNote(); break;
+      case 'ann-note-clear': clearAnnNote(); break;
+      case 'ann-note-cancel': closeAnnNote(); break;
       case 'annotation-del-global': {
         const list = annotationList(id).slice(), idx = Number(val), d = list[idx];
         if (!d) break;
@@ -11329,6 +11430,7 @@ MJ.sources.register({
       if ($('#dayDetail')) { closeDayDetail(); return; }
       if ($('#monthCal')) { closeMonthCal(); return; }
       if ($('#yearCard')) { closeYearCard(); return; }
+      if ($('#annNote')) { closeAnnNote(); return; }
       if ($('#finishCard')) { closeFinishCard(); return; }
       if ($('#yearCompare')) { closeYearCompare(); return; }
       if ($('#yearReport')) { closeYearReport(); return; }

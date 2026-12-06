@@ -1773,6 +1773,22 @@ body[data-theme="night"] .rank-tab.active { background: #333c3e; color: #e8a08d;
 /* 版式按钮靠左、存图靠右：两个都靠右会让人以为它们是同一类动作 */
 .qc-acts [data-action="qs-layout"] { margin-right: auto; }
 .qc-tip { margin-top: 9px; font-size: 11px; color: var(--ink-3); line-height: 1.6; }
+/* ---------- 笔记就地补批注 ----------
+   原文在上、批注在下，一屏写完不必跳回正文；卡片宽度跟着手机走，
+   输入框限高，写长批注时自己滚，不把「保存」顶出屏幕 */
+#annNote { position: fixed; inset: 0; z-index: 320; display: flex; align-items: center; justify-content: center; }
+.ann-note-card { width: min(460px, calc(100vw - 32px)); }
+.ann-note-quote { padding: 12px 0 0; font-family: var(--font-serif); font-size: 13.5px; line-height: 1.75;
+  color: var(--ink-2); word-break: break-word; }
+.ann-note-meta { margin: 6px 0 10px; font-size: 11px; color: var(--ink-3); }
+#annNoteInput {
+  width: 100%; min-height: 96px; max-height: 40vh; padding: 10px 12px;
+  border: 1px solid var(--line-2); border-radius: 9px; background: var(--paper);
+  color: var(--ink); font: inherit; font-size: 13px; line-height: 1.7;
+  resize: vertical; box-sizing: border-box;
+}
+#annNoteInput:focus { outline: none; border-color: var(--cinnabar); }
+.ann-note-count { margin-top: 4px; text-align: right; font-size: 10.5px; color: var(--ink-3); }
 /* ---------- 多色划线 ---------- */
 .hl-mark.hl-jade { background: color-mix(in srgb, var(--jade) 26%, transparent); box-shadow: inset 0 calc(-1 * var(--hl-underline, 2px)) 0 var(--jade); }
 .hl-mark.hl-gold { background: color-mix(in srgb, var(--gold) 30%, transparent); box-shadow: inset 0 calc(-1 * var(--hl-underline, 2px)) 0 var(--gold); }
