@@ -807,6 +807,35 @@
           keys.forEach((k) => { keep[k] = out[k]; });
           return keep;
         })(),
+        /* 读墨进度：ch / pct 是全书进度与书架那根条的基础，pi / frac 是「停在哪一段」
+           的段锚点（视口顶端那一段 + 段内偏几成）。备份里塞进 NaN、负数或一个
+           不可能存在的段号，会让阅读器一开卷就滚到别处，所以这里先挡一遍；
+           认不出来的字段原样留着，不吃掉别人往进度里加的扩展数据 */
+        progress: (() => {
+          const src = (raw || {}).progress;
+          const out = {};
+          if (!src || typeof src !== 'object') return out;
+          Object.keys(src).forEach((k) => {
+            const v = src[k];
+            if (!k || !v || typeof v !== 'object') return;
+            const ch = Math.round(Number(v.ch));
+            const pct = Number(v.pct);
+            const rec = Object.assign({}, v, {
+              ch: Number.isFinite(ch) && ch > 0 ? ch : 1,
+              pct: Number.isFinite(pct) ? Math.max(0, Math.min(1, pct)) : 0
+            });
+            const up = Number(v.updated);
+            if (Number.isFinite(up) && up > 0) rec.updated = up; else delete rec.updated;
+            /* 段号与段内偏移同生共死：只有段号没有偏移就当停在段首，两个都认不出来就都不留 */
+            const pi = Number(v.pi), fr = Number(v.frac);
+            if (Number.isFinite(pi) && pi >= 0 && pi < 200000) {
+              rec.pi = Math.round(pi);
+              rec.frac = Number.isFinite(fr) ? Math.max(0, Math.min(1, fr)) : 0;
+            } else { delete rec.pi; delete rec.frac; }
+            out[k] = rec;
+          });
+          return out;
+        })(),
         bookTags: Object.assign({}, DEFAULTS.bookTags, (raw || {}).bookTags || {}),
         bookNotes: Object.assign({}, DEFAULTS.bookNotes, (raw || {}).bookNotes || {}),
         listenPos: Object.assign({}, DEFAULTS.listenPos, (raw || {}).listenPos || {}),
@@ -9334,8 +9363,17 @@ MJ.sources.register({
     if (!(max > 0)) return false;
     const pct = Math.min(1, Math.max(0, (sp.top || 0) / max));
     const prev = state.progress[sp.id];
-    if (prev && prev.ch === sp.ch && Math.abs((prev.pct || 0) - pct) < 0.0005) return false;
-    state.progress[sp.id] = { ch: sp.ch, pct, updated: Date.now() };
+    /* 已经记着段锚点、比例又没动，就没什么可写的。
+       但老状态里只有 ch + pct 的卷要补记一次锚点，否则永远升不上来 */
+    const hadAnchor = prev && Number(prev.pi) >= 0;
+    if (prev && prev.ch === sp.ch && hadAnchor && Math.abs((prev.pct || 0) - pct) < 0.0005) return false;
+    /* 顺手记下视口顶端落在哪一段、段内偏了几成：只存 ch + pct 的话，
+       换个字号再打开，同一个比例会指向别处（一屏能装的行数变了），
+       漂出好几段——「接着读」就落不到原来那句话上了 */
+    const a = scrollAnchorOf(el);
+    const rec = { ch: sp.ch, pct, updated: Date.now() };
+    if (a && a.pi != null) { rec.pi = Number(a.pi); rec.frac = a.frac; }
+    state.progress[sp.id] = rec;
     state.lastRead = sp.id;
     return true;
   }
@@ -9481,7 +9519,14 @@ MJ.sources.register({
       renderFlipPage(dir || '');
     } else {
       ui.flipTargetPage = null; /* 滚动分支不消费它，留着会污染下次切回翻页模式 */
-      if (pr && pr.ch === ch && pr.pct > 0) body.scrollTop = pr.pct * (body.scrollHeight - body.clientHeight);
+      /* 先按段锚点落位：字号 / 行距 / 字体换过之后，ch + pct 的比例已经指不准原处，
+         只有段落锚点能稳稳停在原来那句话上。锚点找不到（换了正文、书源重抓过、
+         老状态里压根没记）才退回按比例滚 */
+      const anchor = (pr && pr.ch === ch && Number(pr.pi) >= 0)
+        ? { pi: pr.pi, frac: Number(pr.frac) || 0 } : null;
+      if (!(anchor && applyScrollAnchor(body, anchor)) && pr && pr.ch === ch && pr.pct > 0) {
+        body.scrollTop = pr.pct * (body.scrollHeight - body.clientHeight);
+      }
       updateReaderSeek();
       syncBookmarkBtn();
     }
