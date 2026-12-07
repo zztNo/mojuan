@@ -9478,11 +9478,28 @@ MJ.sources.register({
     if (!best) { best = ps[0]; frac = 0; }
     return { pi: best.dataset.pi, frac };
   }
-  function applyScrollAnchor(body, a) {
+  /* 落回上次那一段时，给那一段留一道青竹痕：没有这道痕，读者只看到「位置好像不对」，
+     以为落错了地方。落位本身是对的，缺的是「就是这儿」的一句话——这里用一道竖线说，
+     不用弹层、不推挤正文，三秒后自己淡掉，读下去就当没出现过 */
+  let resumeTimer = null;
+  function markResume(el) {
+    if (!el) return;
+    el.classList.remove('resume-hit');
+    void el.offsetWidth; /* 清一下让动画从头播 */
+    el.classList.add('resume-hit');
+    el.setAttribute('title', '上次停在这里');
+    if (resumeTimer) clearTimeout(resumeTimer);
+    resumeTimer = setTimeout(() => {
+      resumeTimer = null;
+      if (el.isConnected) { el.classList.remove('resume-hit'); el.removeAttribute('title'); }
+    }, 3200);
+  }
+  function applyScrollAnchor(body, a, mark) {
     const el = body && body.querySelector('#readerPaper p[data-pi="' + a.pi + '"]');
     if (!el) return false;
     const r = el.getBoundingClientRect(), br = body.getBoundingClientRect();
     body.scrollTop = Math.max(0, r.top - br.top + body.scrollTop + a.frac * r.height);
+    if (mark) markResume(el);
     return true;
   }
   /* 改完字号 / 行距后的统一收尾：翻页模式重排；滚动模式保住原来的阅读位置 */
@@ -9609,7 +9626,10 @@ MJ.sources.register({
          老状态里压根没记）才退回按比例滚 */
       const anchor = (pr && pr.ch === ch && Number(pr.pi) >= 0)
         ? { pi: pr.pi, frac: Number(pr.frac) || 0 } : null;
-      if (!(anchor && applyScrollAnchor(body, anchor)) && pr && pr.ch === ch && pr.pct > 0) {
+      /* 从全文检索跳进来时不标——那会儿朱砂的命中闪已经说明了「找的是这里」，
+         两道痕叠在一段上互相打岔 */
+      const resumed = !!(anchor && applyScrollAnchor(body, anchor, !ui.pendingHit));
+      if (!resumed && pr && pr.ch === ch && pr.pct > 0) {
         body.scrollTop = pr.pct * (body.scrollHeight - body.clientHeight);
       }
       updateReaderSeek();

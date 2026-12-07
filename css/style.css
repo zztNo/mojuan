@@ -919,6 +919,15 @@ body[data-theme="night"] .lp-sent {
   0% { background: linear-gradient(90deg, color-mix(in srgb, var(--cinnabar) 30%, transparent), transparent 72%); box-shadow: inset 3px 0 0 var(--cinnabar); border-radius: 3px; }
   100% { background: transparent; box-shadow: none; border-radius: 3px; }
 }
+/* 开卷落回上次那一段：一道青竹竖线，静悄悄地淡掉。
+   与搜索命中（朱砂脉动）分色：朱砂说「你要找的是这里」，青竹说「你上次停在这是」。
+   不弹层、不加文字——正文边上多一行字就得推挤排版，读到一半挪一下最扫兴 */
+.reader-paper p.resume-hit { animation: rsPulse 3.2s ease forwards; }
+@keyframes rsPulse {
+  0% { background: color-mix(in srgb, var(--jade) 14%, transparent); box-shadow: inset 3px 0 0 color-mix(in srgb, var(--jade) 78%, transparent); border-radius: 3px; }
+  55% { background: color-mix(in srgb, var(--jade) 9%, transparent); box-shadow: inset 3px 0 0 color-mix(in srgb, var(--jade) 62%, transparent); border-radius: 3px; }
+  100% { background: transparent; box-shadow: inset 3px 0 0 transparent; border-radius: 3px; }
+}
 .reader-chapter-nav { display: flex; justify-content: space-between; gap: 12px; margin-top: 44px; padding-top: 22px; border-top: 1px solid color-mix(in srgb, var(--reader-ink) 12%, transparent); font-family: var(--font-ui); font-size: 13px; }
 .reader-chapter-nav button { color: var(--reader-ink); display: flex; align-items: center; gap: 6px; opacity: .8; }
 .reader-chapter-nav button:hover { opacity: 1; color: var(--cinnabar); }
