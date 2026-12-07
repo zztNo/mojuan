@@ -1282,6 +1282,12 @@ body[data-theme="night"] .lp-sent {
   font-size: 11.5px; letter-spacing: .02em; color: var(--ink-3);
 }
 @media (max-width: 360px) { .run-sum { font-size: 11px; } }
+/* 听记的年格头跟「已竟」同形，只把「今年」那枚小标换成青竹：
+   这一格记的是耳朵，别跟着上面那格的朱砂走 */
+.run-year .fin-year-cur {
+  color: var(--jade);
+  border-color: color-mix(in srgb, var(--jade) 42%, transparent);
+}
 /* 夜墨的青竹偏亮，白字压不住：改成一枚描边印，亮青的字在深底上最清楚 */
 body[data-theme="night"] .run-seal {
   background: color-mix(in srgb, var(--jade) 15%, transparent);

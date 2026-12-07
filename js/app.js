@@ -4640,13 +4640,9 @@ MJ.sources.register({
      连卷一路念到架上最后一卷，是这软件里最费时间的一件事，
      可它原先只在收尾那一刻的 toast 里活几秒，刷新就没了。
      这里按程记一行：哪天、念完几卷、都是哪几卷。
-     单卷念完不记——那是平常听完一卷，不算「一程」。 */
-  function runDay(ts) {
-    const n = Number(ts);
-    const d = new Date(Number.isFinite(n) && n > 0 ? n : Date.now());
-    const md = (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日';
-    return d.getFullYear() === new Date().getFullYear() ? md : d.getFullYear() + ' 年 ' + md;
-  }
+     单卷念完不记——那是平常听完一卷，不算「一程」。
+     年头一多就按年收（跟「已竟」一个形状）：二十行摊在一起，
+     看不出哪一年连卷走得最勤；收了年，年份只说一次，行里只留月日。 */
   /* 这一程的分量：念了几章、听了多久。卷数只说「翻过几本」，
      章数与时间才说得清「这一程花了多少工夫」 */
   function durText(sec) {
@@ -4676,6 +4672,20 @@ MJ.sources.register({
       return a;
     }, { n: 0, ch: 0, sec: 0 });
   }
+  /* 一年一格：程数、卷数、时长都收在格头；日子坏掉的落回今天那一年
+     （跟「已竟」同一个口取日期，免得年份算今年、行里却写着 1970 年） */
+  function runGroups(runs) {
+    const map = new Map();
+    runs.forEach((r) => {
+      const y = finYearOf(r.at);
+      if (!map.has(y)) map.set(y, []);
+      map.get(y).push(r);
+    });
+    return Array.from(map.keys()).sort((a, b) => b - a).map((y) => {
+      const g = map.get(y);
+      return { year: y, runs: g, tot: runsTotal(g) };
+    });
+  }
   /* 这一程的末卷还在架上吗：在就返回 id，能点着接着听；不在就没有可点的行 */
   function runLiveId(r) {
     const lastId = (Array.isArray(r.ids) && r.ids.length === r.names.length)
@@ -4704,20 +4714,33 @@ MJ.sources.register({
       const inner = `<span class="fin-seal run-seal">听</span>
           <span class="fin-txt"><b>连卷念完 ${r.n} 卷${cost ? `<i class="run-cost">${esc(cost)}</i>` : ''}</b>
             <small title="${esc(names)}">${esc(names)}</small></span>
-          <span class="fin-meta">${runDay(r.at)}</span>`;
+          <span class="fin-meta">${finMD(r.at)}</span>`;
       return live
         ? `<button class="fin-item run-item is-act" data-action="run-listen" data-val="${esc(lastId)}"
             title="接着听《${esc(live.title)}》">${inner}</button>`
         : `<div class="fin-item run-item">${inner}</div>`;
     };
+    const thisYear = new Date().getFullYear();
+    /* 年格头：一年走了几程、多少卷、搭进去多久。这一格是「听」的账，
+       所以「今年」那枚小标跟着换成青竹，不跟着上面的「已竟」一路朱砂 */
+    const yearHead = (g) => {
+      const d = durText(g.tot.sec);
+      const n = g.runs.length + ' 程 · ' + g.tot.n + ' 卷'
+        + (d ? ' · ' + (/^不到/.test(d) ? d : '约 ' + d) : '');
+      return `<div class="fin-year run-year"${g.year === thisYear ? ' data-cur="1"' : ''}>
+          <b>${g.year} 年</b>${g.year === thisYear ? '<i class="fin-year-cur">今年</i>' : ''}
+          <span class="fin-year-rule"></span>
+          <span class="fin-year-n">${esc(n)}</span>
+        </div>`;
+    };
     return `<div class="section"><div class="section-head">
       <h2 class="section-title">连卷听记 · ${runs.length} 程</h2>
       <span class="run-sum" title="${esc(sumTip)}">${esc(sum)}</span>
       </div>
-      <div class="fin-shelf">${runs.map(rowHtml).join('')}</div>
+      <div class="fin-shelf">${runGroups(runs)
+        .map((g) => yearHead(g) + g.runs.map(rowHtml).join('')).join('')}</div>
       <div class="fin-note">连卷念到架上最后一卷时记一笔${runs.some((r) => runLiveId(r))
-        ? '，点一行接着听那一程的末卷' : ''}。单卷念完不记——那是平常听完一卷，不算一程。</div>
-    </div>`;
+        ? '，点一行接着听那一程的末卷' : ''}。单卷念完不记——那是平常听完一卷，不算一程。</div>    </div>`;
   }
   function pageMe() {
     /* 开卷 = 有阅读记录的书（打开过就算）；读过篇目 = 每本读过的章数累加 */
