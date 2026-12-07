@@ -90,6 +90,7 @@ const nextSnap = (p) => p.evaluate(() => {
   const root = document.querySelector('#finishCard');
   const btn = root && root.querySelector('.qc-next');
   if (!btn) return { there: false };
+  const row = btn.closest('.qc-next-row');
   const k = btn.querySelector('.qc-next-k');
   const t = btn.querySelector('.qc-next-t');
   const cs = getComputedStyle(btn);
@@ -105,9 +106,10 @@ const nextSnap = (p) => p.evaluate(() => {
     odd: btn.scrollWidth - btn.clientWidth,
     tw: t ? t.scrollWidth - t.clientWidth : 0,
     tEllipsis: t ? getComputedStyle(t).textOverflow : '',
-    /* 位置：在画布之后、操作按钮之前 */
-    afterCanvas: !!(btn.previousElementSibling && btn.previousElementSibling.tagName === 'CANVAS'),
-    beforeActs: !!(btn.nextElementSibling && btn.nextElementSibling.classList.contains('qc-acts'))
+    /* 位置：在画布之后、操作按钮之前。这一行外面裹着 .qc-next-row（旁边还有「记着」），
+       所以要看 row 的位置，不是按钮本身 */
+    afterCanvas: !!(row && row.previousElementSibling && row.previousElementSibling.tagName === 'CANVAS'),
+    beforeActs: !!(row && row.nextElementSibling && row.nextElementSibling.classList.contains('qc-acts'))
   };
 });
 

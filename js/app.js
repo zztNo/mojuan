@@ -4431,11 +4431,21 @@ MJ.sources.register({
           <button class="icon-btn" data-action="finish-close" title="关闭">${icon('close', 'ic-sm')}</button></div>
         <div class="sh-body">
           <canvas id="finishCanvas" class="qc-canvas" role="img" aria-label="${esc(sum)}${done ? '（已记为读完）' : ''}"></canvas>
-          ${nx ? `<button class="qc-next" data-action="finish-next" data-val="${esc(nx.book.id)}"
-            aria-label="同类还有 ${nx.n} 卷未读，下一本《${esc(nx.book.title)}》">
-            <span class="qc-next-k">同类还有 <b>${nx.n}</b> 卷没读</span>
-            <em class="qc-next-t">下一本 ·《${esc(nx.book.title)}》</em>${icon('right', 'ic-sm')}
-          </button>` : ''}
+          ${nx ? (() => {
+            /* 记着：把下一本先贴上「想读」，等有心情再翻。已经标成在读/已读的
+               就不摆这枚——那一卷早有归属，再问一遍「要不要记着」是多余的 */
+            const tag = (state.bookTags || {})[nx.book.id] || '';
+            const keep = tag === 'want';
+            return `<div class="qc-next-row">
+            <button class="qc-next" data-action="finish-next" data-val="${esc(nx.book.id)}"
+              aria-label="同类还有 ${nx.n} 卷未读，下一本《${esc(nx.book.title)}》">
+              <span class="qc-next-k">同类还有 <b>${nx.n}</b> 卷没读</span>
+              <em class="qc-next-t">下一本 ·《${esc(nx.book.title)}》</em>${icon('right', 'ic-sm')}
+            </button>${(!tag || keep) ? `<button class="qc-keep${keep ? ' is-on' : ''}"
+              data-action="finish-want" data-val="${esc(nx.book.id)}" aria-pressed="${keep}"
+              title="${keep ? '取消「想读」标记' : '先记进「想读」，以后再读'}">${keep ? '已记着' : '记着'}</button>` : ''}
+          </div>`;
+          })() : ''}
           <div class="qc-acts">
             <button class="btn btn-ghost btn-sm" data-action="finish-theme">换纸色</button>
             <button class="btn btn-primary btn-sm" data-action="finish-save">保存图片</button>
@@ -10992,6 +11002,18 @@ MJ.sources.register({
       case 'finish-close': closeFinishCard(); break;
       case 'finish-save': saveFinishCard(); break;
       case 'finish-undo': unfinishBook(getBook(ui.finishBook || val || state.lastRead)); break;
+      case 'finish-want': {
+        /* 顺手记一笔「想读」：不关卡，按钮就地变成「已记着」，再点一下撤回 */
+        const wb = getBook(val);
+        if (!wb) { toast('这一卷已经不在书肆里了'); break; }
+        if (!state.bookTags) state.bookTags = {};
+        const on = state.bookTags[val] === 'want';
+        if (on) delete state.bookTags[val]; else state.bookTags[val] = 'want';
+        save();
+        toast(on ? '已从「想读」里撤掉' : '已记进「想读」·《' + wb.title + '》');
+        openFinishCard(getBook(ui.finishBook || val));
+        break;
+      }
       case 'finish-next': {
         /* 卷可能刚被挪出去：找不到就只说一句，别把读竟卡连着关掉 */
         const nx = getBook(val);
