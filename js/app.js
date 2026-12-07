@@ -7047,7 +7047,10 @@ MJ.sources.register({
     /* 进 bfcache 前是否在播：重新现身时用它决定要不要自动接着念 */
     pausedByHide: false,
     /* 正在取回下一章：这期间不念、不跟随、不巡检，界面只说「在取」 */
-    busy: false
+    busy: false,
+    /* 连卷刚接过来的一卷：上一卷叫什么、从第几章接、是不是接到了上次听到的地方。
+       手动换章、重开听卷就清掉——它只解释「这一卷是怎么来的」 */
+    handoff: null
   };
   /* 朗读范围：本章 = 念完这一章停；本卷 = 接着念下一章；连卷 = 念完这卷按书架顺序接着下一卷。
      旧版本只存 chapter / book，所以 book 的含义没变，只是显示名从「全书」改成了「本卷」。 */
@@ -7922,33 +7925,76 @@ MJ.sources.register({
     }
     return null;
   }
-  /* 不拆播放器，只把「念哪本书」换掉：清进度、取正文、重画壳子、接着念 */
+  /* 连卷接到的那一卷，上次听到哪儿了：只认听书自己存的句子下标。
+     从第一章第一句起的不算「听过」——连卷把它捎上时本来就该从头念，
+     写一句「接着上次听到的地方」反而是谎话。 */
+  function listenHandoffPos(nb) {
+    if (!nb) return null;
+    const pos = (state.listenPos || {})[nb.id];
+    if (!pos) return null;
+    const total = chapterList(nb).length;
+    const ch = Math.round(Number(pos.ch) || 0);
+    if (!(ch >= 1 && ch <= total)) return null;
+    const sent = Math.max(0, Math.round(Number(pos.sentIndex) || 0));
+    if (ch === 1 && sent === 0) return null;
+    return { ch, sentIndex: sent };
+  }
+  /* 不拆播放器，只把「念哪本书」换掉：取正文、重画壳子、接着念。
+     那一卷上次听过一半，就从听到的那一句接下去——连卷是「顺着往下听」，
+     不是「从头再放一遍」；顺带不再抹掉它的听书位置（以前无条件 delete，
+     一本听到一半的卷被连卷捎上，记忆就没了）。 */
   async function listenGoBook(nb) {
     if (!nb || !listen.active) return;
+    const from = getBook(listen.bookId);
+    const pos = listenHandoffPos(nb);
+    const chs = chapterList(nb);
+    let target = pos ? Math.min(chs.length, pos.ch) : 1;
     listen.busy = true; listen.charIndex = 0; listen.paraIndex = 0;
     renderListen();
-    if (!nb.local && !hasChapterBody(nb, 1)) await ensureChapter(nb, 1);
+    if (!nb.local && !hasChapterBody(nb, target)) await ensureChapter(nb, target);
     listen.busy = false;
     if (!listen.active) return;
-    if (!hasChapterBody(nb, 1)) {
+    /* 想接的那一章没取回来：退一步从第一章起；第一章也没有才认输 */
+    if (!hasChapterBody(nb, target) && target !== 1 && hasChapterBody(nb, 1)) target = 1;
+    if (!hasChapterBody(nb, target)) {
       listen.playing = false;
       renderListen();
-      toast('《' + nb.title + '》第一章还没取回正文，连卷停在这里');
+      toast('《' + nb.title + '》' + (target > 1 ? '第 ' + target + ' 章' : '第一章') + '还没取回正文，连卷停在这里');
       return;
     }
     listen.bookId = nb.id;
-    listen.ch = 1;
+    listen.ch = target;
     /* 连卷换到下一本：这一本有自己的语速就换上，没有就回全局 */
     if (state.settings.ratePerBook) listen.rate = clampRate(bookRateOf(nb.id) || state.settings.rate);
     listen.elapsed = 0; listen.startedAt = 0;
-    delete (state.listenPos || {})[nb.id];
     listenLoadText();
+    const at = pos ? listenResumeIndex() : 0;
+    if (at > 0) {
+      const s = listen.sents[at];
+      listen.sentIndex = at;
+      listen.charIndex = s ? s.start : 0;
+      listen.paraIndex = s ? s.para : 0;
+    }
+    listen.handoff = {
+      title: from ? from.title : '',
+      ch: target,
+      resume: at > 0
+    };
+    /* 书架的「接着听 / 接着读」跟着换到这一卷，别还停在刚念完的那本上 */
+    state.lastRead = nb.id;
     save();
     renderListen();
-    listenAnnounce('接着念《' + nb.title + '》第 1 章');
-    toast('接着念《' + nb.title + '》');
-    listenSyncReaderCh();
-    listenSpeak(false);
+    listenAnnounce('接着念《' + nb.title + '》第 ' + target + ' 章' + (at > 0 ? '，上次听到这里' : ''));
+    toast(at > 0 ? '接着念《' + nb.title + '》第 ' + target + ' 章，上次听到这里' : '接着念《' + nb.title + '》');
+    /* 边听边读、正文正摊在上一卷末章：连卷换卷了，正文也跟着翻过去，
+       否则下一卷已经在念，眼前还是上本的末页。 */
+    if (!listen.expanded && !document.hidden && $('#reader') && from && readerRoot.dataset.currentBook === from.id) {
+      go('reader/' + nb.id + '/' + target);
+    } else {
+      listenSyncReaderCh();
+    }
+    /* 接到了上次听到的那一句就别再让它从头起：listenSpeak(false) 会把句标清零 */
+    listenSpeak(at > 0);
   }
   /* ---------- 锁屏 / 通知栏卡片 ----------
      手机听书时真正的遥控器是锁屏那一块：标题、封面、进度、上一章下一章。
@@ -8139,6 +8185,7 @@ MJ.sources.register({
     }
     listenLoadText();
     if (state.listenPos) delete state.listenPos[listen.bookId]; /* 换章从头听 */
+    listen.handoff = null; /* 自己动手换了章，「连卷接过来」那句话就不作数了 */
     save();
     renderListen();
     /* renderListen 会把播报节点整个换掉，所以这句要放在它后面 */
@@ -8173,6 +8220,9 @@ MJ.sources.register({
         <div class="listen-cover" id="listenCover">${coverHtml(b)}</div>
         <div class="listen-book">${esc(b.title)}</div>
         <div class="listen-author">${esc(b.author)}</div>
+        ${listen.handoff && listen.handoff.title ? `<div class="listen-handoff" id="listenHandoff">
+          上一卷《${esc(listen.handoff.title)}》已念完 · ${listen.handoff.resume
+            ? '接着上次听到的第 ' + listen.handoff.ch + ' 章' : '这卷从第 ' + listen.handoff.ch + ' 章起'}</div>` : ''}
         <div class="listen-chapter" id="listenChapter">${esc(chs[listen.ch - 1].title)}</div>
         <div class="listen-lyric" id="listenLyric"></div>
       </div>
@@ -8642,6 +8692,7 @@ MJ.sources.register({
       try { history.pushState({ mojuanListen: true }, ''); } catch (e) { /* 忽略 */ }
     }
     listen.active = true; listen.expanded = true;
+    listen.handoff = null; /* 从头开一卷：跟连卷接过来的那一卷无关了 */
     listen.bookId = id; listen.ch = Math.max(1, Math.min(chapterList(b).length, ch || (state.progress[id] || {}).ch || 1));
     if (!b.local && !hasChapterBody(b, listen.ch)) {
       await ensureChapter(b, listen.ch);

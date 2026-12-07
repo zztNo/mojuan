@@ -1960,6 +1960,16 @@ body[data-theme="night"] .rank-tab.active { background: #333c3e; color: #e8a08d;
 }
 .listen-book { font-family: var(--font-serif); font-size: 21px; font-weight: 700; letter-spacing: .06em; }
 .listen-author { font-size: 12px; color: var(--lsub); }
+/* 连卷接过来的那一卷：一行小字交代「上一卷已念完、这是接着念的」，
+   不抢章名的位置，也别做成一条横幅——它不是提示，是来历 */
+.listen-handoff {
+  margin-top: 7px; max-width: min(520px, 88vw);
+  font-size: 11px; line-height: 1.7; letter-spacing: .02em; color: var(--lsub);
+  padding: 2px 8px; border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--lmark) 26%, transparent);
+  background: color-mix(in srgb, var(--lmark) 7%, transparent);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .listen-chapter { margin-top: 8px; font-family: var(--font-serif); font-size: 13px; color: var(--lmark); }
 .listen-lyric {
   max-width: min(520px, 88vw); min-height: 3.6em; margin-top: 14px; padding: 11px 15px;
