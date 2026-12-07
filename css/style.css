@@ -698,6 +698,59 @@ button.hm-rank-row:focus-visible { outline: 2px solid color-mix(in srgb, var(--j
 .ink-m-col.is-zero i { background: color-mix(in srgb, var(--ink-3) 24%, transparent); }
 .ink-m-col span { font-size: 9.5px; color: var(--ink-3); letter-spacing: .02em; white-space: nowrap; }
 .ink-m-col.is-cur span { color: color-mix(in srgb, var(--jade) 92%, transparent); font-weight: 600; }
+/* 有账的月份做成按钮：零听月与不足一分钟的月份仍是纯展示的 div */
+button.ink-m-col {
+  appearance: none; background: transparent; border: 0; padding: 0; border-radius: 3px;
+  font: inherit; color: inherit; cursor: pointer;
+}
+button.ink-m-col:hover i { background: var(--jade); }
+button.ink-m-col:active i { opacity: .78; }
+button.ink-m-col:focus-visible { outline: 2px solid color-mix(in srgb, var(--jade) 65%, transparent); outline-offset: 2px; }
+/* 可按的月份字略重一档：没有鼠标的人也看得出哪几根能点 */
+button.ink-m-col span { font-weight: 600; }
+/* ---------- 听墨：某个月的明细 ----------
+   从半年那根柱子点进来，一行一天；青竹条按当月最长的那天归一。 */
+#inkMonth { position: fixed; inset: 0; z-index: 300; display: flex; align-items: center; justify-content: center; }
+.im-card { width: min(400px, calc(100vw - 32px)); }
+.im-head { gap: 10px; letter-spacing: .04em; }
+.im-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; white-space: nowrap; }
+.im-title b { font-size: 15px; }
+.im-title em { font-style: normal; font-size: 11px; letter-spacing: .14em; color: color-mix(in srgb, var(--jade) 92%, transparent); }
+.im-title i { font-style: normal; font-size: 10px; padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; color: var(--ink-3); }
+.im-acts { display: flex; align-items: center; gap: 2px; flex: none; }
+/* 这一节是青竹的账：自动落上来的焦点圈也别跳成朱砂 */
+#inkMonth .icon-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--jade) 65%, transparent); }
+.im-body { padding-top: 2px; }
+.im-sum { padding: 11px 0 12px; font-size: 12px; color: var(--ink-3); }
+.im-sum b {
+  font-family: var(--font-serif); font-size: 15px; margin: 0 2px; font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, var(--jade) 92%, transparent);
+}
+.im-list { max-height: min(52vh, 380px); overflow: auto; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.im-row {
+  display: grid; grid-template-columns: 96px minmax(36px, 1fr) 68px; gap: 8px; align-items: center;
+  width: 100%; min-height: 34px; padding: 6px 2px; border: 0; border-bottom: 1px solid var(--line);
+  background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer;
+}
+.im-row:last-child { border-bottom: 0; }
+.im-row:hover { background: color-mix(in srgb, var(--jade) 6%, transparent); }
+.im-row:focus-visible { outline: 2px solid color-mix(in srgb, var(--jade) 65%, transparent); outline-offset: -2px; }
+.im-day { font-size: 12px; color: var(--ink-2); white-space: nowrap; }
+.im-day i { font-style: normal; font-size: 10px; color: var(--ink-3); margin-left: 2px; }
+.im-row.is-today .im-day { color: color-mix(in srgb, var(--jade) 92%, transparent); font-weight: 600; }
+.im-bar { display: block; height: 6px; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, var(--ink-3) 14%, transparent); }
+.im-bar i { display: block; height: 100%; border-radius: 3px; background: color-mix(in srgb, var(--jade) 72%, var(--paper-3)); }
+.im-row.is-today .im-bar i, .im-row:hover .im-bar i { background: var(--jade); }
+.im-side { text-align: right; line-height: 1.25; white-space: nowrap; }
+.im-side b { display: block; font-family: var(--font-serif); font-size: 12px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+.im-side em { display: block; font-style: normal; font-size: 10px; color: var(--cinnabar); }
+body[data-theme="night"] .im-side em { color: color-mix(in srgb, var(--cinnabar) 80%, #fff); }
+.im-empty { padding: 20px 0; text-align: center; font-size: 12px; color: var(--ink-3); }
+.im-foot { padding-top: 11px; font-size: 11px; color: var(--ink-3); line-height: 1.6; }
+@media (max-width: 380px) {
+  .im-row { grid-template-columns: 88px minmax(28px, 1fr) 62px; gap: 6px; }
+  .im-day { font-size: 11.5px; }
+}
 /* 有记录的日子做成一枚可按的墨块：按下才展开当天明细 */
 button.hm-cell { position: relative; z-index: 1; border: 0; padding: 0; font: inherit; cursor: pointer; transition: transform .14s ease, box-shadow .14s ease; }
 button.hm-cell:hover { z-index: 2; transform: scale(1.35); box-shadow: 0 0 0 1px var(--cinnabar), 0 2px 6px rgba(0, 0, 0, .18); }

@@ -5480,7 +5480,12 @@ MJ.sources.register({
       const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
       const key = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
       let sec = 0;
-      keys.forEach((k) => { if (String(k).slice(0, 7) === key) sec += Math.max(0, Number(log[k]) || 0); });
+      const tkey = today();
+      /* 备份里混进未来的日子、或键长得不像日期：不进任何一根柱子，也不进那个月的明细 */
+      keys.forEach((k) => {
+        if (String(k).slice(0, 7) === key && /^\d{4}-\d{2}-\d{2}$/.test(k) && k <= tkey)
+          sec += Math.max(0, Number(log[k]) || 0);
+      });
       out.push({ key, m: d.getMonth() + 1, sec, cur: i === 0 });
     }
     return out;
@@ -5531,13 +5536,25 @@ MJ.sources.register({
     const months = listenMonths();
     const mMax = Math.max(0, ...months.map((m) => m.sec));
     const mPeak = months.reduce((a, m) => (m.sec > a.sec ? m : a), months[0]);
+    /* 有账的月份做成可按的柱子：点开那个月的听墨明细。
+       一分没听的、以及零碎到不足一分钟的月份只留柱子不摆按钮——
+       与「听墨」整节、卷详情页同一条口径，不为一个空弹层开门。 */
     const monthBlock = mMax > 0 ? `<div class="ink-months">
         <div class="ink-m-head"><span>近半年每月</span><span class="ink-m-max">最多 <b>${mPeak.m} 月</b> ${esc(durText(mPeak.sec))}</span></div>
         <div class="ink-m-grid">
-          ${months.map((m) => `<div class="ink-m-col${m.sec === mMax ? ' is-max' : ''}${m.sec ? '' : ' is-zero'}${m.cur ? ' is-cur' : ''}">
+          ${months.map((m) => {
+            const can = m.sec >= 60;
+            const tip = m.m + ' 月 · ' + (m.sec ? durText(m.sec) : '一分没听')
+              + (can ? ' · 点开看这个月哪几天在听' : (m.sec ? ' · 不足一分钟' : ''));
+            const open = can ? 'button type="button"' : 'div';
+            const close = can ? 'button' : 'div';
+            const act = can ? ` data-action="ink-month" data-val="${m.key}" aria-label="${esc(tip)}"` : '';
+            return `<${open} class="ink-m-col${m.sec === mMax ? ' is-max' : ''}${m.sec ? '' : ' is-zero'}${m.cur ? ' is-cur' : ''}${can ? ' is-act' : ''}" title="${esc(tip)}"${act}>
             <i style="height:${m.sec ? Math.max(3, Math.round(m.sec / mMax * 38)) : 2}px"></i>
-            <span>${m.m}月</span></div>`).join('')}
+            <span>${m.m}月</span></${close}>`;
+          }).join('')}
         </div></div>` : '';
+    if (monthBlock) notes.push('点一根柱子看那个月哪几天在听');
     return `<div class="section"><div class="section-head">
       <h2 class="section-title">听墨</h2>
       <span class="ink-head">
@@ -5554,6 +5571,100 @@ MJ.sources.register({
         : '<div class="ink-empty">还没有哪一卷听过一分钟。</div>'}
         <div class="fin-note">${esc(notes.join('。'))}。</div>
       </div></div>`;
+  }
+
+  /* ---------- 听墨：顺着一根月柱走进那个月 ----------
+     半年那六根柱子只说「这个月一共听了多久」，答不出「哪几天戴过耳机」。
+     这里把同一笔 listenLog 按天摊开：一行一天、一根青竹条、点某天回到当天细节。
+     按卷的账（listenBooks）从来不记日子，所以这里绝不列书名——列了就是编的。 */
+  function listenMonthDays(ym) {
+    const log = state.listenLog || {};
+    const rlog = state.readLog || {};
+    const y = Number(ym.slice(0, 4)), m = Number(ym.slice(5, 7));
+    if (!(y >= 1970 && m >= 1 && m <= 12)) return [];
+    const last = new Date(y, m, 0).getDate();
+    const tkey = today();
+    const out = [];
+    for (let d = 1; d <= last; d += 1) {
+      const key = ym + '-' + String(d).padStart(2, '0');
+      /* 钟点走快、或备份里混进未来的日子：不摆。负数与脏值由 normalizeState 洗过，这里再夹一道 */
+      if (key > tkey) continue;
+      const sec = Math.max(0, Number(log[key]) || 0);
+      if (sec < 1) continue;
+      out.push({
+        key, d, wk: '日一二三四五六'[new Date(y, m - 1, d).getDay()],
+        sec, rsec: Math.max(0, Number(rlog[key]) || 0)
+      });
+    }
+    return out;
+  }
+  /* 能翻到哪几个月：与柱子上可按的那些月同一份名单，零碎不足一分钟的不在里头。
+     不像读墨月历那样把没记录的月份也留着——这里翻的是「有账的月」，不是日历。 */
+  function listenMonthKeys() {
+    return listenMonths().filter((m) => m.sec >= 60).map((m) => m.key);
+  }
+  function openListenMonth(ym) {
+    const keys = listenMonthKeys();
+    if (keys.indexOf(String(ym)) < 0) return;
+    let root = $('#inkMonth');
+    if (!root) { root = document.createElement('div'); root.id = 'inkMonth'; document.body.appendChild(root); }
+    mjExitCancel(root);
+    ui.inkMonth = String(ym);
+    paintListenMonth();
+    syncModalInert();
+  }
+  function paintListenMonth() {
+    const root = $('#inkMonth');
+    const ym = ui.inkMonth;
+    if (!root || !ym) return;
+    const keys = listenMonthKeys();
+    const idx = keys.indexOf(ym);
+    if (idx < 0) return;
+    const y = Number(ym.slice(0, 4)), m = Number(ym.slice(5, 7));
+    const rows = listenMonthDays(ym);
+    const total = rows.reduce((a, r) => a + r.sec, 0);
+    const max = Math.max(1, ...rows.map((r) => r.sec));
+    /* 这个月内的最长连听：与「听墨」卡片同一套逐日比对，只是尺子缩到一个月 */
+    let best = 0, run = 0, prev = 0;
+    rows.forEach((r) => {
+      const t = new Date(r.key + 'T00:00:00').getTime();
+      run = (prev && Math.round((t - prev) / 86400000) === 1) ? run + 1 : 1;
+      prev = t;
+      if (run > best) best = run;
+    });
+    const tkey = today();
+    const isCur = ym === tkey.slice(0, 7);
+    const sum = rows.length
+      ? `共 <b>${esc(durText(total))}</b> · 听过 <b>${rows.length}</b> 天`
+        + (best > 1 ? ` · 最长连听 <b>${best}</b> 天` : '')
+      : '这笔总账没记下是哪一天，摆不出日子';
+    root.innerHTML = `<div class="sh-backdrop" data-action="close-ink-month"></div>
+      <div class="sh-card im-card" role="dialog" aria-label="${y} 年 ${m} 月听墨明细">
+        <div class="sh-head im-head">
+          <div class="im-title"><b>${y} 年 ${m} 月</b><em>听墨</em>${isCur ? '<i>本月</i>' : ''}</div>
+          <div class="im-acts">
+            <button class="icon-btn" data-action="ink-month-step" data-val="-1" ${idx > 0 ? '' : 'disabled'} aria-label="上一个月">‹</button>
+            <button class="icon-btn" data-action="ink-month-step" data-val="1" ${idx < keys.length - 1 ? '' : 'disabled'} aria-label="下一个月">›</button>
+            <button class="icon-btn" data-action="close-ink-month" title="关闭">${icon('close', 'ic-sm')}</button>
+          </div>
+        </div>
+        <div class="sh-body im-body">
+          <div class="im-sum">${sum}</div>
+          <div class="im-list">${rows.length ? rows.map((r) => {
+            const dt = durText(r.sec);
+            return `<button type="button" class="im-row${r.key === tkey ? ' is-today' : ''}" data-action="ink-day" data-val="${r.key}"
+            title="${m} 月 ${r.d} 日 · ${esc(dt)}${r.rsec ? ' · 这天也读过书' : ''} · 点开看这天的细节">
+            <span class="im-day">${m} 月 ${r.d} 日 <i>周${r.wk}</i></span>
+            <span class="im-bar"><i style="width:${Math.max(4, Math.round(r.sec / max * 100))}%"></i></span>
+            <span class="im-side"><b>${esc(dt)}</b>${r.rsec ? '<em>也读了</em>' : ''}</span></button>`;
+          }).join('') : '<div class="im-empty">那一笔没记下是哪天听的。</div>'}</div>
+          <div class="im-foot">点某一天看那天的细节 · 按卷的账不记日子，这里只列时长</div>
+        </div>
+      </div>`;
+  }
+  function closeListenMonth() {
+    const r = $('#inkMonth');
+    if (r) mjExitDo(r, 'mj-fade-out', () => r.remove());
   }
   function pageMe() {
     /* 开卷 = 有阅读记录的书（打开过就算）；读过篇目 = 每本读过的章数累加 */
@@ -10583,7 +10694,7 @@ MJ.sources.register({
      键盘 Tab 几下就跑到后面的书卡上了，读屏也会把整页再念一遍。
      这里按「有没有弹窗」统一给主干设 inert，弹窗一关就还回去。
      弹窗是 append / remove 的，用 body 的 childList 观察最省事，不必每处开关都改。 */
-  const MODAL_SELS = ['#shortcutHelp', '#dayDetail', '#monthCal', '#yearReport', '#yearCompare', '#yearCard', '#finishCard', '#quoteCard', '#quoteSheet', '#annNote', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
+  const MODAL_SELS = ['#shortcutHelp', '#dayDetail', '#inkMonth', '#monthCal', '#yearReport', '#yearCompare', '#yearCard', '#finishCard', '#quoteCard', '#quoteSheet', '#annNote', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
   let modalWasOpen = false;
   function findOpenModal() {
     for (let i = 0; i < MODAL_SELS.length; i++) {
@@ -11910,6 +12021,22 @@ MJ.sources.register({
       case 'close-shortcut-help': closeShortcutHelp(); break;
       case 'hm-day': openDayDetail(val); break;
       case 'close-day-detail': closeDayDetail(); break;
+      /* 听墨那六根柱子 → 当月明细 → 某一天，一条路走到底 */
+      case 'ink-month': openListenMonth(val); break;
+      case 'close-ink-month': closeListenMonth(); break;
+      case 'ink-month-step': {
+        const ks = listenMonthKeys();
+        const i = ks.indexOf(String(ui.inkMonth || ''));
+        const nx = ks[i + Number(val)];
+        if (nx) { ui.inkMonth = nx; paintListenMonth(); }
+        break;
+      }
+      case 'ink-day': {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(String(val || ''))) break;
+        closeListenMonth();
+        openDayDetail(val);
+        break;
+      }
       case 'open-year-report': openYearReport(val); break;
       case 'close-year-report': closeYearReport(); break;
       case 'year-compare': openYearCompare(); break;
@@ -13220,6 +13347,7 @@ MJ.sources.register({
       if (closeFnPop(true)) return;
       if ($('#shortcutHelp')) { closeShortcutHelp(); return; }
       if ($('#dayDetail')) { closeDayDetail(); return; }
+      if ($('#inkMonth')) { closeListenMonth(); return; }
       if ($('#monthCal')) { closeMonthCal(); return; }
       if ($('#yearCard')) { closeYearCard(); return; }
       if ($('#annNote')) { closeAnnNote(); return; }
