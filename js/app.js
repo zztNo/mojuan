@@ -3162,6 +3162,22 @@ MJ.sources.register({
     for (let i = 0; i < ps.length; i += 1) n += String(ps[i] || '').length + 1;
     return n;
   }
+  /* 听行那根条按整卷算，与读行同一个口径：(已听完的章 + 本章听了几成) / 总章数。
+     原先条只按章内算——同一屏里上一条说「这一卷读了多久」、下一条说「这一章听了多久」，
+     两根长度一样高的条却不是一个意思，读者会把它们横着比。
+     章内几成按字数算：listenChapterChars 的数各段加段间一个换行（与 listenLoadText 的
+     拼法一致），章标题那几字不在里面，所以折算前要先把标题占的位置扣掉。
+     正文还没取到（clen 为 0）时退成「前 ch-1 章」——那个数照样成立，只是更保守。 */
+  function listenBookPct(b, ch, ci) {
+    const total = Math.max(1, chapterList(b).length);
+    const c = Math.max(1, Math.min(total, Math.round(Number(ch) || 1)));
+    const clen = listenChapterChars(b, c);
+    const chs = chapterList(b);
+    const base = chs[c - 1] ? String(chs[c - 1].title || '').length + 1 : 0;
+    const inner = clen > 0
+      ? Math.max(0, Math.min(1, (Math.max(0, Number(ci) || 0) - base) / clen)) : 0;
+    return Math.max(0, Math.min(1, (c - 1 + inner) / total));
+  }
   /* 「从这一段听起」：把「第几段第几个字」折成整章的字符位置。
      听卷的句子起点是按 parts（章标题 + 各段，段间补一个换行）算出来的，
      这里必须一个字不差地照同一个拼法算，差一个字就会落到上一句 / 下一句去 */
@@ -3199,18 +3215,18 @@ MJ.sources.register({
     const ago = listenAgo(r.at);
     const para = listenParaOf(r.b, r.ch, r.ci);
     const ex = para >= 0 ? readExcerpt(r.b, r.ch, para) : '';
-    /* 章内比例只在正文取得到时才算：算不出来就不摆那根条，
-       宁可少画一根，也不拿句号去猜一个百分比 */
-    const clen = listenChapterChars(r.b, r.ch);
-    const pct = clen > 0 ? Math.max(1, Math.min(100, Math.round(r.ci / clen * 100))) : 0;
+    /* 整卷口径：听行的条与百分比跟读行一样说「这一卷听了几成」。
+       能走到这一行就说明开过口（listeningNowOf 挡掉了第一章第一句），
+       所以最低也写 1%——不写「已听约 0%」那种看着像没开始的话 */
+    const pct = Math.max(1, Math.min(100, Math.round(listenBookPct(r.b, r.ch, r.ci) * 100)));
     return `<button class="read-on-row is-listen" data-action="listen-resume" data-id="${esc(r.b.id)}" data-val="${r.ch}"
       title="接着听《${esc(r.b.title)}》· 第 ${r.ch} 章 第 ${r.sent + 1} 句${ago ? ' · ' + ago + '听过' : ''}">
       <span class="ro-cover">${coverHtml(r.b)}</span>
       <span class="ro-info">
         <b class="ro-name">《${esc(r.b.title)}》</b>
-        <small class="ro-meta">听到第 ${r.ch} 章 / 共 ${r.total} 章 · 第 ${r.sent + 1} 句</small>
+        <small class="ro-meta">听到第 ${r.ch} 章 / 共 ${r.total} 章 · 已听约 ${pct}%</small>
         ${ex ? `<small class="ro-excerpt">听到「${esc(ex)}」</small>` : ''}
-        ${pct ? `<i class="ro-bar"><i style="width:${pct}%"></i></i>` : ''}
+        <i class="ro-bar"><i style="width:${pct}%"></i></i>
       </span>
       <span class="ro-side">${ago ? `<i class="ro-ago">${ago}</i>` : ''}<span class="ro-go">接着听</span></span>
     </button>`;

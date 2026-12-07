@@ -128,6 +128,7 @@ const snap = (p) => p.evaluate(() => {
         id: el.dataset.id,
         act: el.dataset.action,
         val: el.dataset.val || '',
+        title: el.getAttribute('title') || '',
         name: (el.querySelector('.ro-name') || {}).textContent || '',
         meta: (el.querySelector('.ro-meta') || {}).textContent || '',
         ex: (el.querySelector('.ro-excerpt') || {}).textContent || '',
@@ -182,8 +183,12 @@ const snap = (p) => p.evaluate(() => {
     n1.act === 'listen-resume' && n1.go === '接着听', n1.act + ' / ' + n1.go);
   ok('A6 读行照旧走阅读器（continue-read），行尾说「接着读」',
     a3.act === 'continue-read' && a3.go === '接着读', a3.act + ' / ' + a3.go);
-  ok('A7 听行写「听到第 3 章 / 共 14 章 · 第 5 句」（含章标题那一句）',
-    n1.meta === '听到第 3 章 / 共 14 章 · 第 5 句', n1.meta);
+  /* 百分比改成整卷口径之后，「第几句」让位给「约几成」——章内位置改由 title 说
+     （摘录本身也写着念到哪一段） */
+  ok('A7 听行写「听到第 3 章 / 共 14 章 · 已听约 X%」（整卷口径）',
+    /^听到第 3 章 \/ 共 14 章 · 已听约 \d+%$/.test(n1.meta), n1.meta);
+  ok('A7b 「第 5 句」挪进 title（含章标题那一句）',
+    /第 5 句/.test(n1.title), n1.title);
   ok('A8 听行给的是「听到」而不是「读到」',
     /^听到「/.test(n1.ex) && n1.ex.indexOf('读到') < 0, n1.ex);
   ok('A9 摘录正是念到的那一段（第 4 段）',
