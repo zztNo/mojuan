@@ -920,6 +920,7 @@
     noteMulti: false, notePicked: new Set(), noteLimit: 200, paraGroup: 0,
     sheetItems: [], sheetTheme: 'day', sheetMode: 'roll', sheetGroup: 'book', mediaKey: '', mediaPosAt: 0,
     finishBook: '', finishTheme: '', annNote: null,
+    finMonth: null,        /* { year, month }：已竟里正筛着的那一月，只活在这次会话里 */
     autoPage: false, autoPageMs: 6000,
     searchHits: [], searchIdx: -1, searchNavOn: false, searchBook: '',
     searchRange: 'all', searchRegex: false, searchErr: '',
@@ -4530,21 +4531,28 @@ MJ.sources.register({
     return { list, top, peak: bins.indexOf(top) + 1 };
   }
   /* 柱谱：一月一格，柱子按这一月几卷分四档高低，最盛那月着朱砂。
-     只有一年只读了两三卷、还都攒在同一个月时，柱谱看不出形状，索性不出。 */
-  function finMonthsHtml(g) {
+     只有一年只读了两三卷、还都攒在同一个月时，柱谱看不出形状，索性不出。
+     pick 是正被筛着的月份：只有它着朱砂、并按下，右上角换成「看全年」。 */
+  function finMonthsHtml(g, pick) {
     if (g.rows.length < 2) return '';
     const mo = finMonths(g.rows);
     if (mo.list.length < 2) return '';
-    const peak = mo.top > 1 ? mo.peak : 0;
+    const peak = pick || (mo.top > 1 ? mo.peak : 0);
     const bars = mo.list.map((x) => {
       const lv = mo.top <= 1 ? 2 : Math.max(1, Math.round((x.n / mo.top) * 4));
-      const cls = x.n === mo.top && mo.top > 1 ? ' is-peak' : '';
-      return `<i class="fin-m${cls}" data-l="${lv}" title="${x.m} 月 · ${x.n} 卷"><b>${x.m}</b></i>`;
+      const on = x.m === pick;
+      const cls = 'fin-m' + (x.m === peak ? ' is-peak' : '') + (on ? ' is-on' : '');
+      return `<button class="${cls}" data-l="${lv}" data-action="fin-month" data-val="${g.year}-${x.m}"
+        aria-pressed="${on ? 'true' : 'false'}" aria-label="${x.m} 月 ${x.n} 卷${on ? '，再看全部' : '，只看这一月'}"
+        title="${x.m} 月 · ${x.n} 卷 · ${on ? '再看全部' : '只看这一月'}"><b>${x.m}</b></button>`;
     }).join('');
-    const label = g.year + ' 年每月合上几卷：' + mo.list.map((x) => x.m + ' 月 ' + x.n + ' 卷').join('，');
-    const tip = peak ? `<span class="fin-months-tip">最盛在 ${peak} 月</span>`
-      : '<span class="fin-months-tip">每月各一卷</span>';
-    return `<div class="fin-months" role="img" aria-label="${esc(label)}">${bars}${tip}</div>`;
+    const label = g.year + ' 年每月合上几卷：' + mo.list.map((x) => x.m + ' 月 ' + x.n + ' 卷').join('，')
+      + '。点一根柱只看那一月。';
+    const tip = pick
+      ? '<button class="fin-months-tip is-act" data-action="fin-month-all">看全年</button>'
+      : (peak ? `<span class="fin-months-tip">最盛在 ${peak} 月</span>`
+        : '<span class="fin-months-tip">每月各一卷</span>');
+    return `<div class="fin-months"${pick ? ' data-pick="1"' : ''} role="group" aria-label="${esc(label)}">${bars}${tip}</div>`;
   }
   function finishedShelfHtml() {
     const fin = state.finished || {};
@@ -4562,21 +4570,40 @@ MJ.sources.register({
     if (!rows.length) return '';
     const qs = rows.reduce((a, r) => a + r.quotes, 0);
     const thisYear = new Date().getFullYear();
-    const groups = finGroups(rows);
+    /* 点月份柱就地筛：只留这一年、这一月合上的卷。柱谱仍按整年画（否则只剩一根），
+       被筛掉的月份柱淡着，好让人随时换一个月看。 */
+    let groups = finGroups(rows);
+    let pick = 0;
+    if (ui.finMonth && Number(ui.finMonth.year) && Number(ui.finMonth.month)) {
+      const keep = groups.filter((g) => g.year === Number(ui.finMonth.year)).map((g) => {
+        const l = g.rows.filter((r) => finDateOf(r.at).getMonth() + 1 === Number(ui.finMonth.month));
+        return l.length ? { year: g.year, rows: l, all: g.rows, quotes: l.reduce((a, r) => a + r.quotes, 0) } : null;
+      }).filter(Boolean);
+      /* 那一月已经没卷了（书撤了、备份倒了）：当没筛，不摆一格空架子 */
+      if (keep.length) { groups = keep; pick = Number(ui.finMonth.month); }
+      else ui.finMonth = null;
+    }
+    const shown = groups.reduce((a, g) => a + g.rows.length, 0);
     const itemHtml = (r) => `<button class="fin-item" data-action="open-finish-card" data-val="${r.b.id}" title="重看《${esc(r.b.title)}》的读竟卡">
           <span class="fin-seal">竟</span>
           <span class="fin-txt"><b>《${esc(r.b.title)}》</b>
             <small>${esc(r.b.author || '佚名')} · 共 ${r.total} 章 · ${finMD(r.at)} 读完</small></span>
           <span class="fin-meta">${r.quotes ? r.quotes + ' 摘' : ''}${r.noted ? ' · ' + r.noted + ' 批' : ''}</span>
         </button>`;
-    return `<div class="section">${sectionHead('已竟 · ' + rows.length + ' 卷', '去书架', 'go-shelf')}
+    const head = pick
+      ? '已竟 · ' + pick + ' 月 · ' + shown + ' 卷'
+      : '已竟 · ' + rows.length + ' 卷';
+    return `<div class="section">${sectionHead(head, '去书架', 'go-shelf')}
       <div class="fin-shelf">${groups.map((g) => `<div class="fin-year"${g.year === thisYear ? ' data-cur="1"' : ''}>
-          <b>${g.year} 年</b>${g.year === thisYear ? '<i class="fin-year-cur">今年</i>' : ''}
+          <b>${g.year} 年</b>${pick ? `<i class="fin-year-pick">${pick} 月</i>`
+            : (g.year === thisYear ? '<i class="fin-year-cur">今年</i>' : '')}
           <span class="fin-year-rule"></span>
           <span class="fin-year-n">${g.rows.length} 卷${g.quotes ? ' · ' + g.quotes + ' 摘' : ''}</span>
-          ${finMonthsHtml(g)}
+          ${pick ? finMonthsHtml({ year: g.year, rows: g.all }, pick) : finMonthsHtml(g, 0)}
         </div>${g.rows.map(itemHtml).join('')}`).join('')}</div>
-      <div class="fin-note">读完的卷按年收在这里，点一条重看那天的读竟卡。${qs ? '这些年里留下 ' + qs + ' 条摘记。' : ''}</div>
+      <div class="fin-note">${pick
+        ? `只看 ${pick} 月合上的 ${shown} 卷，点柱谱上的「看全年」回到整年。`
+        : `读完的卷按年收在这里，点一条重看那天的读竟卡。${qs ? '这些年里留下 ' + qs + ' 条摘记。' : ''}`}</div>
     </div>`;
   }
   function pageMe() {
@@ -10525,6 +10552,16 @@ MJ.sources.register({
         paintYearCard($('#yearCanvas'), ui.yearReport);
         break;
       case 'finish-book': finishBook(getBook(val || state.lastRead)); break;
+      case 'fin-month': {
+        /* 点柱筛月：再点同一根就松开。筛选只改看法，不动账 */
+        const p = String(val || '').split('-');
+        const y = Number(p[0]), m = Number(p[1]);
+        const cur = ui.finMonth;
+        ui.finMonth = (y && m && !(cur && cur.year === y && cur.month === m)) ? { year: y, month: m } : null;
+        rerender();
+        break;
+      }
+      case 'fin-month-all': ui.finMonth = null; rerender(); break;
       case 'open-finish-card': {
         /* 只重看卡：不写标记、不改进度，墨斋里点一百次也不动账 */
         const fb = getBook(val);

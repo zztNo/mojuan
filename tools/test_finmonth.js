@@ -100,6 +100,7 @@ const monthsOf = (p) => p.evaluate(() => {
   return years.map((el) => {
     const bars = Array.from(el.querySelectorAll('.fin-m')).map((m) => ({
       m: (m.querySelector('b') || {}).textContent,
+      tag: m.tagName,
       lv: Number(m.dataset.l),
       peak: m.classList.contains('is-peak'),
       h: Math.round(m.getBoundingClientRect().height),
@@ -154,7 +155,9 @@ const monthsOf = (p) => p.evaluate(() => {
   ok('A7 读屏念得出每月几卷',
     /2025 年每月合上几卷/.test(y25.aria) && /2 月 2 卷/.test(y25.aria) && /11 月 1 卷/.test(y25.aria),
     y25.aria);
-  ok('A8 柱谱当图念（role=img）', y25.role === 'img', String(y25.role));
+  /* 柱子可点（点一下只看这一月），所以整排是 group 而不是一张图，读屏逐根念 */
+  ok('A8 柱谱成组念、每根柱是按钮', y25.role === 'group' && y25.bars.every((b) => b.tag === 'BUTTON'),
+    y25.role + ' / ' + y25.bars.map((b) => b.tag).join(','));
   ok('A9 柱谱在年格内、紧接着是这一年的卷', /fin-item/.test(y25.nextItem || ''), y25.nextItem);
   ok('A10 柱谱撑满年格宽度、有高度', y25.boxW > 300 && y25.boxH >= 30, y25.boxW + '×' + y25.boxH);
 

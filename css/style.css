@@ -1182,6 +1182,11 @@ body[data-theme="night"] .lp-sent {
 .fin-year { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 13px 12px 5px; }
 .fin-year:first-child { padding-top: 2px; }
 .fin-year b { font: 500 12px var(--font-serif, serif); letter-spacing: .06em; color: var(--ink-2); white-space: nowrap; }
+.fin-year-pick {
+  font-style: normal; flex: none; font-size: 10px; letter-spacing: .1em; line-height: 1.5;
+  color: var(--cinnabar); padding: 0 5px; border-radius: 3px;
+  background: color-mix(in srgb, var(--cinnabar) 13%, transparent);
+}
 .fin-year-cur {
   font-style: normal; flex: none; font-size: 10px; letter-spacing: .1em; line-height: 1.5;
   color: var(--cinnabar); padding: 0 4px; border-radius: 3px;
@@ -1198,7 +1203,16 @@ body[data-theme="night"] .lp-sent {
 .fin-m {
   flex: 1 1 0; min-width: 0; height: 40px;
   display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 5px;
+  /* 柱子是按钮：点一下只看这一月 */
+  padding: 0; border: 0; background: transparent; font: inherit; color: inherit;
+  cursor: pointer; border-radius: 3px; transition: opacity .16s;
 }
+.fin-m:focus-visible { outline: 2px solid color-mix(in srgb, var(--cinnabar) 55%, transparent); outline-offset: 3px; }
+/* 正筛着的时候，别的月份淡下去，只有这一根留在前面 */
+/* 只淡柱子，月份数字仍看得清——「哪几月有卷」是筛月时最要紧的信息 */
+.fin-months[data-pick="1"] .fin-m:not(.is-peak)::before { opacity: .42; }
+.fin-months[data-pick="1"] .fin-m:not(.is-peak):hover::before { opacity: .78; }
+.fin-months[data-pick="1"] .fin-m:not(.is-peak) b { color: var(--ink-3); }
 .fin-m::before {
   content: ''; width: 100%; max-width: 24px; min-width: 6px; border-radius: 1px;
   background: color-mix(in srgb, var(--ink-3) 58%, transparent);
@@ -1216,7 +1230,12 @@ body[data-theme="night"] .lp-sent {
   font-size: 10px; letter-spacing: .04em; color: var(--ink-2); white-space: nowrap;
 }
 /* 三年以上、卷多的时候，柱谱也别把行撑得太挤 */
-@media (max-width: 340px) { .fin-months-tip { display: none; } }
+.fin-months-tip.is-act {
+  padding: 0 0 1px 8px; border: 0; background: transparent; font: inherit;
+  font-size: 10px; letter-spacing: .04em; color: var(--cinnabar); cursor: pointer;
+}
+.fin-months-tip.is-act:hover { text-decoration: underline; }
+@media (max-width: 340px) { .fin-months-tip { display: none; } .fin-months-tip.is-act { display: inline; } }
 .fin-item {
   display: flex; align-items: center; gap: 12px; width: 100%;
   padding: 11px 12px; border: 0; border-radius: 10px;
