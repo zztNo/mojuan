@@ -649,6 +649,29 @@ button.hm-rank-row { width: 100%; padding: 0; text-align: left; font: inherit; c
 button.hm-rank-row:hover .hm-rank-name { color: color-mix(in srgb, var(--jade) 92%, var(--ink)); }
 button.hm-rank-row:focus-visible { outline: 2px solid color-mix(in srgb, var(--jade) 65%, transparent); outline-offset: 2px; border-radius: 4px; }
 .ink-empty { font-size: 12px; color: var(--ink-3); }
+/* 听墨里头那条时间轴：六根柱子、月份标在底下。
+   七日的柱状图只说这一周，半年这张才看得出「哪个月听得多」 */
+.ink-months { margin-bottom: 14px; }
+.ink-m-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  font-size: 11.5px; color: var(--ink-3); margin-bottom: 9px;
+}
+.ink-m-max { font-size: 11px; }
+.ink-m-max b { font-family: var(--font-serif); margin: 0 2px; color: color-mix(in srgb, var(--jade) 92%, transparent); }
+.ink-m-grid { display: flex; align-items: flex-end; gap: 5px; }
+.ink-m-col {
+  flex: 1; min-width: 0; height: 58px;
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px;
+}
+.ink-m-col i {
+  display: block; width: 100%; max-width: 26px;
+  border-radius: 2px 2px 1px 1px; background: color-mix(in srgb, var(--jade) 52%, var(--paper-3));
+}
+.ink-m-col.is-max i { background: var(--jade); }
+/* 一分没听的月份：一道中性矮桩。用青竹就等于说「这个月听了点儿」 */
+.ink-m-col.is-zero i { background: color-mix(in srgb, var(--ink-3) 24%, transparent); }
+.ink-m-col span { font-size: 9.5px; color: var(--ink-3); letter-spacing: .02em; white-space: nowrap; }
+.ink-m-col.is-cur span { color: color-mix(in srgb, var(--jade) 92%, transparent); font-weight: 600; }
 /* 有记录的日子做成一枚可按的墨块：按下才展开当天明细 */
 button.hm-cell { position: relative; z-index: 1; border: 0; padding: 0; font: inherit; cursor: pointer; transition: transform .14s ease, box-shadow .14s ease; }
 button.hm-cell:hover { z-index: 2; transform: scale(1.35); box-shadow: 0 0 0 1px var(--cinnabar), 0 2px 6px rgba(0, 0, 0, .18); }

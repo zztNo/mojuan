@@ -121,7 +121,20 @@ const readInk = (p) => p.evaluate(() => {
   const stats = sec.querySelector('.ink-stats');
   const note = sec.querySelector('.fin-note');
   const empty = sec.querySelector('.ink-empty');
+  const months = Array.from(sec.querySelectorAll('.ink-m-col')).map((c) => {
+    const bar = c.querySelector('i');
+    return {
+      label: (c.querySelector('span') || {}).textContent || '',
+      h: bar ? Math.round(bar.getBoundingClientRect().height) : -1,
+      bg: bar ? getComputedStyle(bar).backgroundColor : '',
+      max: c.classList.contains('is-max'),
+      zero: c.classList.contains('is-zero'),
+      cur: c.classList.contains('is-cur')
+    };
+  });
   return {
+    months,
+    mHead: sec.querySelector('.ink-m-max') ? sec.querySelector('.ink-m-max').textContent.replace(/\s+/g, ' ').trim() : '',
     total: total ? total.textContent.trim() : '',
     stats: stats ? stats.textContent.replace(/\s+/g, ' ').trim() : '',
     note: note ? note.textContent.replace(/\s+/g, ' ').trim() : '',
@@ -348,6 +361,72 @@ const readInk = (p) => p.evaluate(() => {
     ok('I2 两本账各写各的：听墨 2 小时 30 分、读墨卡写 90 分钟',
       k && k.total === '累计 2 小时 30 分' && (await p.evaluate(() =>
         (document.querySelector('.stat-grid') || {}).textContent.replace(/\s+/g, ' '))).indexOf('90') >= 0, k && k.total);
+    await p.context().close();
+  }
+
+  console.log('\n[十] 近半年每月：六根柱子，最多的那个月写在角上');
+  {
+    /* 上月听得最多（6000 秒），本月 1800 秒，两个月前 3000 秒，
+       四个月前 120 秒，五个月前一分没听 */
+    const md = (off, day) => ymd(new Date(new Date(now).getFullYear(), new Date(now).getMonth() - off, day).getTime());
+    const thisM = new Date(now).getMonth() + 1;
+    const p = await newPage(browser, {
+      list: ['s1', 's2'],
+      seed: {
+        shelf: ['s1', 's2'], listenSeconds: 10920,
+        listenBooks: { s1: 6000, s2: 1800 },
+        listenLog: { [md(0, 2)]: 900, [md(0, 3)]: 900, [md(1, 5)]: 2000, [md(1, 6)]: 2000, [md(1, 7)]: 2000,
+          [md(2, 8)]: 3000, [md(4, 9)]: 120 }
+      }
+    }, errs);
+    const k = await readInk(p);
+    const mono = k ? k.months : [];
+    ok('J1 摆出六根柱子，每根底下标着「N 月」', mono.length === 6 && mono.every((m) => /^\d{1,2}月$/.test(m.label)),
+      JSON.stringify(mono.map((m) => m.label)));
+    ok('J2 最右一根是本月（标「' + thisM + '月」）', mono.length === 6 && mono[5].cur && mono[5].label === thisM + '月',
+      mono.length === 6 ? mono[5].label : '');
+    const peak = mono.reduce((a, m) => (m.h > a.h ? m : a), mono[0] || { h: -1 });
+    ok('J3 最高的那根是上个月，且满格 38px', mono.length === 6 && mono[4].max && mono[4].h === 38,
+      mono.length === 6 ? mono[4].label + ' h=' + mono[4].h + ' max=' + mono[4].max : '');
+    ok('J4 本月按比例矮一截（1800/6000 → 约 11px）', mono.length === 6 && mono[5].h >= 9 && mono[5].h <= 13,
+      mono.length === 6 ? mono[5].h : '');
+    /* 空月份那道桩是「一层淡淡的墨」，不是实心的青竹：
+       颜色带 alpha（.24），一眼看得出是空的，不会被当成「这个月听了点儿」 */
+    const alphaOf = (c) => {
+      const m = /\/\s*([\d.]+)\s*\)/.exec(c || '');
+      return m ? +m[1] : 1;
+    };
+    ok('J5 一分没听的那两个月只剩一道 2px 矮桩，且是淡墨不是实心青竹',
+      mono.length === 6 && mono.filter((m) => m.zero).length === 2
+        && mono.filter((m) => m.zero).every((m) => m.h <= 3 && alphaOf(m.bg) < 0.5 && !m.max),
+      JSON.stringify(mono.filter((m) => m.zero).map((m) => [m.h, m.bg])));
+    ok('J6 角上说「最多 11…月 · 1 小时 40 分」'.replace('11…', md(1, 5).slice(5, 7)),
+      /最多\s*\d{1,2}\s*月/.test(k.mHead) && /1 小时 40 分/.test(k.mHead), k.mHead);
+    /* 本月的月份字加粗、并换成青竹（其余月份是灰墨）：灰色本就偏绿，
+       光看色相分不出来，所以连字重一起断言 */
+    const curLabel = await p.evaluate(() => {
+      const a = document.querySelector('.ink-m-col.is-cur span');
+      const b = document.querySelector('.ink-m-col:not(.is-cur) span');
+      return { w: a ? getComputedStyle(a).fontWeight : '', c: a ? getComputedStyle(a).color : '',
+        w2: b ? getComputedStyle(b).fontWeight : '', c2: b ? getComputedStyle(b).color : '' };
+    });
+    ok('J7 本月那枚月份字加粗、颜色也换成青竹（别的月份是灰墨）',
+      curLabel.w !== curLabel.w2 && curLabel.c !== curLabel.c2 && isJade(hueOf(curLabel.c)),
+      JSON.stringify(curLabel));
+    await p.context().close();
+  }
+
+  console.log('\n[十一] 半年里一分没听、只有更早的账：这条时间轴整段不摆');
+  {
+    const old = ymd(new Date(new Date(now).getFullYear(), new Date(now).getMonth() - 8, 5).getTime());
+    const p = await newPage(browser, {
+      list: ['s1'],
+      seed: { shelf: ['s1'], listenSeconds: 7200, listenBooks: { s1: 7200 }, listenLog: { [old]: 7200 } }
+    }, errs);
+    const k = await readInk(p);
+    ok('K1 卡片还在、累计照写（2 小时）', !!k && k.total === '累计 2 小时', k && k.total);
+    ok('K2 六根柱子一根都不摆（不画一排空桩）', k && k.months.length === 0, k && k.months.length);
+    ok('K3 排行照旧有那一卷', k && k.rows.length === 1, k && k.rows.length);
     await p.context().close();
   }
 

@@ -5407,6 +5407,24 @@ MJ.sources.register({
      得一本一本点进去。这一节把两笔账摆到一处：累计、听过几天、按卷排行。
      一分钟以内整节不摆——听了一句就走的，不算听过什么。
      排行只列还在架上的卷（删掉的卷没有名字可写），柱子的深浅按各卷时长归一。 */
+  /* 近半年每月听了多少：listenLog 是每日的秒数，按月加总就有。
+     这一节原先只有「一共」与「哪几卷」，没有时间轴——「这个月听得比上个月多吗」
+     得去翻七日柱状图，而那张只有七天。这里补一条半年的尺：六根柱子、
+     月份标在底下、最多的那个月写在角上。只听没读的日子也算——数的是耳朵的时间。 */
+  function listenMonths() {
+    const log = state.listenLog || {};
+    const keys = Object.keys(log);
+    const now = new Date();
+    const out = [];
+    for (let i = 5; i >= 0; i -= 1) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const key = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+      let sec = 0;
+      keys.forEach((k) => { if (String(k).slice(0, 7) === key) sec += Math.max(0, Number(log[k]) || 0); });
+      out.push({ key, m: d.getMonth() + 1, sec, cur: i === 0 });
+    }
+    return out;
+  }
   function listenInkHtml() {
     const total = Math.max(0, Number(state.listenSeconds) || 0);
     if (total < 60) return '';
@@ -5447,12 +5465,26 @@ MJ.sources.register({
     const notes = ['听书的时长与读墨分开记，不进读墨目标' + (top.length ? '；点一行接着听那一卷' : '')];
     if (rows.length > TOP) notes.push('只列听得最久的 ' + TOP + ' 卷');
     if (gone) notes.push('另有 ' + gone + ' 卷已不在架上');
+    /* 半年那六根柱子：最高的那根满格 38px，其余按比例；一分没听的月份留一道
+       2px 的中性矮桩（不是青竹——那等于说「这个月听了点儿」）。半年的账全空时
+       整段不摆（老备份只有总账，底下会是一排空桩）。 */
+    const months = listenMonths();
+    const mMax = Math.max(0, ...months.map((m) => m.sec));
+    const mPeak = months.reduce((a, m) => (m.sec > a.sec ? m : a), months[0]);
+    const monthBlock = mMax > 0 ? `<div class="ink-months">
+        <div class="ink-m-head"><span>近半年每月</span><span class="ink-m-max">最多 <b>${mPeak.m} 月</b> ${esc(durText(mPeak.sec))}</span></div>
+        <div class="ink-m-grid">
+          ${months.map((m) => `<div class="ink-m-col${m.sec === mMax ? ' is-max' : ''}${m.sec ? '' : ' is-zero'}${m.cur ? ' is-cur' : ''}">
+            <i style="height:${m.sec ? Math.max(3, Math.round(m.sec / mMax * 38)) : 2}px"></i>
+            <span>${m.m}月</span></div>`).join('')}
+        </div></div>` : '';
     return `<div class="section"><div class="section-head">
       <h2 class="section-title">听墨</h2>
       <span class="ink-total">累计 ${esc(durText(total))}</span>
       </div>
       <div class="ink-card">
         ${stat.length ? `<div class="ink-stats">${stat.join('<i>·</i>')}</div>` : ''}
+        ${monthBlock}
         ${top.length ? `<div class="hm-rank jade">
           <div class="hm-rank-title">${rows.length > 1 ? '听得最久的几卷' : '听得最久的一卷'}</div>
           ${top.map(rowHtml).join('')}</div>`
