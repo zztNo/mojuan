@@ -3004,6 +3004,9 @@ MJ.sources.register({
         ['小说', 'novel'], ['史部', 'history']].map(([c, ic]) =>
         `<button class="quick-cat" data-action="quick-cat" data-val="${c}">${icon(ic)}<span>${c}</span></button>`).join('')}
     </div>`;
+    /* 刚合上的几卷摆在这儿：读完一本回书肆找下一本时，
+       最想先看见的其实是「我读完了什么」。没有就整格不出 */
+    html += recentFinishedHtml();
     html += `<div class="section">${sectionHead('墨客荐卷', '换荐', 'shuffle')}
       <div class="book-hscroll" id="editorPick">${sorted(allBooks(), 'many').slice(0, 8).map((b) => bookCard(b, { badge: charNum(b) >= 100000 ? '长卷' : '', quickAdd: true })).join('')}</div></div>`;
     html += `<div class="section">${sectionHead('为你荐一卷', '换荐', 'shuffle')}
@@ -4575,6 +4578,43 @@ MJ.sources.register({
   function finMD(ts) {
     const d = finDateOf(ts);
     return (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日';
+  }
+  /* 几天前读完的：书肆里说「昨天读完」比「12 月 6 日读完」更像人话——
+     那里问的不是「哪一天」，是「有多近」。按整日算，不按小时，
+     否则早上读完的书到了晚上就成了「0 天前」 */
+  function finAgo(ts) {
+    const d = finDateOf(ts);
+    const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const days = Math.round((day(new Date()) - day(d)) / 86400000);
+    if (days <= 0) return '今天读完';
+    if (days === 1) return '昨天读完';
+    if (days < 30) return days + ' 天前读完';
+    if (days < 365) return Math.round(days / 30) + ' 个月前读完';
+    return Math.round(days / 365) + ' 年前读完';
+  }
+  /* 书肆首页的「近期读竟」：读完一卷再回来找下一本，是这儿最常发生的事。
+     只摆最近 45 天合上的几卷（最多 4 卷），久了就不摆——半年前的旧账
+     冒充「近期」，不如去墨斋慢慢翻。 */
+  function recentFinishedHtml() {
+    const fin = state.finished || {};
+    const since = Date.now() - 45 * 86400000;
+    const rows = Object.keys(fin).map((id) => {
+      const b = getBook(id), m = fin[id];
+      if (!b || !m) return null;
+      const at = Number(m.at) || 0;
+      /* 坏日子与 45 天前的旧账都不收：这一格说的是「刚读完的」 */
+      if (!(at > 0) || at < since) return null;
+      return { b, at };
+    }).filter(Boolean).sort((x, y) => y.at - x.at);
+    if (!rows.length) return '';
+    return `<div class="section">${sectionHead('近期读竟 · ' + rows.length + ' 卷', '看已竟', 'go-me-fin')}
+      <div class="book-hscroll fin-recents">${rows.slice(0, 4).map((r) => `
+        <button class="fin-recent" data-action="open-finish-card" data-val="${esc(r.b.id)}"
+          title="重看《${esc(r.b.title)}》的读竟卡">
+          <span class="cover-wrap">${coverHtml(r.b)}<i class="fin-recent-mark">竟</i></span>
+          <b class="fin-recent-name">《${esc(r.b.title)}》</b>
+          <small class="fin-recent-ago">${esc(finAgo(r.at))}</small>
+        </button>`).join('')}</div></div>`;
   }
   function finGroups(rows) {
     const map = new Map();
@@ -10543,6 +10583,17 @@ MJ.sources.register({
         b.seal = title.replace(/[《》\s]/g, '').charAt(0) || '卷';
         save(); closeMetaEditor(); rerender();
         toast('已更新卷册信息');
+        break;
+      }
+      case 'go-me-fin': {
+        /* 去墨斋的「已竟」：不止换页，还要落到那一格上——
+           书肆里写完的账都在墨斋深处，落在页顶等于还得自己滚一遍 */
+        go('me');
+        setTimeout(() => {
+          const t = Array.from(document.querySelectorAll('.section-title'))
+            .find((x) => /^已竟/.test(x.textContent || ''));
+          if (t) { try { t.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) { t.scrollIntoView(); } }
+        }, 90);
         break;
       }
       case 'go-shelf': {

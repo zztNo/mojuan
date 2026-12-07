@@ -1178,6 +1178,25 @@ body[data-theme="night"] .lp-sent {
 /* 墨斋的「已竟」书架：一行一卷，左边一枚朱砂小印，右边写读完的日子。
    不做成书架卡——墨斋是账房，不是书架，这里要的是「哪几卷合上了、什么时候」。 */
 .fin-shelf { display: flex; flex-direction: column; gap: 2px; }
+/* 书肆首页的「近期读竟」：一排刚合上的卷，封面右上盖一枚朱砂「竟」，
+   底下写「昨天读完」——这里问的不是「哪一天」，是「有多近」 */
+.fin-recents { grid-auto-columns: 104px; gap: 16px; padding-top: 6px; }
+.fin-recent { display: flex; flex-direction: column; gap: 5px; min-width: 0; text-align: left; }
+.fin-recent .cover { box-shadow: 2px 4px 11px rgba(30, 26, 18, .17); }
+.fin-recent-mark {
+  position: absolute; right: 5px; top: 5px; z-index: 6;
+  width: 21px; height: 21px; display: grid; place-items: center; border-radius: 3px;
+  font: 500 11px var(--font-serif, serif); font-style: normal; color: #f8f2e6;
+  background: color-mix(in srgb, var(--cinnabar) 88%, transparent);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .2); transform: rotate(-3deg);
+  pointer-events: none;
+}
+.fin-recent-name {
+  font: 600 12.5px var(--font-serif, serif); color: var(--ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.fin-recent-ago { font-size: 11px; color: var(--ink-3); letter-spacing: .02em; white-space: nowrap; }
+.fin-recent:hover .fin-recent-name { color: var(--cinnabar); }
 /* 年格：一条细线把年份与这一年的卷隔开，年份写得淡，卷数落在右边 */
 .fin-year { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 13px 12px 5px; }
 .fin-year:first-child { padding-top: 2px; }
