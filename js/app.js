@@ -4389,6 +4389,27 @@ MJ.sources.register({
     closeFinishCard();
     rerender();
   }
+  /* 合上一卷，下一本该翻哪本：同一类里还没读完的，同作者排前面，
+     再按书名定序。挑法固定、不随机——「下一本」每次点开都换一本，
+     像抽签，反倒没人信它。同类一本未读都没有时返回 null，不硬推。 */
+  function nextReadOf(b) {
+    if (!b) return null;
+    const cat = String(b.category || '').trim();
+    const author = String(b.author || '').trim();
+    /* 没有分类就谈不上「同类」：宁可不出这一行，也不拿全库冒充 */
+    if (!cat) return null;
+    const done = state.finished || {};
+    const pool = allBooks().filter((x) => x && x.id !== b.id && !done[x.id]
+      && String(x.category || '').trim() === cat);
+    if (!pool.length) return null;
+    pool.sort((x, y) => {
+      const ax = author && x.author === author ? 0 : 1;
+      const ay = author && y.author === author ? 0 : 1;
+      if (ax !== ay) return ax - ay;
+      return String(x.title || '').localeCompare(String(y.title || ''), 'zh');
+    });
+    return { book: pool[0], n: pool.length };
+  }
   function openFinishCard(b) {
     if (!b) return;
     ui.finishBook = b.id;
@@ -4397,6 +4418,8 @@ MJ.sources.register({
     if (!root) { root = document.createElement('div'); root.id = 'finishCard'; document.body.appendChild(root); }
     mjExitCancel(root);
     const done = !!(state.finished || {})[b.id];
+    /* 读完了才谈下一本；没读完就推荐，像是在催 */
+    const nx = done ? nextReadOf(b) : null;
     /* 卡上画的是数，读屏只看得见标签：把概要写进 aria-label，不然视障用户只听到「一张图」 */
     const st = finishStats(b);
     const sum = '《' + b.title + '》读竟卡：共 ' + st.total + ' 章，读了 ' + st.days + ' 天，摘记 '
@@ -4408,6 +4431,11 @@ MJ.sources.register({
           <button class="icon-btn" data-action="finish-close" title="关闭">${icon('close', 'ic-sm')}</button></div>
         <div class="sh-body">
           <canvas id="finishCanvas" class="qc-canvas" role="img" aria-label="${esc(sum)}${done ? '（已记为读完）' : ''}"></canvas>
+          ${nx ? `<button class="qc-next" data-action="finish-next" data-val="${esc(nx.book.id)}"
+            aria-label="同类还有 ${nx.n} 卷未读，下一本《${esc(nx.book.title)}》">
+            <span class="qc-next-k">同类还有 <b>${nx.n}</b> 卷没读</span>
+            <em class="qc-next-t">下一本 ·《${esc(nx.book.title)}》</em>${icon('right', 'ic-sm')}
+          </button>` : ''}
           <div class="qc-acts">
             <button class="btn btn-ghost btn-sm" data-action="finish-theme">换纸色</button>
             <button class="btn btn-primary btn-sm" data-action="finish-save">保存图片</button>
@@ -10964,6 +10992,14 @@ MJ.sources.register({
       case 'finish-close': closeFinishCard(); break;
       case 'finish-save': saveFinishCard(); break;
       case 'finish-undo': unfinishBook(getBook(ui.finishBook || val || state.lastRead)); break;
+      case 'finish-next': {
+        /* 卷可能刚被挪出去：找不到就只说一句，别把读竟卡连着关掉 */
+        const nx = getBook(val);
+        if (!nx) { toast('这一卷已经不在书肆里了'); break; }
+        closeFinishCard();
+        go('book/' + nx.id);
+        break;
+      }
       case 'finish-theme':
         ui.finishTheme = ui.finishTheme === 'night' ? 'day' : 'night';
         paintFinishCard($('#finishCanvas'), getBook(ui.finishBook || state.lastRead));
