@@ -7159,7 +7159,12 @@ MJ.sources.register({
     busy: false,
     /* 连卷刚接过来的一卷：上一卷叫什么、从第几章接、是不是接到了上次听到的地方。
        手动换章、重开听卷就清掉——它只解释「这一卷是怎么来的」 */
-    handoff: null
+    handoff: null,
+    /* 这一程连卷走过的卷名，按接过来的先后排；收尾时用来说「连卷念完几卷」。
+       只活在这一程里：开卷重新算，停止听书就清空，不写进备份 */
+    trail: [],
+    /* 走到架上最后一卷、停了下来：界面留一行收尾小结，手动换章就收起 */
+    trailEnd: false
   };
   /* 朗读范围：本章 = 念完这一章停；本卷 = 接着念下一章；连卷 = 念完这卷按书架顺序接着下一卷。
      旧版本只存 chapter / book，所以 book 的含义没变，只是显示名从「全书」改成了「本卷」。 */
@@ -8013,12 +8018,41 @@ MJ.sources.register({
     if (listen.scope === 'series' && b) {
       const nb = listenNextBook(listen.bookId);
       if (nb) { listenGoBook(nb); return; }
-      toast('架上已经没有下一卷了');
-      listenAnnounce('这卷念完了，架上没有下一卷');
+      listenEndSeries(b);
+      return;
     }
     listen.playing = false;
-    toast(listen.scope === 'chapter' ? '这一章读完了' : (listen.scope === 'series' ? '这卷念完了' : '这一卷读完了'));
+    toast(listen.scope === 'chapter' ? '这一章读完了' : '这一卷读完了');
     listenRenderDynamic();
+  }
+  /* 连卷走到架上最后一卷：这一程念了几卷，收尾时交代一句再停。
+     只交代、不记账——听了几卷不写进备份，重开一卷就重新算。
+     原来这里会先报「架上已经没有下一卷了」再被「这卷念完了」盖掉，
+     两句话抢同一个 toast，等于白说。 */
+  function listenEndSeries(b) {
+    const trail = (listen.trail || []).slice();
+    if (b && trail.indexOf(b.title) < 0) trail.push(b.title);
+    listen.trail = trail;
+    listen.playing = false;
+    listen.trailEnd = trail.length >= 2;
+    renderListen();   /* 先重画，收尾那行才出得来（播报节点也跟着换新） */
+    if (!listen.trailEnd) {
+      toast('架上已经没有下一卷了');
+      listenAnnounce('这卷念完了，架上没有下一卷');
+      return;
+    }
+    const n = trail.length;
+    /* 说「念完」不说「听完」：接过来的那几卷只念了上次之后的那部分，全须全尾的不多 */
+    toast('连卷念完 ' + n + ' 卷');
+    /* 书名念多了耳朵会累：最多念三本，剩下的用「等」带过 */
+    listenAnnounce('连卷念完 ' + n + ' 卷：' + trail.slice(0, 3).join('、')
+      + (n > 3 ? '，等' : '') + '。架上已经没有下一卷了');
+    listenRenderDynamic();
+  }
+  /* 一程听过的卷串成一行：多了就截，别把章名挤下去 */
+  function trailNames(list) {
+    const names = list.slice(0, 4).map((t) => '《' + t + '》');
+    return names.join(' → ') + (list.length > 4 ? ' 等 ' + list.length + ' 卷' : '');
   }
   /* 连卷听的「下一卷」：只认藏卷书架的先后顺序（那才是用户自己排的阅读顺序），
      书肆里临时点开、不在架上的卷不参与，免得放着放着跳到莫名其妙的一本。
@@ -8089,6 +8123,9 @@ MJ.sources.register({
       ch: target,
       resume: at > 0
     };
+    /* 这一程连卷走过的卷：只记接过的那一本，重名不重复记，太长就停记 */
+    if (listen.trail.indexOf(nb.title) < 0 && listen.trail.length < 12) listen.trail.push(nb.title);
+    listen.trailEnd = false;
     /* 书架的「接着听 / 接着读」跟着换到这一卷，别还停在刚念完的那本上 */
     state.lastRead = nb.id;
     save();
@@ -8295,6 +8332,7 @@ MJ.sources.register({
     listenLoadText();
     if (state.listenPos) delete state.listenPos[listen.bookId]; /* 换章从头听 */
     listen.handoff = null; /* 自己动手换了章，「连卷接过来」那句话就不作数了 */
+    listen.trailEnd = false; /* 收尾小结算翻篇：又念起来了，不必再交代上一程 */
     save();
     renderListen();
     /* renderListen 会把播报节点整个换掉，所以这句要放在它后面 */
@@ -8333,6 +8371,8 @@ MJ.sources.register({
           上一卷《${esc(listen.handoff.title)}》已念完 · ${listen.handoff.resume
             ? '接着上次听到的第 ' + listen.handoff.ch + ' 章' : '这卷从第 ' + listen.handoff.ch + ' 章起'}</div>` : ''}
         <div class="listen-chapter" id="listenChapter">${esc(chs[listen.ch - 1].title)}</div>
+        ${listen.trailEnd && (listen.trail || []).length >= 2 ? `<div class="listen-trail" id="listenTrail">
+          连卷念完 ${listen.trail.length} 卷 · ${esc(trailNames(listen.trail))}</div>` : ''}
         <div class="listen-lyric" id="listenLyric"></div>
       </div>
       <div class="listen-bottom">
@@ -8777,6 +8817,7 @@ MJ.sources.register({
     listenCommitProgress(true); /* 强制补上最后一句，别被 1.2s 节流吃掉 */
     listen.active = false; listen.playing = false; listen.expanded = true;
     listen.pausedByHide = false;
+    listen.trail = []; listen.trailEnd = false; /* 这一程到此为止 */
     listen.timerMin = 0; listen.timerAt = 0;
     listenMediaSession(false);
     listenKeepAlive(false);
@@ -8802,6 +8843,7 @@ MJ.sources.register({
     }
     listen.active = true; listen.expanded = true;
     listen.handoff = null; /* 从头开一卷：跟连卷接过来的那一卷无关了 */
+    listen.trail = [b.title]; listen.trailEnd = false; /* 这一程从这本书算起 */
     listen.bookId = id; listen.ch = Math.max(1, Math.min(chapterList(b).length, ch || (state.progress[id] || {}).ch || 1));
     if (!b.local && !hasChapterBody(b, listen.ch)) {
       await ensureChapter(b, listen.ch);

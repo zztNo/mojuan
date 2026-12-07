@@ -2031,6 +2031,15 @@ body[data-theme="night"] .rank-tab.active { background: #333c3e; color: #e8a08d;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .listen-chapter { margin-top: 8px; font-family: var(--font-serif); font-size: 13px; color: var(--lmark); }
+/* 连卷听完的收尾：这一程走过哪几卷，串成一行。只在停下那一刻出现，手动换章就收起 */
+.listen-trail {
+  margin-top: 7px; max-width: min(520px, 88vw);
+  font-size: 11px; line-height: 1.7; letter-spacing: .02em; color: var(--lmark);
+  padding: 3px 9px; border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--lmark) 30%, transparent);
+  background: color-mix(in srgb, var(--lmark) 9%, transparent);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .listen-lyric {
   max-width: min(520px, 88vw); min-height: 3.6em; margin-top: 14px; padding: 11px 15px;
   border-radius: 10px; border: 1px solid color-mix(in srgb, var(--link) 9%, transparent);
