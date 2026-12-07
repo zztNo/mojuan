@@ -930,6 +930,18 @@ body[data-theme="night"] .lp-sent {
   55% { background: color-mix(in srgb, var(--jade) 9%, transparent); box-shadow: inset 3px 0 0 color-mix(in srgb, var(--jade) 62%, transparent); border-radius: 3px; }
   100% { background: transparent; box-shadow: inset 3px 0 0 transparent; border-radius: 3px; }
 }
+/* 续听那一刻：把「从这一句念起」的那段铺一层青竹底 + 一道青竹竖线。
+   三秒里先把朱砂的句底压住——一句话只该有一个「就是这儿」，青竹说「起点在这儿」，
+   淡掉之后再让朱砂的句底接管「正在念这一句」，不前前后后几层颜色叠在一段上 */
+.reader-paper p.listen-start, .flip-page p.listen-start { animation: lsStart 3s ease forwards; }
+@keyframes lsStart {
+  0% { background: color-mix(in srgb, var(--jade) 16%, transparent); box-shadow: inset 3px 0 0 color-mix(in srgb, var(--jade) 74%, transparent); border-radius: 3px; }
+  55% { background: color-mix(in srgb, var(--jade) 10%, transparent); box-shadow: inset 3px 0 0 color-mix(in srgb, var(--jade) 58%, transparent); border-radius: 3px; }
+  100% { background: transparent; box-shadow: inset 3px 0 0 transparent; border-radius: 3px; }
+}
+.reader-paper p.listen-start .lp-sent, .flip-page p.listen-start .lp-sent {
+  background: transparent; box-shadow: none;
+}
 .reader-chapter-nav { display: flex; justify-content: space-between; gap: 12px; margin-top: 44px; padding-top: 22px; border-top: 1px solid color-mix(in srgb, var(--reader-ink) 12%, transparent); font-family: var(--font-ui); font-size: 13px; }
 .reader-chapter-nav button { color: var(--reader-ink); display: flex; align-items: center; gap: 6px; opacity: .8; }
 .reader-chapter-nav button:hover { opacity: 1; color: var(--cinnabar); }

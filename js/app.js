@@ -8916,11 +8916,69 @@ MJ.sources.register({
      只在阅读器正开着这一卷、且听卷是收起的迷你条状态时做——听卷页铺开时正文在背后
      看不见，翻它只是白白记一条翻章记录。 */
   function listenSyncReaderCh() {
-    if (!listen.active || listen.expanded) return;
-    if (document.hidden || !$('#reader')) return;
-    if (readerRoot.dataset.currentBook !== listen.bookId) return;
-    if (Number(readerRoot.dataset.currentCh) === listen.ch) return;
+    if (!listen.active || listen.expanded) return false;
+    if (document.hidden || !$('#reader')) return false;
+    if (readerRoot.dataset.currentBook !== listen.bookId) return false;
+    if (Number(readerRoot.dataset.currentCh) === listen.ch) return false;
     go('reader/' + listen.bookId + '/' + listen.ch);
+    /* 换到新章之后同样要落到「正在念的那一段」，不然正文停在章首、耳朵已经在后面 */
+    listenAlignWhenReady();
+    return true;
+  }
+  /* 把眼睛带到「正在念的这一句」。续听那一刻最要紧：耳朵已经跳到上次停的地方，
+     正文却还停在几段之前（跟读关着时正文压根不动），一收起浮层就发现眼睛和耳朵
+     不在同一处——只有一句 toast 说不清「到底是哪一句」。所以这里做一次归位：
+     滚动模式把那段拉到中间，翻页模式翻到那一页，再在那段上铺一层青竹底。
+     只归位这一次，之后跟不跟仍由「跟读 / 只出声」那个开关说了算。 */
+  function listenAlignToSentence() {
+    const b = getBook(listen.bookId); if (!b) return false;
+    if (!listen.active || document.hidden || !$('#reader')) return false;
+    if (state.settings.resumeMark === false) return false;
+    if (readerRoot.dataset.currentBook !== b.id) return false;
+    if (Number(readerRoot.dataset.currentCh) !== listen.ch) return false;
+    const s = listen.sents[listen.sentIndex];
+    const pi = s ? s.para : listen.paraIndex;
+    if (readerFlipMode()) {
+      /* 翻页模式的段号与滚动模式不同：flipItems 前两行是「书名 · 作者」与章标题，
+         段 j 落在 idx = j + 2，所以这里是 pi + 1（pi 是 parts 里的段号，标题占 0） */
+      if (flipState.id !== b.id || flipState.ch !== listen.ch) return false;
+      const idx = Math.max(0, pi) + 1;
+      let page = -1;
+      for (let p = 0; p < flipState.pages.length; p += 1) {
+        if (flipState.pages[p].some((it) => it.idx === idx)) { page = p; break; }
+      }
+      if (page < 0) return false;
+      if (page !== flipState.page) { flipState.page = page; renderFlipPage(); }
+      const fp = $('#flipPage'); if (!fp) return false;
+      const host = fp.querySelector('[data-fi="' + idx + '"]');
+      if (!host) return false;
+      markListenStart(host);
+      return true;
+    }
+    const paras = readerRoot.querySelectorAll('#readerBody .reader-paper p');
+    /* parts[0] 是章标题，正文第一段对的是 p[0]，所以段号要减一 */
+    const el = paras[Math.max(0, pi - 1)];
+    if (!el) return false;
+    try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) { el.scrollIntoView(); }
+    markListenStart(el);
+    return true;
+  }
+  /* 收起浮层那一刻往往正赶上换章：正文是异步画出来的，点下「收起」时新章还没排完。
+     所以在正文真正确认是这一卷这一章之后才归位，最多等两秒；中途又把浮层铺开、
+     或者正文根本不是这一卷，就放弃——不在错的页面上标错的段。 */
+  function listenAlignWhenReady() {
+    let left = 34;
+    const step = () => {
+      if (!listen.active || listen.expanded) return;
+      if (!$('#reader') || readerRoot.dataset.currentBook !== listen.bookId) return;
+      if (Number(readerRoot.dataset.currentCh) !== listen.ch) {
+        left -= 1;
+        if (left > 0) setTimeout(step, 60);
+        return;
+      }
+      listenAlignToSentence();
+    };
+    step();
   }
   async function listenGoChapter(ch, autoplay) {
     const b = getBook(listen.bookId); if (!b) return;
@@ -9618,6 +9676,23 @@ MJ.sources.register({
       resumeTimer = null;
       if (el.isConnected) { el.classList.remove('resume-hit'); el.removeAttribute('title'); }
     }, 3200);
+  }
+  /* 续听时给「从这句念起」的那一段铺一层青竹底：听是耳朵先到、眼睛后到，
+     光弹一句 toast 说明不了「到底是哪一句」。只做底色、不碰 box-shadow——
+     听书本身在那一段留着朱砂竖线（正在念这一段），两道痕一左一底各说一件事，
+     互不覆盖。同样受落点痕那个开关管：说了不想页面上冒东西的人，这里也不冒。 */
+  let listenStartTimer = null;
+  function markListenStart(el) {
+    if (!el) return;
+    if (state.settings.resumeMark === false) return;
+    el.classList.remove('listen-start');
+    void el.offsetWidth;
+    el.classList.add('listen-start');
+    if (listenStartTimer) clearTimeout(listenStartTimer);
+    listenStartTimer = setTimeout(() => {
+      listenStartTimer = null;
+      if (el.isConnected) el.classList.remove('listen-start');
+    }, 3000);
   }
   function applyScrollAnchor(body, a, mark) {
     const el = body && body.querySelector('#readerPaper p[data-pi="' + a.pi + '"]');
@@ -11944,8 +12019,10 @@ MJ.sources.register({
       case 'listen-minimize':
         listen.expanded = false; renderListen();
         /* 听卷页铺开时念过了好几章，正文一直停在最初那章；收起的一刻把它对齐，
-           否则「边听边读」一进来，眼睛和耳朵就不在同一页上 */
-        listenSyncReaderCh();
+           否则「边听边读」一进来，眼睛和耳朵就不在同一页上。
+           章对上了还得段对上——这一章可能已经念过好几段，所以两件事一起做：
+           换章那条路自己会等正文画好再归位，没换章就在这里直接归位 */
+        if (!listenSyncReaderCh()) listenAlignWhenReady();
         break;
       case 'listen-expand': listen.expanded = true; renderListen(); break;
       case 'listen-toggle': listenToggle(); break;
