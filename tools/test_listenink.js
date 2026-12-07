@@ -264,17 +264,28 @@ const stopListen = async (p) => {
     await p.close();
   }
 
-  console.log('\n[七] 只听没读：读墨记那张空图要交代一句');
+  console.log('\n[七] 只听没读：柱状图照样摆出来，另附一句说明');
   {
+    /* v197 起听的时间进柱状图（青竹那截），所以这里不再是空图：
+       有柱子、有图例（只剩「听」）、底下还有一句讲清口径的说明 */
     const p = await newPage(browser, { seconds: 0, listenSeconds: 3600, listenLog: { [DK]: 3600 } }, errs);
     await p.evaluate(() => { location.hash = '#/me'; });
     await p.waitForTimeout(700);
-    const txt = await p.evaluate(() => {
-      const el = document.querySelector('.read-log.rl-empty');
-      return el ? el.textContent.replace(/\s+/g, ' ').trim() : 'missing';
+    const v = await p.evaluate(() => {
+      const card = document.querySelector('.read-log');
+      const note = card && card.querySelector('.rl-note');
+      const lg = card && card.querySelector('.rl-legend');
+      return {
+        empty: !!(card && card.classList.contains('rl-empty')),
+        cols: card ? card.querySelectorAll('.rl-col').length : 0,
+        note: note ? note.textContent.replace(/\s+/g, ' ').trim() : '',
+        legend: lg ? Array.from(lg.querySelectorAll('span')).map((x) => x.textContent.trim()) : null
+      };
     });
-    ok('H1 空图里说「听书的时间记在「听墨」里」', /听墨/.test(txt), txt);
-    ok('H2 不再只说「还没有读墨记录。翻开任意一卷…」', !/^还没有读墨记录。/.test(txt), txt);
+    ok('H1 不再是空图：七根柱子摆出来了', !v.empty && v.cols === 7, JSON.stringify(v).slice(0, 80));
+    ok('H2 说明里说清「绿的那截是听书的时间」，并点了「听墨」',
+      /绿的那截是听书的时间/.test(v.note) && /听墨/.test(v.note), v.note);
+    ok('H2b 图例只剩「听」', v.legend && v.legend.join('') === '听', JSON.stringify(v.legend));
     await p.close();
   }
   {

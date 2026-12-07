@@ -1079,7 +1079,9 @@ body[data-theme="night"] .lp-sent {
 .read-log { background: var(--paper-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; }
 .rl-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-family: var(--font-ui); font-size: 13px; }
 .rl-top b { font-family: var(--font-serif); font-size: 19px; color: var(--cinnabar); margin: 0 2px; }
-.rl-goal { color: var(--ink-3); font-size: 11.5px; }
+/* 「另听 X」与「/ 目标…」各成一节：窄屏换行时整段一起下去，
+   不会把「12 / 分钟」拆到两行去（360px 上原先把「分钟」拆成了孤儿） */
+.rl-goal { color: var(--ink-3); font-size: 11.5px; white-space: nowrap; }
 .rl-goal-chips { display: flex; gap: 5px; }
 .rl-goal-chips .chip { padding: 4px 9px; font-size: 11px; }
 .rl-track { height: 5px; border-radius: 5px; background: var(--paper-3); overflow: hidden; margin: 11px 0 18px; }
@@ -1091,8 +1093,27 @@ body[data-theme="night"] .lp-sent {
   content: ''; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%);
   width: 62%; max-width: 28px; height: 100%; border-radius: 5px 5px 2px 2px; background: var(--paper-3);
 }
-.rl-bar { position: relative; z-index: 1; width: 62%; max-width: 28px; min-height: 3px; border-radius: 5px 5px 2px 2px; background: color-mix(in srgb, var(--jade) 55%, transparent); transition: height .3s; }
-.rl-bar.today { background: var(--cinnabar); }
+/* 一根柱子装两件事：底下朱砂是读、上面青竹是听——与书肆「接着」行里的两条
+   进度条同一套说法（读红听青）。两截都为空的那几天只留一道 3px 矮桩。 */
+.rl-bar {
+  position: relative; z-index: 1; width: 62%; max-width: 28px; min-height: 3px;
+  border-radius: 5px 5px 2px 2px; overflow: hidden; transition: height .3s;
+  display: flex; flex-direction: column-reverse;
+  /* 底子用中性灰：一柱全空的那些天只剩这一道 3px 矮桩，不能染成朱砂色
+     ——红的是读、绿的是听，灰的才是「这天什么都没记」 */
+  background: color-mix(in srgb, var(--ink-3) 26%, transparent);
+}
+.rl-seg { display: block; width: 100%; }
+.rl-seg-read { background: color-mix(in srgb, var(--cinnabar) 68%, transparent); }
+.rl-bar.today .rl-seg-read { background: var(--cinnabar); }
+.rl-seg-hear { background: color-mix(in srgb, var(--jade) 72%, transparent); }
+.rl-heard { font-style: normal; font-family: var(--font-ui); font-size: 11.5px; color: color-mix(in srgb, var(--jade) 92%, transparent); margin-right: 2px; white-space: nowrap; }
+.rl-legend { display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin-top: 9px; font-family: var(--font-ui); font-size: 10.5px; color: var(--ink-3); }
+.rl-legend span { display: flex; align-items: center; gap: 4px; }
+.rl-legend i { display: block; width: 9px; height: 9px; border-radius: 2px; }
+.lg-read { background: color-mix(in srgb, var(--cinnabar) 68%, transparent); }
+.lg-hear { background: color-mix(in srgb, var(--jade) 72%, transparent); }
+.rl-note { margin: 10px 0 0; font-size: 11.5px; line-height: 1.9; color: var(--ink-3); }
 .rl-col span { font-family: var(--font-ui); font-size: 10.5px; color: var(--ink-3); }
 /* 读速一行：贴在七根柱子的下方，跟柱图之间有一道细分隔 */
 .rl-pace {

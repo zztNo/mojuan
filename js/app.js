@@ -3780,36 +3780,54 @@ MJ.sources.register({
   function readLogHtml() {
     const goal = Math.max(1, Number(state.dailyGoal) || 30);
     const log = state.readLog || {};
-    /* 一次都没读过的时候，不摆一排零高度的柱子，那看着像加载失败 */
-    if (!Object.keys(log).length) {
-      /* 只听不读的人尤其要交代一句：他的时间记在「听墨」，藏在一个空图里
-         等于让他以为统计坏了 */
-      const heard = Object.keys(state.listenLog || {}).length > 0;
+    const hlog = state.listenLog || {};
+    /* 一次都没读过、也没听过的时候，不摆一排零高度的柱子，那看着像加载失败 */
+    if (!Object.keys(log).length && !Object.keys(hlog).length) {
       return `<div class="section">${sectionHead('读墨记', '', '')}
         <div class="read-log rl-empty">
-          <p>${heard ? '还没有读墨记录——听书的时间记在「听墨」里，这张图只记用眼睛读的那一段。'
-            : '还没有读墨记录。翻开任意一卷，这里会按日留下痕迹。'}</p>
+          <p>还没有读墨记录。翻开任意一卷，这里会按日留下痕迹。</p>
           <button class="btn btn-ghost btn-sm" data-action="go-store">${icon('book', 'ic-sm')} 去书肆挑一卷</button>
         </div></div>`;
     }
     const days = [];
     for (let i = 6; i >= 0; i--) {
       const d = new Date(Date.now() - i * 86400000);
-      days.push({ key: ymd(d), label: i === 0 ? '今' : '日一二三四五六'[d.getDay()], min: Math.round((log[ymd(d)] || 0) / 60) });
+      const k = ymd(d);
+      days.push({
+        key: k, label: i === 0 ? '今' : '日一二三四五六'[d.getDay()],
+        min: Math.round((log[k] || 0) / 60), heard: Math.round((hlog[k] || 0) / 60)
+      });
     }
     const todayMin = days[6].min;
-    const max = Math.max(goal, ...days.map((d) => d.min), 1);
+    const todayHeard = days[6].heard;
+    /* 柱高按「读 + 听」的总时长归一：同一根柱子里的两截说的是同一段时间，
+       一根柱子量两件事，横着比才比得准 */
+    const max = Math.max(goal, ...days.map((d) => d.min + d.heard), 1);
+    const hasHeard = days.some((d) => d.heard > 0);
+    const hasRead = days.some((d) => d.min > 0);
+    const anyRead = Object.keys(log).length > 0;
     return `<div class="section">${sectionHead('读墨记', '', '')}
       <div class="read-log">
         <div class="rl-top">
-          <div>今日 <b>${todayMin}</b> 分钟 <span class="rl-goal">/ 目标 ${goal} 分钟 · ${todayMin >= goal ? '已达成' : '还差 ' + (goal - todayMin) + ' 分钟'}</span></div>
+          <div>今日 <b>${todayMin}</b> 分钟 ${
+            todayHeard ? `<i class="rl-heard">· 另听 ${durText(todayHeard * 60)}</i> ` : ''}<span class="rl-goal">/ 目标 ${goal} 分钟 · ${todayMin >= goal ? '已达成' : '还差 ' + (goal - todayMin) + ' 分钟'}</span></div>
           <div class="rl-goal-chips">${[15, 30, 60, 90].map((g) =>
             `<button class="chip ${goal === g ? 'active' : ''}" data-action="set-goal" data-val="${g}">${g}分</button>`).join('')}</div>
         </div>
         <div class="rl-track"><i style="width:${Math.min(100, todayMin / goal * 100)}%"></i></div>
-        <div class="rl-bars">${days.map((d) => `<div class="rl-col" title="${d.key} · ${d.min} 分钟">
-          <div class="rl-bar-wrap"><div class="rl-bar ${d.key === today() ? 'today' : ''}" style="height:${Math.max(3, Math.min(100, d.min / max * 100))}%"></div></div>
-          <span>${d.label}</span></div>`).join('')}</div>
+        <div class="rl-bars">${days.map((d) => {
+          const tot = d.min + d.heard;
+          const share = tot > 0 ? d.min / tot * 100 : 100;
+          const bits = [d.min ? '读 ' + d.min + ' 分钟' : '', d.heard ? '听 ' + d.heard + ' 分钟' : ''].filter(Boolean);
+          return `<div class="rl-col" title="${d.key} · ${bits.length ? bits.join(' · ') : '没读也没听'}">
+          <div class="rl-bar-wrap"><div class="rl-bar ${d.key === today() ? 'today' : ''}" style="height:${Math.max(3, Math.min(100, tot / max * 100))}%">
+            ${d.min ? `<i class="rl-seg rl-seg-read" style="height:${share}%"></i>` : ''}
+            ${d.heard ? `<i class="rl-seg rl-seg-hear" style="height:${100 - share}%"></i>` : ''}
+          </div></div>
+          <span>${d.label}</span></div>`;
+        }).join('')}</div>
+        ${hasHeard ? `<div class="rl-legend">${hasRead ? '<span><i class="lg-read"></i>读</span>' : ''}<span><i class="lg-hear"></i>听</span></div>` : ''}
+        ${anyRead ? '' : '<p class="rl-note">还没有读墨记录——绿的那截是听书的时间，另记在「听墨」里，不算读墨目标。</p>'}
         ${(function paceRow() {
           const gp = globalPace();
           if (!gp) return '';
