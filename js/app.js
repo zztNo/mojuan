@@ -6860,6 +6860,16 @@ MJ.sources.register({
         ? '按记号分册：朱砂、青竹、泥金各成一册，页眉盖一枚同色的印。一页排满四条就接下一页。'
         : '按卷分册：每卷另起一页，页眉上盖一枚小书封，一卷里只收这一卷的摘记。一页排满四条就接下一页。')
       : '一张长图，按书的顺序排，每条都带着卷名章名。存下来直接发出去就行，不用一张张传。';
+    /* 「分册另存」只在册页、且真的分了册时才有意义：
+       只有一册就没有「这一册」可选，长卷更没有册 */
+    const groups = album ? sheetGroups(ui.sheetItems) : [];
+    const sbtn = root.querySelector('[data-action="qs-split"]');
+    if (sbtn) {
+      sbtn.hidden = !album || groups.length < 2;
+      sbtn.textContent = '分册另存 ' + groups.length + ' 张';
+      sbtn.title = '按现在的分法各存一张，文件名带册名：' + groups.map((g) => g.book).join('、');
+      sbtn.setAttribute('aria-label', '分册另有：把 ' + groups.length + ' 册分别存成一张图片');
+    }
   }
   function openQuoteSheet(items) {
     const list = (items || []).filter((x) => x && x.text);
@@ -6883,6 +6893,7 @@ MJ.sources.register({
           <div class="qc-acts">
             <button class="btn btn-ghost btn-sm" data-action="qs-layout">排成册页</button>
             <button class="btn btn-ghost btn-sm" data-action="qs-group" hidden>按记号分册</button>
+            <button class="btn btn-ghost btn-sm" data-action="qs-split" hidden>分册另存</button>
             <button class="btn btn-ghost btn-sm" data-action="qs-theme">换纸色</button>
             <button class="btn btn-primary btn-sm" data-action="qs-save">保存图片</button>
           </div>
@@ -6908,6 +6919,39 @@ MJ.sources.register({
       if (downloadBlob(name, blob)) toast((album ? '书摘册已存下 · ' : '书摘集已存下 · ') + n + ' 条');
       else toast('这个浏览器存不了图片');
     }, 'image/png');
+  }
+  /* 分册另存：勾了五卷的摘记排成一册，发出去太重，收的人也不见得只关心这几卷。
+     按现在的分册（按卷或按记号）一册一张，文件名带册名——想发哪册发哪册，
+     一册里排满四条的接页仍在同一张图里，不会把一卷拆成半张。 */
+  function sheetSplitParts(items) {
+    return sheetGroups(items || []).map((g) => {
+      const cv = document.createElement('canvas');
+      paintSheet(cv, g.items);
+      return { name: g.book || '墨卷', canvas: cv, n: g.items.length };
+    }).filter((p) => p.canvas.width && p.canvas.height);
+  }
+  function saveQuoteSheetSplit() {
+    if (ui.sheetMode !== 'album') { toast('先排成册页，才有册可分'); return; }
+    const parts = sheetSplitParts(ui.sheetItems);
+    if (parts.length < 2) { toast('只有一册，直接存整张就行'); return; }
+    const stamp = today();
+    let i = 0, saved = 0;
+    const step = () => {
+      if (i >= parts.length) {
+        toast(saved ? '分册存下 ' + saved + ' 张' : '这个浏览器存不了图片');
+        return;
+      }
+      const p = parts[i++];
+      p.canvas.toBlob((blob) => {
+        if (blob) {
+          const nm = ('墨卷书摘册-' + p.name + '-' + stamp + '.png').replace(/[\\/:*?"<>|\s]+/g, '-');
+          if (downloadBlob(nm, blob)) saved += 1;
+        }
+        /* 连着点太密，有的浏览器只认第一张：一张一张来，中间歇一口气 */
+        setTimeout(step, 280);
+      }, 'image/png');
+    };
+    step();
   }
 
   function bookKey() {
@@ -11251,6 +11295,7 @@ MJ.sources.register({
         break;
       }
       case 'qs-save': saveQuoteSheet(); break;
+      case 'qs-split': saveQuoteSheetSplit(); break;
       case 'qs-theme':
         ui.sheetTheme = ui.sheetTheme === 'night' ? 'day' : 'night';
         paintSheet($('#sheetCanvas'), ui.sheetItems);
