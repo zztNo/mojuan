@@ -637,6 +637,13 @@ body[data-theme="night"] .detail-listen { border-color: color-mix(in srgb, var(-
   flex: none; margin-left: 10px; white-space: nowrap; font-variant-numeric: tabular-nums;
   font-size: 11.5px; letter-spacing: .02em; color: color-mix(in srgb, var(--jade) 88%, var(--ink-3));
 }
+/* 标题右边那组：累计 + 「回望」入口。年报里如今也写着听书那一笔，
+   所以从听的这串数字旁边直接点进去，不必再翻回「读墨年历」那一节 */
+.ink-head { display: flex; align-items: center; gap: 10px; flex: none; max-width: 74%; }
+.ink-head .ink-total { margin-left: 0; }
+.ink-head .section-more { flex: none; white-space: nowrap; }
+/* 这一节是青竹的账，悬停也别忽然跳成朱砂 */
+.ink-head .section-more:hover { color: color-mix(in srgb, var(--jade) 92%, transparent); }
 .ink-stats { font-size: 12px; color: var(--ink-3); margin-bottom: 11px; }
 .ink-stats b {
   font-family: var(--font-serif); font-size: 14px; margin: 0 2px;
@@ -802,6 +809,17 @@ button.mc-day:focus-visible { outline: 2px solid var(--cinnabar); outline-offset
 .yr-hero b { font-family: var(--font-serif); font-size: 42px; line-height: 1.1; color: var(--cinnabar); font-weight: 600; }
 .yr-hero span { margin-left: 6px; font-size: 13px; color: var(--ink-2); }
 .yr-hero small { display: block; margin-top: 6px; font-size: 11px; color: var(--ink-3); letter-spacing: .06em; }
+/* 听书那一笔：读墨的大数字不动，听在底下另起一行青竹小字。
+   与墨斋「听墨」、书肆「接着」行同一个说法（读红听青） */
+.yr-hear {
+  margin-top: 9px; font-size: 11.5px; line-height: 1.8; color: var(--ink-3);
+  letter-spacing: .02em; font-variant-numeric: tabular-nums;
+}
+.yr-hear b { font-family: var(--font-serif); font-size: 13px; margin: 0 2px; color: color-mix(in srgb, var(--jade) 96%, transparent); }
+/* 三段各自不拆（「听过 4 天」是一句，不能把数字留在行尾）；
+   分隔点在换行处跟着后一段走——360px 上原先把「（1 小时」和「40 分）」拆到两行 */
+.yr-hear span { white-space: nowrap; }
+.yr-hear span + span::before { content: "· "; }
 .yr-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; margin: 15px 0 18px;
   background: var(--line-2); border: 1px solid var(--line-2); border-radius: 10px; overflow: hidden; }
 .yr-grid > div { background: var(--paper-2); padding: 11px 3px; text-align: center; }
@@ -814,6 +832,9 @@ button.mc-day:focus-visible { outline: 2px solid var(--cinnabar); outline-offset
 .yr-mbar.on i { background: color-mix(in srgb, var(--cinnabar) 58%, var(--paper-3)); }
 .yr-mbar.now i { background: var(--cinnabar); }
 .yr-mbar span { font-size: 9px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+/* 那个月听过：月份数字转青竹。柱子仍只画读墨（这是读墨年报），
+   但「只听没读」的那一月也得有个记号，不然柱子空着像没碰过书 */
+.yr-mbar.hear span { color: color-mix(in srgb, var(--jade) 94%, transparent); font-weight: 600; }
 .yr-rows { margin-top: 13px; }
 .yr-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
   padding: 7px 0; border-bottom: 1px dashed var(--line-2); font-size: 12.5px; }

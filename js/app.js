@@ -4308,6 +4308,9 @@ MJ.sources.register({
     const ys = new Set();
     Object.keys(state.readLog || {}).forEach((k) => { if (/^\d{4}-/.test(k)) ys.add(k.slice(0, 4)); });
     (state.readEvents || []).forEach((e) => { if (e && e.t) ys.add(String(new Date(e.t).getFullYear())); });
+    /* 只听没读的那一年也算一年：不然「去年我一页没读、但听完了三卷」在回望里
+       连一格都没有，往前翻也翻不到 */
+    Object.keys(state.listenLog || {}).forEach((k) => { if (/^\d{4}-/.test(k)) ys.add(String(k).slice(0, 4)); });
     return Array.from(ys).sort().reverse();
   }
   function yearStats(year) {
@@ -4333,6 +4336,29 @@ MJ.sources.register({
       prevT = t;
       if (run > best) best = run;
     });
+    /* 听书那一笔另算：listenLog 与 readLog 同形（每日秒数），只是账本分开。
+       一年里听了多少、听过几天、最长连听、哪个月听得最多——口径与读墨一一对应，
+       但绝不并进 sec：年报那个大数字仍是「用眼睛读的」，听在底下另起一行。 */
+    const llog = state.listenLog || {};
+    const lByMonth = new Array(12).fill(0);
+    const lDay = {};
+    let lSec = 0;
+    Object.keys(llog).forEach((k) => {
+      if (String(k).slice(0, 4) !== y) return;
+      const s = Math.max(0, Number(llog[k]) || 0);
+      if (!s) return;
+      lSec += s; lDay[k] = s;
+      const m = Number(String(k).slice(5, 7));
+      if (m >= 1 && m <= 12) lByMonth[m - 1] += s;
+    });
+    let lBest = 0, lrun = 0, lPrevT = 0;
+    Object.keys(lDay).sort().forEach((k) => {
+      const t = new Date(k + 'T00:00:00').getTime();
+      lrun = (lPrevT && Math.round((t - lPrevT) / 86400000) === 1) ? lrun + 1 : 1;
+      lPrevT = t;
+      if (lrun > lBest) lBest = lrun;
+    });
+    const lPeak = lByMonth.reduce((a, n, i) => (n > lByMonth[a] ? i : a), 0);
     const evs = (state.readEvents || []).filter((e) => e && e.t && new Date(e.t).getFullYear() === Number(y));
     const byBook = new Map(), byDay = new Map(), slots = new Array(YEAR_SLOTS.length).fill(0);
     evs.forEach((e) => {
@@ -4351,7 +4377,8 @@ MJ.sources.register({
     return {
       sec, days: keys.length, byMonth, best, evs,
       topSlot, slotPct: evs.length ? Math.round(slots[topSlot] / evs.length * 100) : 0,
-      topByBook, topByDay, slots
+      topByBook, topByDay, slots,
+      lSec, lDays: Object.keys(lDay).length, lBest, lByMonth, lPeak
     };
   }
   /* 分钟数写成「3 小时 20 分」，不足一分钟也老实说 0 分钟 */
@@ -4369,6 +4396,9 @@ MJ.sources.register({
     if (!root) { root = document.createElement('div'); root.id = 'yearReport'; document.body.appendChild(root); }
     mjExitCancel(root);
     const st = yearStats(cur);
+    /* 耳朵上的时间比眼睛多出三倍，才在抬头小字后面点一句：
+       否则「累计读墨」这个说法会让人以为这一年只读了那 7 分钟 */
+    const earYear = st.lSec >= 60 && st.lSec > st.sec * 3;
     const hh = Math.floor(st.sec / 3600), mm = Math.round((st.sec % 3600) / 60);
     const monthMax = Math.max(1, ...st.byMonth);
     const monthNow = Number(cur) === new Date().getFullYear() ? new Date().getMonth() : -1;
@@ -4377,13 +4407,21 @@ MJ.sources.register({
       <button class="icon-btn" data-action="year-step" data-val="-1" title="上一年" ${idx <= 0 ? 'disabled' : ''}>${icon('left', 'ic-sm')}</button>
       <button class="icon-btn" data-action="year-step" data-val="1" title="下一年" ${idx < 0 || idx >= years.length - 1 ? 'disabled' : ''}>${icon('right', 'ic-sm')}</button>
     </div>` : '';
-    const empty = !st.sec && !st.evs.length;
+    const empty = !st.sec && !st.evs.length && !st.lSec;
     const bars = `<div class="yr-months" role="img" aria-label="${esc(cur)} 年每月读墨时长">
       ${st.byMonth.map((s, i) => {
         const on = s > 0;
-        return `<div class="yr-mbar${on ? ' on' : ''}${i === monthNow ? ' now' : ''}" title="${i + 1} 月 · ${on ? minText(s) : '未读'}">
+        /* 那个月听过就点一笔「另听 X」：柱子仍只画读墨（这是读墨年报），
+           但一个月只听没读时，得有个地方说清「柱子空着不是没碰过书」 */
+        const l = st.lByMonth[i] || 0;
+        const tip = i + 1 + ' 月 · ' + (on ? minText(s) : '未读') + (l ? ' · 另听 ' + minText(l) : '');
+        return `<div class="yr-mbar${on ? ' on' : ''}${l ? ' hear' : ''}${i === monthNow ? ' now' : ''}" title="${esc(tip)}">
           <i style="height:${on ? Math.max(4, Math.round(s / monthMax * 100)) : 0}%"></i><span>${i + 1}</span></div>`;
       }).join('')}</div>`;
+    /* 听书那行小字：只在真听过时摆。三个月以下的零碎不必抬到年报上来 */
+    const hearLine = st.lSec >= 60
+      ? `<div class="yr-hear" title="最长连听 ${st.lBest} 天"><span>听书 <b>${esc(minText(st.lSec))}</b></span><span>听过 <b>${st.lDays}</b> 天</span><span>最多 <b>${st.lPeak + 1} 月</b>（${esc(minText(st.lByMonth[st.lPeak]))}）</span></div>`
+      : '';
     const rows = [];
     if (st.evs.length) {
       rows.push(['最常开卷', YEAR_SLOTS[st.topSlot][0] + ' · 占 ' + st.slotPct + '%']);
@@ -4399,7 +4437,7 @@ MJ.sources.register({
       ? `<div class="yr-empty">${icon('clock')}<p>${esc(cur)} 年还没有翻过一页。<br><small>读上几页，这里会自己攒出成绩。</small></p></div>
         ${years.length > 1 ? `<div class="yr-acts yr-acts-c"><button class="btn btn-sm" data-action="year-compare">${icon('clock', 'ic-sm')} 往年的账还在 · 逐年对照</button></div>` : ''}`
       : `<div class="yr-hero"><b>${hh ? hh : mm}</b><span>${hh ? '小时' + (mm ? ' ' + mm + ' 分' : '') : '分钟'}</span>
-          <small>${esc(cur)} 年累计读墨</small></div>
+          <small>${esc(cur)} 年累计读墨${earYear ? '（这一年大半的工夫在耳朵上）' : ''}</small>${hearLine}</div>
         <div class="yr-grid">
           <div><b>${st.days}</b><span>读过天数</span></div>
           <div><b>${st.best}</b><span>最长连读</span></div>
@@ -4410,7 +4448,8 @@ MJ.sources.register({
         ${rows.length ? `<div class="yr-rows">${rows.map(([k, v]) =>
           `<div class="yr-row"><i>${esc(k)}</i><span>${esc(v)}</span></div>`).join('')}</div>` : ''}
         ${books}
-        <div class="yr-foot">按本机的读墨记录统计${st.evs.length >= 480 ? '；翻章只留最近 500 条，次数会偏少' : ''}，不上传任何数据。</div>
+        <div class="yr-foot">按本机的读墨记录统计${st.evs.length >= 480 ? '；翻章只留最近 500 条，次数会偏少' : ''}${
+          st.lSec ? '；听书的时长另记一笔，不算进读墨' : ''}，不上传任何数据。</div>
         <div class="yr-acts">${years.length > 1 ? `<button class="btn btn-sm" data-action="year-compare">${icon('clock', 'ic-sm')} 逐年对照</button>` : ''}<button class="btn btn-primary btn-sm" data-action="year-card">${icon('brush', 'ic-sm')} 存成图片</button></div>`;
     root.innerHTML = `<div class="sh-backdrop" data-action="close-year-report"></div>
       <div class="sh-card yr-card" role="dialog" aria-label="${esc(cur)} 年读墨回望">
@@ -4430,7 +4469,7 @@ MJ.sources.register({
   function yearCompareRows() {
     return yearList().slice().reverse().map((y) => {
       const st = yearStats(y);
-      return { y, sec: st.sec, days: st.days, best: st.best, evs: st.evs.length, books: st.topByBook.length };
+      return { y, sec: st.sec, days: st.days, best: st.best, evs: st.evs.length, books: st.topByBook.length, lSec: st.lSec };
     });
   }
   function openYearCompare() {
@@ -4464,7 +4503,8 @@ MJ.sources.register({
         }
       }
       const w = r.sec > 0 ? Math.max(3, Math.round(r.sec / max * 100)) : 0;
-      const sub = [r.days + ' 天', '连读 ' + r.best + ' 天', r.evs + ' 次翻章', r.books + ' 卷'].join(' · ');
+      const sub = [r.days + ' 天', '连读 ' + r.best + ' 天', r.evs + ' 次翻章', r.books + ' 卷'].join(' · ')
+        + (r.lSec >= 60 ? ' · 听 ' + minText(r.lSec) : '');
       return `<button class="yc-row${r.y === cur ? ' now' : ''}" data-action="yc-year" data-val="${esc(r.y)}" title="看 ${esc(r.y)} 年的岁末回望">
         <span class="yc-row-top"><b>${esc(r.y)}</b>${cmp}<em>${r.sec ? esc(minText(r.sec)) : '未读'}</em></span>
         <span class="yc-row-bar"><i style="width:${w}%"></i></span>
@@ -4473,10 +4513,11 @@ MJ.sources.register({
     }).join('');
     const body = rows.length
       ? `<div class="yc-head"><b>${rows.length} 年 · 累计 ${esc(minText(total))}</b>
-          <small>${bestRow && bestRow.sec ? '最好的一年是 ' + esc(bestRow.y) + '（' + esc(minText(bestRow.sec)) + '）' : '这几年都还没有翻开过'}</small></div>
+          <small>${bestRow && bestRow.sec ? '最好的一年是 ' + esc(bestRow.y) + '（' + esc(minText(bestRow.sec)) + '）'
+            : (rows.some((r) => r.lSec >= 60) ? '这几年都只听没读，听的那笔附在每行末尾' : '这几年都还没有翻开过')}</small></div>
         ${bars}
         <div class="yc-list">${list}</div>
-        <div class="yc-foot">按本机的读墨记录统计，只算有记录的年份；断年不硬算同比，只标出跟上一次记账的年份。不上传任何数据。</div>`
+        <div class="yc-foot">按本机的读墨记录统计，只算有记录的年份；断年不硬算同比，只标出跟上一次记账的年份${rows.some((r) => r.lSec >= 60) ? '；听书的时长另记一笔，附在每一行末尾' : ''}。不上传任何数据。</div>`
       : `<div class="yr-empty">${icon('clock')}<p>还没有任何一年的账。<br><small>读上几页，明年今日就有得比了。</small></p></div>`;
     root.innerHTML = `<div class="sh-backdrop" data-action="close-year-compare"></div>
       <div class="sh-card yc-card" role="dialog" aria-label="逐年读墨对照">
@@ -4497,10 +4538,11 @@ MJ.sources.register({
     if (!canvas) return;
     const cur = String(year || ui.yearReport || new Date().getFullYear());
     const st = yearStats(cur);
+    const earYear = st.lSec >= 60 && st.lSec > st.sec * 3;
     const night = ui.yearCardTheme === 'night';
     const C = night
-      ? { bg: '#191716', ink: '#e9e2d4', sub: '#8c8478', line: 'rgba(233,226,212,.16)', seal: '#b8503f', bar: 'rgba(184,80,63,.46)' }
-      : { bg: '#f4ecdd', ink: '#2a2622', sub: '#8b8173', line: 'rgba(42,38,34,.14)', seal: '#a8382c', bar: 'rgba(168,56,44,.40)' };
+      ? { bg: '#191716', ink: '#e9e2d4', sub: '#8c8478', line: 'rgba(233,226,212,.16)', seal: '#b8503f', bar: 'rgba(184,80,63,.46)', jade: '#8fb39d' }
+      : { bg: '#f4ecdd', ink: '#2a2622', sub: '#8b8173', line: 'rgba(42,38,34,.14)', seal: '#a8382c', bar: 'rgba(168,56,44,.40)', jade: '#4c6b5b' };
     const serif = '"Songti SC","SimSun","Noto Serif CJK SC",serif';
     const W = YEAR_CARD_W, padX = 96;
     const innerW = W - padX * 2;
@@ -4529,7 +4571,7 @@ MJ.sources.register({
     /* 抬头小字 + 年份 */
     let y = 140;
     ctx.fillStyle = C.sub; ctx.font = '26px ' + serif;
-    ctx.fillText('墨 卷 · 读 墨 年 报', padX, y);
+    ctx.fillText('墨 卷 · 岁 末 回 望', padX, y);
     y += 116;
     ctx.fillStyle = C.seal; ctx.font = '88px ' + serif;
     ctx.fillText(cur, padX, y);
@@ -4543,7 +4585,15 @@ MJ.sources.register({
     ctx.fillStyle = C.sub; ctx.font = '30px ' + serif;
     ctx.fillText(hh ? ('小时' + (mm ? ' ' + mm + ' 分' : '')) : '分钟', padX + bw + 16, y);
     ctx.font = '24px ' + serif;
-    ctx.fillText(st.sec ? '这一年累计读墨' : '这一年还没有翻开过', padX, y + 38);
+    ctx.fillText(st.sec ? ('这一年累计读墨' + (earYear ? '（大半在耳朵上）' : ''))
+      : (st.lSec >= 60 ? '这一年没怎么读，只听' : '这一年还没有翻开过'), padX, y + 38);
+    /* 听书那一笔摆在同一条线的右端：图上只有一笔账，但纸上得说清另有一笔 */
+    if (st.lSec >= 60) {
+      ctx.textAlign = 'right';
+      ctx.fillStyle = C.jade; ctx.font = '26px ' + serif;
+      ctx.fillText('另听 ' + minText(st.lSec) + ' · 听过 ' + st.lDays + ' 天', padX + innerW, y + 38);
+      ctx.textAlign = 'left';
+    }
 
     /* 四格 */
     y += 78;
@@ -4629,7 +4679,7 @@ MJ.sources.register({
     ctx.fillStyle = C.ink; ctx.font = '36px ' + serif;
     ctx.fillText('墨卷', tx, sealY + 38);
     ctx.fillStyle = C.sub; ctx.font = '26px ' + serif;
-    ctx.fillText(cur + ' 年读墨年报', tx, sealY + 78);
+    ctx.fillText(cur + ' 年 岁末回望', tx, sealY + 78);
   }
   function openYearCard() {
     const cur = String(ui.yearReport || yearList()[0] || new Date().getFullYear());
@@ -5480,7 +5530,10 @@ MJ.sources.register({
         </div></div>` : '';
     return `<div class="section"><div class="section-head">
       <h2 class="section-title">听墨</h2>
-      <span class="ink-total">累计 ${esc(durText(total))}</span>
+      <span class="ink-head">
+        <span class="ink-total">累计 ${esc(durText(total))}</span>
+        <button class="section-more" data-action="open-year-report" title="看这一年的岁末回望（听书也算进去了）">回望 ${icon('right', 'ic-sm')}</button>
+      </span>
       </div>
       <div class="ink-card">
         ${stat.length ? `<div class="ink-stats">${stat.join('<i>·</i>')}</div>` : ''}
