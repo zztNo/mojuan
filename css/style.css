@@ -566,6 +566,8 @@ body.shelf-dragging, body.shelf-dragging .shelf-grip { cursor: grabbing; }
 .hm-top b { font-family: var(--font-serif); font-size: 15px; color: var(--cinnabar); margin: 0 2px; }
 .hm-legend { display: flex; align-items: center; gap: 3px; font-size: 10.5px; color: var(--ink-3); }
 .hm-legend span { margin: 0 2px; }
+.hm-legend .hm-key { display: inline-flex; align-items: center; gap: 2px; margin-left: 5px; }
+.hm-top b.hm-heard { color: color-mix(in srgb, var(--jade) 96%, transparent); }
 .hm-months { display: flex; gap: 3px; margin-bottom: 4px; }
 .hm-months span { flex: 1; min-width: 0; font-size: 9px; color: var(--ink-3); white-space: nowrap; overflow: visible; }
 .hm-grid { display: flex; gap: 3px; align-items: flex-start; }
@@ -580,6 +582,17 @@ body.shelf-dragging, body.shelf-dragging .shelf-grip { cursor: grabbing; }
 .hm-cell.lv2 { background: color-mix(in srgb, var(--cinnabar) 50%, var(--paper-3)); }
 .hm-cell.lv3 { background: color-mix(in srgb, var(--cinnabar) 74%, transparent); }
 .hm-cell.lv4 { background: var(--cinnabar); }
+/* 只听没读的日子整格转青竹：不给它一块空白，也不把它染成"读了一点"的浅朱砂 */
+.hm-cell.heard.lv1 { background: color-mix(in srgb, var(--jade) 24%, var(--paper-3)); }
+.hm-cell.heard.lv2 { background: color-mix(in srgb, var(--jade) 46%, var(--paper-3)); }
+.hm-cell.heard.lv3 { background: color-mix(in srgb, var(--jade) 72%, transparent); }
+.hm-cell.heard.lv4 { background: var(--jade); }
+/* 又读又听：朱砂底 + 一条青竹底边，一眼看出这天两样都动了 */
+.hm-cell.both { position: relative; }
+.hm-cell.both::after {
+  content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px;
+  border-radius: 0 0 2.5px 2.5px; background: color-mix(in srgb, var(--jade) 90%, transparent);
+}
 .hm-cell.future { background: none; box-shadow: inset 0 0 0 1px var(--line-2); }
 .hm-cell.today { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 45%, transparent); }
 .hm-cell.future.today { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 45%, transparent); }
@@ -652,6 +665,17 @@ button.hm-cell:focus-visible { outline: 2px solid var(--cinnabar); outline-offse
 .mc-day.lv2 { background: color-mix(in srgb, var(--cinnabar) 42%, var(--paper-3)); }
 .mc-day.lv3 { background: color-mix(in srgb, var(--cinnabar) 68%, transparent); }
 .mc-day.lv4 { background: var(--cinnabar); }
+/* 月历里同样两件事：只听的日子整格青竹，又读又听的朱砂底压一条青边 */
+.mc-day.heard.lv1 { background: color-mix(in srgb, var(--jade) 20%, var(--paper-3)); }
+.mc-day.heard.lv2 { background: color-mix(in srgb, var(--jade) 40%, var(--paper-3)); }
+.mc-day.heard.lv3 { background: color-mix(in srgb, var(--jade) 64%, transparent); }
+.mc-day.heard.lv4 { background: var(--jade); }
+.mc-day.heard.lv3, .mc-day.heard.lv4 { color: #f4f8f3; }
+.mc-day.heard.lv3 span, .mc-day.heard.lv4 span { color: rgba(244, 248, 243, .82); }
+.mc-day.both::after {
+  content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 3px;
+  border-radius: 0 0 7px 7px; background: color-mix(in srgb, var(--jade) 88%, transparent);
+}
 /* 深底反白：日间主题的朱砂够深，白字读得清；夜墨主题的朱砂偏亮，改用深墨字 */
 .mc-day.lv3, .mc-day.lv4 { color: #fdf8ef; }
 .mc-day.lv3 span, .mc-day.lv4 span { color: rgba(253, 248, 239, .82); }
@@ -663,6 +687,9 @@ body[data-theme="night"] .mc-day.lv1 span, body[data-theme="night"] .mc-day.lv2 
 body[data-theme="night"] .mc-day.lv3 span { color: color-mix(in srgb, var(--ink) 70%, transparent); }
 body[data-theme="night"] .mc-day.lv4 { color: #1a1614; }
 body[data-theme="night"] .mc-day.lv4 span { color: rgba(26, 22, 20, .72); }
+/* 夜墨的青竹比日间亮，深两档是亮底，字要转深墨 */
+body[data-theme="night"] .mc-day.heard.lv3, body[data-theme="night"] .mc-day.heard.lv4 { color: #16201b; }
+body[data-theme="night"] .mc-day.heard.lv3 span, body[data-theme="night"] .mc-day.heard.lv4 span { color: rgba(22, 32, 27, .72); }
 button.mc-day { cursor: pointer; transition: transform .14s ease, box-shadow .14s ease; }
 button.mc-day:hover { transform: translateY(-1px); box-shadow: 0 3px 10px rgba(40, 30, 20, .16); }
 button.mc-day:focus-visible { outline: 2px solid var(--cinnabar); outline-offset: 1px; }
@@ -673,6 +700,7 @@ button.mc-day:focus-visible { outline: 2px solid var(--cinnabar); outline-offset
 .dd-card { width: min(460px, calc(100vw - 32px)); }
 .dd-sum { padding: 12px 0 4px; font-size: 12px; color: var(--ink-3); }
 .dd-sum b { font-family: var(--font-serif); font-size: 15px; color: var(--cinnabar); margin: 0 2px; }
+.dd-heard { font-style: normal; margin-left: 6px; font-size: 11.5px; color: color-mix(in srgb, var(--jade) 92%, transparent); }
 .dd-empty { padding: 22px 0 26px; font-size: 12.5px; color: var(--ink-3); text-align: center; }
 .dd-empty b { color: var(--ink); }
 .dd-book { margin-top: 14px; }

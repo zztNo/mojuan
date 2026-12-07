@@ -104,7 +104,7 @@ const seed = () => {
     heat: !!document.querySelector('.read-log.heat'),
     titles: [...document.querySelectorAll('.section-title')].map((t) => t.textContent.trim())
   }));
-  ok('H9 没有读墨记录时不渲染这张卡片（「读墨记」仍留空态提示）',
+  ok('H9 读与听都没有记录时不渲染这张卡片（「读墨记」仍留空态提示）',
     empty.heat === false && !empty.titles.includes('读墨年历') && empty.titles.includes('读墨记'),
     JSON.stringify(empty.titles));
   ok('H10 空数据页无脚本错误', errs2.length === 0, errs2.join(' | '));

@@ -3841,10 +3841,13 @@ MJ.sources.register({
   }
 
   /* 读墨年历：最近半年的每日时长热力图 + 按卷排行。
-     数据只有 readLog（每日秒数）与 readEvents（翻章事件），不额外记录任何东西。 */
+     数据来自 readLog（每日读的秒数）、listenLog（每日听的秒数）与 readEvents（翻章事件）。
+     戴耳机的人不会有 readLog：只听的日子若照旧画成空白，一整年看过去像统计坏了，
+     所以色阶按「读 + 听」的总时长分档，色相说这天是读的还是听的。 */
   function readHeatmapHtml() {
     const log = state.readLog || {};
-    if (!Object.keys(log).length) return '';
+    const hlog = state.listenLog || {};
+    if (!Object.keys(log).length && !Object.keys(hlog).length) return '';
     const dayMs = 86400000;
     const now = new Date();
     const endDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -3852,17 +3855,26 @@ MJ.sources.register({
     /* 最后一列是本周：从本周日往前推 WEEKS-1 周，凑成完整的 7 行 */
     const start = new Date(endDay.getTime() - (endDay.getDay() + (WEEKS - 1) * 7) * dayMs);
     const cols = [];
-    let accSec = 0, readDays = 0;
+    let accSec = 0, readDays = 0, heardSec = 0, heardDays = 0, mixDays = 0;
     for (let w = 0; w < WEEKS; w++) {
       const cells = [];
       for (let d = 0; d < 7; d++) {
         const cur = new Date(start.getTime() + (w * 7 + d) * dayMs);
         const key = ymd(cur);
-        const min = Math.round((log[key] || 0) / 60);
-        if (log[key]) { accSec += log[key]; readDays += 1; }
+        const rSec = Math.max(0, Number(log[key]) || 0);
+        const hSec = Math.max(0, Number(hlog[key]) || 0);
+        const rMin = Math.round(rSec / 60), hMin = Math.round(hSec / 60);
+        /* 深浅按总时长分档：同一张图上两天的深浅要能横着比，就不能一天一种尺子 */
+        const min = rMin + hMin;
+        if (rSec) { accSec += rSec; readDays += 1; }
+        if (hSec) { heardSec += hSec; heardDays += 1; }
+        if (rSec && hSec) mixDays += 1;
         const future = cur > endDay;
         const lv = future ? -1 : (min <= 0 ? 0 : (min < 15 ? 1 : (min < 40 ? 2 : (min < 90 ? 3 : 4))));
-        cells.push({ key, min, lv, future, today: key === today() });
+        cells.push({
+          key, min, rMin, hMin, lv, future, today: key === today(),
+          heardOnly: !rSec && hSec > 0, both: rSec > 0 && hSec > 0
+        });
       }
       cols.push(cells);
     }
@@ -3875,8 +3887,14 @@ MJ.sources.register({
       prev = k;
       if (run > best) best = run;
     });
-    const hh = Math.floor(accSec / 3600), mm = Math.round((accSec % 3600) / 60);
-    const totalTxt = hh ? hh + ' 小时 ' + mm + ' 分' : mm + ' 分钟';
+    /* 顶部这行按「有哪样说哪样」拼：只听没读的人不该读到一个「近半年读 0 分钟」 */
+    const tops = [];
+    if (readDays) tops.push('近半年读 <b>' + fmtDur(accSec) + '</b>');
+    if (heardDays) tops.push((readDays ? '另听' : '近半年听') + ' <b class="hm-heard">' + fmtDur(heardSec) + '</b>');
+    if (readDays) tops.push('读过 <b>' + readDays + '</b> 天');
+    if (heardDays) tops.push('听过 <b class="hm-heard">' + heardDays + '</b> 天');
+    if (readDays) tops.push('最长连读 <b>' + best + '</b> 天');
+    const topLine = tops.join(' · ');
     /* 按卷排行：拿翻章事件数当「读得多」的粗略指标，够了，也不额外记账 */
     const byBook = new Map();
     const evDays = new Set();
@@ -3894,20 +3912,26 @@ MJ.sources.register({
     return `<div class="section">${sectionHead('读墨年历', '回望', 'open-year-report')}
       <div class="read-log heat">
         <div class="hm-top">
-          <div>近半年累计 <b>${totalTxt}</b> · 读过 <b>${readDays}</b> 天 · 最长连读 <b>${best}</b> 天</div>
-          <div class="hm-legend"><span>少</span>${[0, 1, 2, 3, 4].map((l) => `<i class="hm-cell lv${l}"></i>`).join('')}<span>多</span></div>
+          <div>${topLine}</div>
+          <div class="hm-legend"><span>少</span>${[0, 1, 2, 3, 4].map((l) =>
+            `<i class="hm-cell${readDays ? '' : ' heard'} lv${l}"></i>`).join('')}<span>多</span>${
+            heardDays && readDays ? '<span class="hm-key"><i class="hm-cell heard lv2"></i>听</span>' : ''}${
+            mixDays ? '<span class="hm-key"><i class="hm-cell lv3 both"></i>读+听</span>' : ''}</div>
         </div>
         <div class="hm-months" aria-hidden="true">${cols.map((cells, i) => {
           const m = Number(cells[0].key.slice(5, 7));
           const prev = i ? Number(cols[i - 1][0].key.slice(5, 7)) : -1;
           return `<span>${m !== prev ? m + '月' : ''}</span>`;
         }).join('')}</div>
-        <div class="hm-grid" aria-label="近半年每日读墨时长热力图">
+        <div class="hm-grid" aria-label="近半年每日读墨与听书时长热力图">
           ${cols.map((cells) => `<div class="hm-col">${cells.map((c) => {
             /* 有记录的日子可以点开看当天翻了哪几章；空白日与未来日只是装饰 */
             const on = !c.future && (c.min > 0 || evDays.has(c.key));
-            const cls = `hm-cell lv${c.lv < 0 ? 0 : c.lv}${c.future ? ' future' : ''}${c.today ? ' today' : ''}${on ? ' on' : ''}`;
-            const tip = c.key + (c.future ? '' : ' · ' + (c.min ? c.min + ' 分钟' : '未读')) + (on ? ' · 点击看细节' : '');
+            const cls = `hm-cell lv${c.lv < 0 ? 0 : c.lv}${c.heardOnly ? ' heard' : ''}${c.both ? ' both' : ''}`
+              + `${c.future ? ' future' : ''}${c.today ? ' today' : ''}${on ? ' on' : ''}`;
+            const bits = [c.rMin ? '读 ' + c.rMin + ' 分钟' : '', c.hMin ? '听 ' + c.hMin + ' 分钟' : ''].filter(Boolean);
+            const tip = c.key + (c.future ? '' : ' · ' + (bits.length ? bits.join(' · ') : '未读也没听'))
+              + (on ? ' · 点击看细节' : '');
             return on
               ? `<button class="${cls}" data-action="hm-day" data-val="${c.key}" title="${tip}" aria-label="${tip}"></button>`
               : `<i class="${cls}" title="${tip}"></i>`;
@@ -3933,6 +3957,8 @@ MJ.sources.register({
   function calMonthRange() {
     const set = new Set();
     Object.keys(state.readLog || {}).forEach((k) => { if (/^\d{4}-\d{2}/.test(k)) set.add(k.slice(0, 7)); });
+    /* 只听不读的月份也得能翻到：否则月历的第一页就是「没读过」的月份，往前一页全灰 */
+    Object.keys(state.listenLog || {}).forEach((k) => { if (/^\d{4}-\d{2}/.test(k)) set.add(k.slice(0, 7)); });
     (state.readEvents || []).forEach((e) => { if (e && e.t) set.add(ymOf(new Date(e.t))); });
     const cur = ymOf(new Date());
     set.add(cur);
@@ -3946,12 +3972,15 @@ MJ.sources.register({
   }
   function monthStats(ym) {
     const log = state.readLog || {};
+    const hlog = state.listenLog || {};
     const y = Number(ym.slice(0, 4)), m = Number(ym.slice(5, 7));
     const days = new Date(y, m, 0).getDate();
-    let sec = 0, readDays = 0, best = 0, run = 0, prevT = 0;
+    let sec = 0, readDays = 0, hSec = 0, hDays = 0, best = 0, run = 0, prevT = 0;
     for (let d = 1; d <= days; d += 1) {
       const k = ym + '-' + String(d).padStart(2, '0');
       const s = Math.max(0, Number(log[k]) || 0);
+      const hs = Math.max(0, Number(hlog[k]) || 0);
+      if (hs) { hSec += hs; hDays += 1; }
       if (!s) { run = 0; prevT = 0; continue; }
       sec += s; readDays += 1;
       const t = new Date(k + 'T00:00:00').getTime();
@@ -3959,7 +3988,7 @@ MJ.sources.register({
       prevT = t;
       if (run > best) best = run;
     }
-    return { sec, readDays, best, days };
+    return { sec, readDays, best, days, hSec, hDays };
   }
   function fmtDur(sec) {
     const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
@@ -3981,6 +4010,7 @@ MJ.sources.register({
     const y = Number(ym.slice(0, 4)), m = Number(ym.slice(5, 7));
     const range = calMonthRange();
     const log = state.readLog || {};
+    const hlog = state.listenLog || {};
     const evDays = new Set();
     (state.readEvents || []).forEach((e) => { if (e && e.t) evDays.add(ymd(new Date(e.t))); });
     const days = new Date(y, m, 0).getDate();
@@ -3990,21 +4020,32 @@ MJ.sources.register({
     for (let i = 0; i < lead; i += 1) cells.push('<i class="mc-day blank" aria-hidden="true"></i>');
     for (let d = 1; d <= days; d += 1) {
       const key = ym + '-' + String(d).padStart(2, '0');
-      const min = Math.round((log[key] || 0) / 60);
+      const rSec = Math.max(0, Number(log[key]) || 0);
+      const hSec = Math.max(0, Number(hlog[key]) || 0);
+      const rMin = Math.round(rSec / 60), hMin = Math.round(hSec / 60);
+      const min = rMin + hMin;
       const on = !(key > tkey) && (min > 0 || evDays.has(key));
       const lv = !on ? 0 : (min < 15 ? 1 : (min < 40 ? 2 : (min < 90 ? 3 : 4)));
-      const cls = 'mc-day lv' + lv + (key === tkey ? ' today' : '') + (key > tkey ? ' future' : '');
-      const label = m + ' 月 ' + d + ' 日 · ' + (min ? min + ' 分钟' : (key > tkey ? '还没到' : '未读'))
+      /* 又读又听的格子：朱砂底 + 一条青竹底边；只听的日子整格转青竹 */
+      const kind = (rSec && hSec) ? ' both' : (!rSec && hSec ? ' heard' : '');
+      const cls = 'mc-day lv' + lv + kind + (key === tkey ? ' today' : '') + (key > tkey ? ' future' : '');
+      const bits = [rMin ? '读 ' + rMin + ' 分钟' : '', hMin ? '听 ' + hMin + ' 分钟' : ''].filter(Boolean);
+      const label = m + ' 月 ' + d + ' 日 · ' + (bits.length ? bits.join(' · ') : (key > tkey ? '还没到' : '未读也没听'))
         + (on ? ' · 点击看细节' : '');
-      const inner = '<i>' + d + '</i><span>' + (min ? min + ' 分' : '') + '</span>';
+      const span = rSec ? rMin + ' 分' : (hSec ? '听' + hMin : '');
+      const inner = '<i>' + d + '</i><span>' + span + '</span>';
       cells.push(on
         ? '<button type="button" class="' + cls + '" data-action="hm-day" data-val="' + key + '" title="' + label + '" aria-label="' + label + '">' + inner + '</button>'
         : '<div class="' + cls + '" title="' + label + '">' + inner + '</div>');
     }
     const st = monthStats(ym);
     const sum = st.readDays
-      ? '本月读过 <b>' + st.readDays + '</b> 天 · 共 <b>' + esc(fmtDur(st.sec)) + '</b> · 最长连读 <b>' + st.best + '</b> 天'
-      : (ym === range.last ? '这个月还没有读墨记录' : '这个月一页没翻');
+      ? '本月读过 <b>' + st.readDays + '</b> 天 · 共 <b>' + esc(fmtDur(st.sec)) + '</b>'
+        + (st.hDays ? ' · 另听 <b>' + esc(fmtDur(st.hSec)) + '</b>（' + st.hDays + ' 天）' : '')
+        + ' · 最长连读 <b>' + st.best + '</b> 天'
+      : (st.hDays
+        ? '本月没读，另听 <b>' + esc(fmtDur(st.hSec)) + '</b> · 听过 <b>' + st.hDays + '</b> 天'
+        : (ym === range.last ? '这个月还没有读墨记录' : '这个月一页没翻'));
     const canPrev = ym > range.first, canNext = ym < range.last;
     root.innerHTML = `<div class="sh-backdrop" data-action="close-month-cal"></div>
       <div class="sh-card mc-card" role="dialog" aria-label="读墨月历">
@@ -4020,7 +4061,7 @@ MJ.sources.register({
           <div class="mc-sum">${sum}</div>
           <div class="mc-week" aria-hidden="true">${'日一二三四五六'.split('').map((w) => `<span>${w}</span>`).join('')}</div>
           <div class="mc-grid">${cells.join('')}</div>
-          <div class="mc-hint">${st.readDays ? '点有记录的日子，看那天翻过的章节' : (ym === range.last ? '读一会儿再回来看' : '')}</div>
+          <div class="mc-hint">${(st.readDays || st.hDays) ? '点有记录的日子，看那天翻过的章节' : (ym === range.last ? '读一会儿再回来看' : '')}</div>
         </div>
       </div>`;
   }
@@ -4083,7 +4124,9 @@ MJ.sources.register({
        不靠后插入就会被压住，点出明细却看不见 */
     document.body.appendChild(root);
     mjExitCancel(root);
-    const min = Math.round(((state.readLog || {})[day] || 0) / 60);
+    const rMin = Math.round(((state.readLog || {})[day] || 0) / 60);
+    const hMin = Math.round(((state.listenLog || {})[day] || 0) / 60);
+    const min = rMin + hMin;
     const evs = (state.readEvents || []).filter((e) => e && e.t && ymd(new Date(e.t)) === day);
     const byBook = new Map();
     evs.forEach((e) => {
@@ -4099,7 +4142,7 @@ MJ.sources.register({
     const dayWk = '日一二三四五六'[new Date(day + 'T00:00:00').getDay()];
     let body;
     if (!byBook.size) {
-      body = `<div class="dd-empty">这天只记了 <b>${min || 0}</b> 分钟的读墨时长，没有留下翻章记录。</div>`;
+      body = `<div class="dd-empty">这天记了 <b>${min || 0}</b> 分钟${hMin ? (rMin ? `（读 ${rMin} · 听 ${hMin}）` : '（都是听的）') : ''}，没有留下翻章记录。</div>`;
     } else {
       body = Array.from(byBook.entries()).map(([id, chs]) => {
         const b = getBook(id);
@@ -4127,7 +4170,7 @@ MJ.sources.register({
         <div class="sh-head"><b>${dayTxt} · 周${dayWk}</b>
           <button class="icon-btn" data-action="close-day-detail" title="关闭">${icon('close', 'ic-sm')}</button></div>
         <div class="sh-body">
-          <div class="dd-sum"><b>${min || 0}</b> 分钟${evs.length ? ` · 翻了 <b>${evs.length}</b> 次章` : ''}</div>
+          <div class="dd-sum"><b>${min || 0}</b> 分钟${hMin ? `<i class="dd-heard">${rMin ? '读 ' + rMin + ' · 听 ' + hMin : '都是听的'}</i>` : ''}${evs.length ? ` · 翻了 <b>${evs.length}</b> 次章` : ''}</div>
           ${body}
         </div>
       </div>`;
