@@ -1239,7 +1239,12 @@ body[data-theme="night"] .lp-sent {
    反色用 invert + 补一次色相，明暗翻过来而红还是红——只适合白底黑线的扫描卷；
    彩色插画压暗即可。 */
 #reader[data-imgpaper="dim"] img { filter: brightness(.5) contrast(1.04) saturate(.9); }
-#reader[data-imgpaper="invert"] img { filter: invert(1) hue-rotate(180deg) brightness(.86); }
+/* 反色默认只给扫描类图片（data-scan="1"）：彩页翻成负片是毁图，不是护眼。
+   关掉「只反扫描图」时退回所有图一视同仁（data-scanonly="0"）。
+   滤镜带过渡：判定是图片 load 之后才做的，不加过渡会先原样一闪再翻黑 */
+#reader img { transition: filter .22s ease; }
+#reader[data-imgpaper="invert"] img[data-scan="1"],
+#reader[data-imgpaper="invert"][data-scanonly="0"] img { filter: invert(1) hue-rotate(180deg) brightness(.86); }
 /* 书源检测结果：绿勾 / 朱砂叉，单独一行，别跟「现有 N 卷」挤在一起换行 */
 .src-health { display: block; margin-top: 3px; font-weight: 600; }
 .src-health.ok { color: #2f7d4f; }

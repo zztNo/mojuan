@@ -643,7 +643,7 @@
     shelf: [],
     progress: {},
     lastRead: '',
-    settings: { theme: 'day', fs: 19, lh: 2, paraGap: 1.1, indent: true, paper: 'xuan', lastDayPaper: 'xuan', font: 'song', chapterFont: '', underlineWidth: 1, cleanRules: [], s2t: false, pageMode: 'flip', flipAnim: 'realistic', columns: 'auto', rate: 1, rateByBook: {}, ratePerBook: false, fsByBook: {}, fsPerBook: false, voiceURI: '', voice2URI: '', listenFollow: true, imagePaper: 'auto', comicPages: 'auto', comicRTL: false, comicSpread: true },
+    settings: { theme: 'day', fs: 19, lh: 2, paraGap: 1.1, indent: true, paper: 'xuan', lastDayPaper: 'xuan', font: 'song', chapterFont: '', underlineWidth: 1, cleanRules: [], s2t: false, pageMode: 'flip', flipAnim: 'realistic', columns: 'auto', rate: 1, rateByBook: {}, ratePerBook: false, fsByBook: {}, fsPerBook: false, voiceURI: '', voice2URI: '', listenFollow: true, imagePaper: 'auto', imgScanOnly: true, comicPages: 'auto', comicRTL: false, comicSpread: true },
     /* 只记真实开卷记录：hist 存最近 30 天的开卷日期，streak 为连续天数。
      * 旧版这里有 coins（墨币），没有消耗场景，已去掉。 */
     checkin: { last: '', days: 0, streak: 0, hist: [] },
@@ -772,6 +772,8 @@
           s.fsPerBook = !!src.fsPerBook;
           /* 图版只认这四档，别让旧备份里一个没见过的值把图片画成一片黑 */
           s.imagePaper = ['auto', 'off', 'dim', 'invert'].indexOf(src.imagePaper) >= 0 ? src.imagePaper : 'auto';
+          /* 旧备份没有这个键：按「开」走，反色不会把彩页翻成负片 */
+          s.imgScanOnly = src.imgScanOnly !== false;
           /* 漫画版式：三档白名单；右起与跨页独占只有「明确关掉」才算关，
              旧备份里没有这两个键，按默认开着走 */
           s.comicPages = ['auto', 'one', 'two'].indexOf(src.comicPages) >= 0 ? src.comicPages : 'auto';
@@ -4947,6 +4949,10 @@ MJ.sources.register({
     paper.style.setProperty('--para-gap', (Number(state.settings.paraGap) || 1.1) + 'em');
     paper.style.setProperty('--indent', state.settings.indent === false ? '0' : '2em');
     r.dataset.paper = state.settings.paper;
+    /* 图版也在这里落一次：翻页/换章重画后 DOM 是全新的，
+       模板里没写这两个属性的话反色会一声不响地消失 */
+    r.dataset.imgpaper = imagePaperMode();
+    r.dataset.scanonly = state.settings.imgScanOnly === false ? '0' : '1';
   }
   /* A6 按段落：滚动布局上一次显示 3 段，用 class 控制显隐（不用 hidden，
      免得和高亮刷新按 data-pi 查找打架）。不改变已有滚动 / 翻页模式。 */
@@ -5194,6 +5200,7 @@ MJ.sources.register({
     const ch = Number(readerRoot.dataset.currentCh) || 1;
     $$('.comic-page img').forEach((im) => {
       const note = () => {
+        noteImgScan(im);
         const n = Number(im.dataset.n) || ch;
         if (!im.naturalWidth || !im.naturalHeight) return;
         comicAspect.set(id + '|' + n, im.naturalWidth / im.naturalHeight);
@@ -9108,8 +9115,12 @@ MJ.sources.register({
         <div class="rs-hint">横着摊开的扉页、彩页不再被挤进半屏，整屏看完再翻下一张。</div>
         <div class="rs-row"><label>图版</label><div class="rs-pills">${[['auto', '随纸张'], ['off', '原样'], ['dim', '压暗'], ['invert', '反色']].map(([k, l]) =>
           `<button class="rs-pill ${(state.settings.imagePaper || 'auto') === k ? 'active' : ''}" data-action="set-imgpaper" data-val="${k}">${l}</button>`).join('')}</div></div>
+        <div class="rs-row"><label>范围</label><div class="rs-pills">
+          <button class="rs-pill ${state.settings.imgScanOnly !== false ? 'active' : ''}" data-action="set-scanonly" data-val="1">只反扫描图</button>
+          <button class="rs-pill ${state.settings.imgScanOnly === false ? 'active' : ''}" data-action="set-scanonly" data-val="0">全部反色</button>
+        </div></div>
         <div class="rs-hint" id="imgPaperHint">${imagePaperMode() === 'invert'
-          ? '反色：白底黑线的扫描卷翻成黑底白线，夜里不刺眼；彩页会变成负片，读完记得切回来。'
+          ? '反色：白底黑线的扫描页翻成黑底白字，夜里不刺眼。选「只反扫描图」时彩页保持原样——反了就是负片。'
           : '夜墨下白底的扫描图会亮一屏。「随纸张」在夜墨时压暗；黑白扫描漫用「反色」更彻底。'}</div>
         <div class="rs-row"><label>纸张</label><div class="rs-pills">${paperList2.map(([k, c]) =>
           `<button class="rs-pill ${state.settings.paper === k ? 'active' : ''}" data-action="set-paper" data-val="${k}"><span class="paper-dot" style="background:${c};vertical-align:middle;margin-right:6px"></span>${({ xuan: '宣纸', bamboo: '青竹', sheep: '羊皮', night: '夜墨' })[k]}</button>`).join('')}</div></div>
@@ -9140,8 +9151,12 @@ MJ.sources.register({
           `<button class="rs-pill ${state.settings.paper === k ? 'active' : ''}" data-action="set-paper" data-val="${k}"><span class="paper-dot" style="background:${c};vertical-align:middle;margin-right:6px"></span>${({ xuan: '宣纸', bamboo: '青竹', sheep: '羊皮', night: '夜墨' })[k]}</button>`).join('')}</div></div>
         <div class="rs-row"><label>图版</label><div class="rs-pills">${[['auto', '随纸张'], ['off', '原样'], ['dim', '压暗'], ['invert', '反色']].map(([k, l]) =>
           `<button class="rs-pill ${(state.settings.imagePaper || 'auto') === k ? 'active' : ''}" data-action="set-imgpaper" data-val="${k}">${l}</button>`).join('')}</div></div>
+        <div class="rs-row"><label>范围</label><div class="rs-pills">
+          <button class="rs-pill ${state.settings.imgScanOnly !== false ? 'active' : ''}" data-action="set-scanonly" data-val="1">只反扫描图</button>
+          <button class="rs-pill ${state.settings.imgScanOnly === false ? 'active' : ''}" data-action="set-scanonly" data-val="0">全部反色</button>
+        </div></div>
         <div class="rs-hint" id="imgPaperHint">${imagePaperMode() === 'invert'
-          ? '反色：白底黑线的扫描卷翻成黑底白字，夜里不刺眼；彩色插画会变成负片，读完记得切回来。'
+          ? '反色：白底黑线的扫描页翻成黑底白字，夜里不刺眼。选「只反扫描图」时彩页保持原样——反了就是负片。'
           : '夜墨下白底的扫描图会亮一屏。「随纸张」在夜墨时压暗、日光里保持原样；扫描版黑白漫画用「反色」更彻底。'}</div>
         <div class="rs-row"><label>读墨</label><div class="rs-pills">
           <button class="rs-pill ${state.settings.pageMode === 'flip' ? 'active' : ''}" data-action="set-pagemode" data-val="flip">左右翻页</button>
@@ -9776,7 +9791,73 @@ MJ.sources.register({
      DOM，内联样式跟着旧节点一起没了，而选择器一直有效 */
   function applyImagePaper() {
     const r = $('#reader');
-    if (r) r.dataset.imgpaper = imagePaperMode();
+    if (!r) return;
+    r.dataset.imgpaper = imagePaperMode();
+    r.dataset.scanonly = state.settings.imgScanOnly === false ? '0' : '1';
+  }
+
+  /* 判一张图是不是「扫描类」：纸底米黄、线条灰黑的，色度很低；
+     彩页随便一处都带饱和。用「有彩像素占比」而不是平均色度——整张发黄的白纸
+     平均色度也不低，会让黑白页被误判成彩页。 */
+  const SCAN_SAT = 26;        /* 通道差超过这个才算「有彩」 */
+  const SCAN_RATIO = 0.06;    /* 有彩像素超过 6% 就是彩页 */
+  const imgScanCache = new Map();
+  function imgScanKey(src) {
+    if (!src) return '';
+    /* dataURL 动辄几 MB，直接当键会把整张图留在内存里 */
+    return src.length + '|' + src.slice(0, 72) + '|' + src.slice(-72);
+  }
+  function noteImgScan(img) {
+    if (!img || img.dataset.scan) return;
+    const src = img.currentSrc || img.src || '';
+    const key = imgScanKey(src);
+    if (imgScanCache.has(key)) { img.dataset.scan = imgScanCache.get(key) ? '1' : '0'; return; }
+    if (!img.naturalWidth || !img.naturalHeight) return;
+    let scan = true;
+    try {
+      const N = 28;
+      const cv = document.createElement('canvas');
+      cv.width = N; cv.height = N;
+      const g = cv.getContext('2d', { willReadFrequently: true });
+      g.drawImage(img, 0, 0, N, N);
+      const d = g.getImageData(0, 0, N, N).data;
+      let colored = 0, seen = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3] < 40) continue;
+        seen++;
+        const mx = Math.max(d[i], d[i + 1], d[i + 2]);
+        const mn = Math.min(d[i], d[i + 1], d[i + 2]);
+        if (mx - mn >= SCAN_SAT) colored++;
+      }
+      scan = !seen || colored / seen < SCAN_RATIO;
+    } catch (e) {
+      /* 跨域图会污染画布读不出来：当彩页处理，宁可压暗也别反成负片 */
+      scan = false;
+    }
+    imgScanCache.set(key, scan);
+    if (imgScanCache.size > 300) imgScanCache.delete(imgScanCache.keys().next().value);
+    img.dataset.scan = scan ? '1' : '0';
+  }
+
+  /* 正文图是每次翻页重建的：挂在节点上监听会随节点一起消失，
+     所以监听器只装一次、装在一直存在的 #readerRoot 上。
+     load 用捕获阶段——img 的 load 不冒泡，但捕获阶段能拦到 */
+  let scanWatched = false;
+  function watchScanImages() {
+    if (scanWatched || !readerRoot) return;
+    scanWatched = true;
+    readerRoot.addEventListener('load', (e) => {
+      const t = e.target;
+      if (t && t.tagName === 'IMG') noteImgScan(t);
+    }, true);
+    const pick = (n) => {
+      if (!n || n.nodeType !== 1) return;
+      if (n.tagName === 'IMG') noteImgScan(n);
+      else if (n.querySelectorAll) n.querySelectorAll('img').forEach(noteImgScan);
+    };
+    new MutationObserver((list) => {
+      list.forEach((m) => { if (m.addedNodes) m.addedNodes.forEach(pick); });
+    }).observe(readerRoot, { childList: true, subtree: true });
   }
 
   /* ---------- 事件 ---------- */
@@ -10540,9 +10621,18 @@ MJ.sources.register({
         const hint = $('#imgPaperHint');
         if (hint) {
           hint.textContent = imagePaperMode() === 'invert'
-            ? '反色：白底黑线的扫描卷翻成黑底白字，夜里不刺眼；彩色插画会变成负片，读完记得切回来。'
+            ? '反色：白底黑线的扫描页翻成黑底白字，夜里不刺眼。选「只反扫描图」时彩页保持原样——反了就是负片。'
             : '夜墨下白底的扫描图会亮一屏。「随纸张」在夜墨时压暗、日光里保持原样；扫描版黑白漫画用「反色」更彻底。';
         }
+        break;
+      }
+      case 'set-scanonly': {
+        state.settings.imgScanOnly = val !== '0';
+        save(); applyImagePaper();
+        $$('#readerPanel .rs-pill').forEach((p) => {
+          if (p.dataset.action === 'set-scanonly') p.classList.toggle('active', (p.dataset.val === '1') === state.settings.imgScanOnly);
+        });
+        toast(state.settings.imgScanOnly ? '反色只管扫描页，彩页保持原样' : '所有图一律反色，彩页会成负片');
         break;
       }
       case 'set-columns': {
@@ -11823,6 +11913,7 @@ MJ.sources.register({
     });
     document.body.appendChild(el);
   }
+  watchScanImages();
   if ('serviceWorker' in navigator) {
     /* 首次安装也会触发 controllerchange（页面从「没有 SW」变成「有」），
        那种情况不该提示「新版本」——只有原本就有 SW 才算换版。 */
