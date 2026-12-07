@@ -2538,6 +2538,12 @@ MJ.sources.register({
     const badge = opts.badge ? `<div class="cover-badge ${opts.ghost ? 'ghost' : ''}">${opts.badge}</div>` : '';
     const bp = bookPct(b);
     const prog = bp > 0 ? `<div class="book-progress">已读 ${Math.max(1, Math.round(bp * 100))}% · 第${pr.ch}章</div>` : '';
+    /* 这一卷搭进去多少听时：按卷的账（listenBooks）原先只写在「听」印的 title 里
+       （得悬停才看得见）和各卷详情页。卡片上直接摆一行青竹小字，扫一眼书架就分得出
+       「坐下来听完的」和「听两句就走的」。只看账、不依赖 listenPos——听位清了账还在；
+       不到一分钟不摆，与卷详情页、听墨排行同一条线。 */
+    const hear = listenSpanText(b.id);
+    const hearLine = hear ? `<div class="book-hear">听过 ${esc(hear)}</div>` : '';
     /* 藏卷卡角标：未读章节数，红=在读、灰=未开始（对应阅读的红/灰小数字） */
     const total = Math.max(1, chapterList(b).length);
     const unread = Math.max(0, total - (pr ? Math.max(1, Number(pr.ch) || 1) : 1));
@@ -2553,7 +2559,7 @@ MJ.sources.register({
     const lch = lpos ? Math.max(1, Math.round(Number(lpos.ch) || 1)) : 0;
     /* 印上说「听到第几章」，也说「这一卷搭进去多久」：
        只报章号时，听了一小时与听了十分钟的卷看起来一模一样 */
-    const lspan = lpos ? listenSpanText(b.id) : '';
+    const lspan = hear;
     const listenStamp = lpos
       ? `<button type="button" class="listen-stamp" data-action="shelf-listen" data-id="${b.id}" data-val="${lch}"
            title="听过 · 听到第 ${lch} 章${lspan ? ' · 本卷听了 ' + lspan : ''}${lpos.updated ? ' · ' + finMD(lpos.updated) : ''}，点一下接着听"
@@ -2577,7 +2583,7 @@ MJ.sources.register({
       <div class="cover-wrap">${coverHtml(b)}${badge}${unreadBadge}${finStamp}${listenStamp}${pick}${quick}</div>
       <div class="book-name">${esc(b.title)}</div>
       <div class="book-meta"><span class="bm-text">${esc(b.author || '佚名')} · ${esc(b.category || '未分类')}</span>${miniTags(b)}</div>
-      ${prog}
+      ${prog}${hearLine}
     </div>`;
   }
   /* 搜索命中词高亮：只标第一处，先切片再逐段 esc，不做正则替换，天然防注入 */
@@ -2599,6 +2605,10 @@ MJ.sources.register({
     const grip = opts.drag
       ? `<button type="button" class="shelf-grip row" data-shelf-grip="1" title="拖住它换位置，或用方向键移动" aria-label="调整《${esc(b.title)}》的位置，可拖拽或用方向键">${icon('list', 'ic-sm')}</button>`
       : '';
+    /* 列表视图同样露出这一卷的听时：网格卡底下有一行，切到列表不能凭空消失。
+       挤进 tags 里比另起一行省地方，青竹边框与「读竟」签分得开。 */
+    const hear = listenSpanText(b.id);
+    const hearTag = hear ? `<span class="tag tag-hear">听过 ${esc(hear)}</span>` : '';
     /* 列表视图也得说清「这卷读到哪了」：网格卡上有「已读 42% · 第3章」，
        列表行原先只有书名和简介，自己藏的卷一看全一样，认不出哪本在读。
        只给藏卷、真开过卷、还没读完的写；已读完的册面已有「读竟」签，再报 100% 是废话。 */
@@ -2626,7 +2636,7 @@ MJ.sources.register({
         ${prog}
         <p>${opts.hint ? `<b style="color:var(--cinnabar);font-weight:500">${esc(opts.hint)}</b> ` : ''}${esc(b.desc || '')}</p>
         <div class="row-tags"><span class="tag tag-red">${esc(b.status || '已完')}</span><span class="tag">${esc(b.category || '未分类')}</span>
-          ${wordsOf(b) ? `<span class="tag">${esc(wordsOf(b))}</span>` : ''}<span class="tag">${chapNum(b)} 篇</span>${(state.finished || {})[b.id] ? '<span class="tag tag-done">读竟</span>' : ''}${miniTags(b)}</div>
+          ${wordsOf(b) ? `<span class="tag">${esc(wordsOf(b))}</span>` : ''}<span class="tag">${chapNum(b)} 篇</span>${(state.finished || {})[b.id] ? '<span class="tag tag-done">读竟</span>' : ''}${hearTag}${miniTags(b)}</div>
       </div>
     </div>`;
   }

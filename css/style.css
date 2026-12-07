@@ -210,6 +210,14 @@ img, svg { display: block; }
 }
 .tag { font-size: 11px; color: var(--ink-3); border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; }
 .tag-red { color: var(--cinnabar); border-color: var(--cinnabar-soft); background: var(--cinnabar-soft); }
+/* 列表视图里那一卷的听时：青竹签，与「读竟」的朱砂签分开 */
+.tag.tag-hear {
+  color: color-mix(in srgb, var(--jade) 94%, transparent);
+  border-color: color-mix(in srgb, var(--jade) 34%, transparent);
+  background: color-mix(in srgb, var(--jade) 8%, transparent);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+body[data-theme="night"] .tag.tag-hear { border-color: color-mix(in srgb, var(--jade) 46%, transparent); }
 .score { color: var(--cinnabar); font-weight: 700; font-family: var(--font-serif); }
 .muted { color: var(--ink-3); }
 .divider { height: 1px; background: var(--line); margin: 20px 0; }
@@ -352,6 +360,17 @@ img, svg { display: block; }
 .book-card .bm-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .book-card .book-meta .mini-tag { flex: none; }
 .book-card .book-progress { font-size: 11px; color: var(--cinnabar); margin-top: 4px; }
+/* 卡片上「这一卷听过多久」：与朱砂的「已读 X%」并列，读红听青，一眼分得开两笔账。
+   青竹小竖条是记号，窄列放不下时长时整行省略，不撑破网格 */
+.book-card .book-hear {
+  display: flex; align-items: center; gap: 5px; margin-top: 4px; min-width: 0;
+  font-size: 11px; color: color-mix(in srgb, var(--jade) 92%, transparent);
+  font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.book-card .book-hear::before {
+  content: ''; flex: none; width: 2px; height: 10px; border-radius: 1px;
+  background: var(--jade); opacity: .85;
+}
 .cover-badge {
   position: absolute; left: -3px; top: 8px; z-index: 5; background: var(--cinnabar); color: #fff8ec;
   font-size: 10px; padding: 2px 7px; border-radius: 3px 3px 3px 0; letter-spacing: .05em;
