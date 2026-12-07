@@ -3179,6 +3179,56 @@ MJ.sources.register({
     }
     return hit >= 1 ? hit - 1 : -1; /* parts[0] 是章标题，不是正文段 */
   }
+  /* 「接着听」行里那句「听到……」：上一轮取的是**含听位那一段的头 30 字**，
+     于是停在段中间的人被带回段头——明明停在「他却笑了」，行里写的还是这一段的开头，
+     摘录与真正的听位各说一处。听书本来就是一句一句念的，这里按听书自己的切句
+     （listenSplit，与浮层里那句「跟着耳朵走」的字同一套）取出此刻正在念的那一句。
+     太短的句子（「「好。」」「他说。」）单摆出来像句废话，往后并同段的几句凑到 16 字；
+     再长就截到 64 字——整段塞进一行反而看不出停在哪。停在章名上（刚换章还没开口）
+     不算「听到」，从正文第一句起说。 */
+  const listenExCache = new Map();
+  function listenExcerptOf(b, ch, ci, sent) {
+    if (!b || !hasChapterBody(b, ch)) return '';
+    const chs = chapterList(b);
+    if (!chs[ch - 1]) return '';
+    const n = Number(ci);
+    const sIdx = Number(sent);
+    const key = b.id + ':' + ch + ':' + (n >= 0 ? 'c' + n : 's' + sIdx);
+    if (listenExCache.has(key)) return listenExCache.get(key);
+    let out = '';
+    try {
+      const parts = [chs[ch - 1].title].concat(paragraphs(b, ch - 1));
+      const sents = listenSplit(parts);
+      let at = -1;
+      if (n >= 0) {
+        for (let i = 0; i < sents.length; i += 1) {
+          if (sents[i].start <= n) at = i; else break;
+        }
+      }
+      if (at < 0 && sIdx >= 0 && sIdx < sents.length) at = sIdx;
+      /* 句子的 start 是整章偏移；落在章标题那一句（parts[0]）上就往正文走 */
+      while (at >= 0 && at < sents.length && sents[at].para === 0) at += 1;
+      if (at >= 0 && at < sents.length) {
+        let txt = '';
+        const p0 = sents[at].para;
+        for (let i = at; i < sents.length && i < at + 4 && sents[i].para === p0; i += 1) {
+          txt += String(sents[i].t || '');
+          if (txt.replace(/\s+/g, '').length >= 16) break;
+        }
+        txt = txt.replace(/\s+/g, ' ').trim();
+        if (txt.length > 64) txt = txt.slice(0, 64) + '…';
+        /* 并到一半停下来的（长句按逗号切、段尾没句号）末尾补一个省略号：
+           不补的话「听到「三更天的时候竹叶上积了水，四更天…，」」看着像漏字 */
+        else if (txt && !/[。！？…；!?;」』”"]$/.test(txt)) txt += '…';
+        out = txt;
+      }
+    } catch (e) { out = ''; }
+    /* 切句万一出岔子（正文异常、整章只有一句不像话的标题），退回旧办法给段首那半句 */
+    if (!out) out = readExcerpt(b, ch, listenParaOf(b, ch, ci));
+    if (listenExCache.size > 60) listenExCache.clear();
+    listenExCache.set(key, out);
+    return out;
+  }
   function listenChapterChars(b, ch) {
     if (!hasChapterBody(b, ch)) return 0;
     const ps = paragraphs(b, ch - 1);
@@ -3237,8 +3287,8 @@ MJ.sources.register({
      所以纯听的卷原先在书肆首页一个入口都没有，得进藏卷找封面上的「听」印。 */
   function listenOnRowHtml(r) {
     const ago = listenAgo(r.at);
-    const para = listenParaOf(r.b, r.ch, r.ci);
-    const ex = para >= 0 ? readExcerpt(r.b, r.ch, para) : '';
+    /* 摘录跟着听位走：听书一句一句念，停在哪句就摘哪句，不退回段头 */
+    const ex = listenExcerptOf(r.b, r.ch, r.ci, r.sent);
     /* 整卷口径：听行的条与百分比跟读行一样说「这一卷听了几成」。
        能走到这一行就说明开过口（listeningNowOf 挡掉了第一章第一句），
        所以最低也写 1%——不写「已听约 0%」那种看着像没开始的话 */

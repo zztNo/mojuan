@@ -1,6 +1,6 @@
-// content-hash: 2171cab7acde
+// content-hash: ffdc4a4bcdc7
 /* 墨卷 · 离线缓存 */
-const CACHE = 'mojuan-v199';
+const CACHE = 'mojuan-v200';
 const ASSETS = [
   './',
   './index.html',
