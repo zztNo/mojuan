@@ -671,6 +671,24 @@ body[data-theme="night"] .detail-listen { border-color: color-mix(in srgb, var(-
 .ink-stats i { font-style: normal; margin: 0 6px; opacity: .5; }
 .ink-card .hm-rank { margin-top: 0; padding-top: 0; border-top: 0; }
 .hm-rank.jade .hm-rank-bar i { background: color-mix(in srgb, var(--jade) 72%, var(--paper-3)); }
+/* 排行超过六卷：默认仍只摆六行，但底下留一枚「看全部」，点开就是整张榜 */
+.ink-rank-more {
+  display: flex; align-items: center; gap: 4px; margin: 9px 0 1px auto;
+  padding: 3px 2px; border: 0; background: transparent; font: inherit; font-size: 11.5px;
+  color: color-mix(in srgb, var(--jade) 92%, transparent); cursor: pointer;
+}
+.ink-rank-more:hover { color: var(--jade); text-decoration: underline; text-underline-offset: 3px; }
+.ink-rank-more:focus-visible { outline: 2px solid color-mix(in srgb, var(--jade) 65%, transparent); outline-offset: 2px; border-radius: 4px; }
+.ink-rank-more .ic { width: 12px; height: 12px; transition: transform .18s ease; }
+.ink-rank-more.is-open .ic { transform: rotate(-90deg); }
+/* 这一卷听了几成：接在时长后面，比时长淡一档，仍是青竹。
+   360 上收进 title（四列会把柱子挤没），不是把数字丢掉 */
+.hm-rank-pct {
+  flex: none; font-style: normal; font-size: 9.5px; white-space: nowrap;
+  color: color-mix(in srgb, var(--jade) 76%, var(--ink-3)); font-variant-numeric: tabular-nums;
+}
+@media (max-width: 380px) { .hm-rank-pct { display: none; } }
+body[data-theme="night"] .hm-rank-pct { color: color-mix(in srgb, var(--jade) 88%, #fff); font-size: 10px; }
 button.hm-rank-row { width: 100%; padding: 0; text-align: left; font: inherit; color: inherit; }
 button.hm-rank-row:hover .hm-rank-name { color: color-mix(in srgb, var(--jade) 92%, var(--ink)); }
 button.hm-rank-row:focus-visible { outline: 2px solid color-mix(in srgb, var(--jade) 65%, transparent); outline-offset: 2px; border-radius: 4px; }

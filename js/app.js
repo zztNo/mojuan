@@ -3217,6 +3217,20 @@ MJ.sources.register({
     const s = listenSecOf(id);
     return s >= 60 ? durText(s) : '';
   }
+  /* 这一卷听了几成：与书肆「接着听」那根条同一个算法（listenBookPct），
+     不另估一套。没有听位、或听位只是第一章第一句（还没开过口）就整句不写，
+     不印「已听约 0%」——那看着像账坏了。 */
+  function listenPctOf(b) {
+    if (!b) return '';
+    const p = (state.listenPos || {})[b.id] || {};
+    if (!p.ch) return '';
+    const ch = Math.max(1, Math.round(Number(p.ch) || 1));
+    const ci = Math.max(0, Number(p.charIndex) || 0);
+    const sent = Math.max(0, Math.round(Number(p.sentIndex) || 0));
+    if (ch === 1 && sent === 0 && ci === 0) return '';
+    const n = Math.max(1, Math.min(100, Math.round(listenBookPct(b, ch, ci) * 100)));
+    return '已听约 ' + n + '%';
+  }
   /* 听位的 charIndex 是「整章里第几个字」，坐标跟听书自己拼的 parts
      （章标题 + 各段，段间补一个换行）一致；翻页模式那个 co 前面还多一轮
      「书名 · 作者」，交给 paraAtChar 会整体前移一段，所以这里另算一遍。 */
@@ -5509,8 +5523,12 @@ MJ.sources.register({
     const rows = all.filter((r) => r.b).sort((a, b) => b.sec - a.sec);
     const gone = all.length - rows.length;
     const TOP = 6;
-    const top = rows.slice(0, TOP);
-    const max = top.length ? top[0].sec : 1;
+    /* 超过六卷时默认仍只摆前六，但不再是一堵墙：点「看全部」摊开整张榜。
+       展开后柱子的尺子仍是「最久的那一卷」，不按当前这几行重新归一——
+       否则后半段的柱子会忽然长回去，横着就比不得了。 */
+    const allOn = !!ui.inkRankAll && rows.length > TOP;
+    const top = allOn ? rows : rows.slice(0, TOP);
+    const max = rows.length ? rows[0].sec : 1;
     const todaySec = Math.max(0, Number(log[today()]) || 0);
     const stat = [];
     if (days.length) stat.push('听过 <b>' + days.length + '</b> 天');
@@ -5521,14 +5539,23 @@ MJ.sources.register({
     const rowHtml = (r) => {
       const p = (state.listenPos || {})[r.b.id] || {};
       const ch = Math.max(1, Math.round(Number(p.ch) || 1));
+      /* 「已听约 X%」放在时长后面，与书肆「接着听」行同一个算法、同一句话。
+         没有听位的卷（换机并来的账、听位清过）只写时长，不编一个成数。 */
+      const pct = listenPctOf(r.b);
       return `<button class="hm-rank-row is-act" data-action="shelf-listen" data-id="${esc(r.b.id)}" data-val="${ch}"
-        title="接着听《${esc(r.b.title)}》· 第 ${ch} 章">
+        title="接着听《${esc(r.b.title)}》· 第 ${ch} 章${pct ? ' · ' + esc(pct) : ''}">
         <span class="hm-rank-name">《${esc(r.b.title)}》</span>
         <span class="hm-rank-bar"><i style="width:${Math.max(6, Math.round(r.sec / max * 100))}%"></i></span>
-        <span class="hm-rank-n">${esc(durText(r.sec))}</span></button>`;
+        <span class="hm-rank-n">${esc(durText(r.sec))}</span>${pct ? `<i class="hm-rank-pct">${esc(pct)}</i>` : ''}</button>`;
     };
+    const rankMore = rows.length > TOP
+      ? `<button class="ink-rank-more${allOn ? ' is-open' : ''}" data-action="ink-rank-toggle"
+          title="${allOn ? '收起，仍只看最久的六卷' : '摊开全部 ' + rows.length + ' 卷，按听时排'}">${allOn ? '收起' : '看全部 ' + rows.length + ' 卷'} ${icon('right', 'ic-sm')}</button>`
+      : '';
     const notes = ['听书的时长与读墨分开记，不进读墨目标' + (top.length ? '；点一行接着听那一卷' : '')];
-    if (rows.length > TOP) notes.push('只列听得最久的 ' + TOP + ' 卷');
+    if (rows.length > TOP) notes.push(allOn
+      ? '已列出全部 ' + rows.length + ' 卷，点「收起」回到前六'
+      : '只列听得最久的 ' + TOP + ' 卷，点「看全部」摊开');
     if (gone) notes.push('另有 ' + gone + ' 卷已不在架上');
     /* 半年那六根柱子：最高的那根满格 38px，其余按比例；一分没听的月份留一道
        2px 的中性矮桩（不是青竹——那等于说「这个月听了点儿」）。半年的账全空时
@@ -5566,8 +5593,8 @@ MJ.sources.register({
         ${stat.length ? `<div class="ink-stats">${stat.join('<i>·</i>')}</div>` : ''}
         ${monthBlock}
         ${top.length ? `<div class="hm-rank jade">
-          <div class="hm-rank-title">${rows.length > 1 ? '听得最久的几卷' : '听得最久的一卷'}</div>
-          ${top.map(rowHtml).join('')}</div>`
+          <div class="hm-rank-title">${allOn ? '全部 ' + rows.length + ' 卷 · 按听时排' : (rows.length > 1 ? '听得最久的几卷' : '听得最久的一卷')}</div>
+          ${top.map(rowHtml).join('')}${rankMore}</div>`
         : '<div class="ink-empty">还没有哪一卷听过一分钟。</div>'}
         <div class="fin-note">${esc(notes.join('。'))}。</div>
       </div></div>`;
@@ -12021,6 +12048,8 @@ MJ.sources.register({
       case 'close-shortcut-help': closeShortcutHelp(); break;
       case 'hm-day': openDayDetail(val); break;
       case 'close-day-detail': closeDayDetail(); break;
+      /* 听墨排行：超过六卷时把整张榜摊开 / 收回。只是看法，账一个数不动 */
+      case 'ink-rank-toggle': ui.inkRankAll = !ui.inkRankAll; rerender(); break;
       /* 听墨那六根柱子 → 当月明细 → 某一天，一条路走到底 */
       case 'ink-month': openListenMonth(val); break;
       case 'close-ink-month': closeListenMonth(); break;
