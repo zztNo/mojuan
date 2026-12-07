@@ -4484,10 +4484,30 @@ MJ.sources.register({
      读完的卷不再只靠书架角上一枚小印认，墨斋单开一格收着：
      按读完的日子倒序，点一条就重看那天的读竟卡。
      卷被删了、书源撤了的，这里自动不出现——不报错，也不留空行。 */
-  function finDay(ts) {
-    const d = new Date(Number(ts) || Date.now());
-    const md = (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日';
-    return d.getFullYear() === new Date().getFullYear() ? md : d.getFullYear() + ' 年 ' + md;
+
+  /* 一年一格。读完的日子会横跨好几年：一年一年收着，
+     翻起来才看得出「哪年合上的卷多」，也免得每行都重复一个年份。 */
+  function finYearOf(ts) {
+    const n = Number(ts);
+    return new Date(Number.isFinite(n) && n > 0 ? n : Date.now()).getFullYear();
+  }
+  /* 只写月日：年份已经升到年格上去了 */
+  function finMD(ts) {
+    const n = Number(ts);
+    const d = new Date(Number.isFinite(n) && n > 0 ? n : Date.now());
+    return (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日';
+  }
+  function finGroups(rows) {
+    const map = new Map();
+    rows.forEach((r) => {
+      const y = finYearOf(r.at);
+      if (!map.has(y)) map.set(y, []);
+      map.get(y).push(r);
+    });
+    return Array.from(map.keys()).sort((a, b) => b - a).map((y) => {
+      const g = map.get(y);
+      return { year: y, rows: g, quotes: g.reduce((a, r) => a + r.quotes, 0) };
+    });
   }
   function finishedShelfHtml() {
     const fin = state.finished || {};
@@ -4504,14 +4524,21 @@ MJ.sources.register({
     }).filter(Boolean).sort((x, y) => y.at - x.at);
     if (!rows.length) return '';
     const qs = rows.reduce((a, r) => a + r.quotes, 0);
-    return `<div class="section">${sectionHead('已竟 · ' + rows.length + ' 卷', '去书架', 'go-shelf')}
-      <div class="fin-shelf">${rows.map((r) => `<button class="fin-item" data-action="open-finish-card" data-val="${r.b.id}" title="重看《${esc(r.b.title)}》的读竟卡">
+    const thisYear = new Date().getFullYear();
+    const groups = finGroups(rows);
+    const itemHtml = (r) => `<button class="fin-item" data-action="open-finish-card" data-val="${r.b.id}" title="重看《${esc(r.b.title)}》的读竟卡">
           <span class="fin-seal">竟</span>
           <span class="fin-txt"><b>《${esc(r.b.title)}》</b>
-            <small>${esc(r.b.author || '佚名')} · 共 ${r.total} 章 · ${finDay(r.at)} 读完</small></span>
+            <small>${esc(r.b.author || '佚名')} · 共 ${r.total} 章 · ${finMD(r.at)} 读完</small></span>
           <span class="fin-meta">${r.quotes ? r.quotes + ' 摘' : ''}${r.noted ? ' · ' + r.noted + ' 批' : ''}</span>
-        </button>`).join('')}</div>
-      <div class="fin-note">读完的卷收在这里，点一条重看那天的读竟卡。${qs ? '这几卷里留下 ' + qs + ' 条摘记。' : ''}</div>
+        </button>`;
+    return `<div class="section">${sectionHead('已竟 · ' + rows.length + ' 卷', '去书架', 'go-shelf')}
+      <div class="fin-shelf">${groups.map((g) => `<div class="fin-year"${g.year === thisYear ? ' data-cur="1"' : ''}>
+          <b>${g.year} 年</b>${g.year === thisYear ? '<i class="fin-year-cur">今年</i>' : ''}
+          <span class="fin-year-rule"></span>
+          <span class="fin-year-n">${g.rows.length} 卷${g.quotes ? ' · ' + g.quotes + ' 摘' : ''}</span>
+        </div>${g.rows.map(itemHtml).join('')}`).join('')}</div>
+      <div class="fin-note">读完的卷按年收在这里，点一条重看那天的读竟卡。${qs ? '这些年里留下 ' + qs + ' 条摘记。' : ''}</div>
     </div>`;
   }
   function pageMe() {
