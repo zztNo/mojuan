@@ -643,7 +643,7 @@
     shelf: [],
     progress: {},
     lastRead: '',
-    settings: { theme: 'day', fs: 19, lh: 2, paraGap: 1.1, indent: true, paper: 'xuan', lastDayPaper: 'xuan', font: 'song', chapterFont: '', underlineWidth: 1, cleanRules: [], s2t: false, pageMode: 'flip', flipAnim: 'realistic', columns: 'auto', rate: 1, rateByBook: {}, ratePerBook: false, fsByBook: {}, fsPerBook: false, voiceURI: '', voice2URI: '', listenFollow: true, imagePaper: 'auto', imgScanOnly: true, comicPages: 'auto', comicRTL: false, comicSpread: true },
+    settings: { theme: 'day', fs: 19, lh: 2, paraGap: 1.1, indent: true, paper: 'xuan', lastDayPaper: 'xuan', font: 'song', chapterFont: '', underlineWidth: 1, cleanRules: [], s2t: false, pageMode: 'flip', flipAnim: 'realistic', columns: 'auto', rate: 1, rateByBook: {}, ratePerBook: false, fsByBook: {}, fsPerBook: false, voiceURI: '', voice2URI: '', listenFollow: true, imagePaper: 'auto', imgScanOnly: true, comicPages: 'auto', comicRTL: false, comicSpread: true, resumeMark: true },
     /* 只记真实开卷记录：hist 存最近 30 天的开卷日期，streak 为连续天数。
      * 旧版这里有 coins（墨币），没有消耗场景，已去掉。 */
     checkin: { last: '', days: 0, streak: 0, hist: [] },
@@ -9495,6 +9495,9 @@ MJ.sources.register({
   let resumeTimer = null;
   function markResume(el) {
     if (!el) return;
+    /* 设置里关掉就不标：静读的人不希望页面上自己冒出东西。
+       只有明确写了 false 才关——老备份里没有这个字段，脏值也不该把提示关掉 */
+    if (state.settings.resumeMark === false) return;
     el.classList.remove('resume-hit');
     void el.offsetWidth; /* 清一下让动画从头播 */
     el.classList.add('resume-hit');
@@ -9984,6 +9987,10 @@ MJ.sources.register({
         <div class="rs-row"><label>首行缩进</label><div class="rs-pills">
           <button class="rs-pill ${state.settings.indent !== false ? 'active' : ''}" data-action="set-indent" data-val="1">缩进两字</button>
           <button class="rs-pill ${state.settings.indent === false ? 'active' : ''}" data-action="set-indent" data-val="0">不缩进</button>
+        </div></div>
+        <div class="rs-row"><label>落点痕</label><div class="rs-pills">
+          <button class="rs-pill ${state.settings.resumeMark !== false ? 'active' : ''}" data-action="set-resumemark" data-val="1">开卷标一道</button>
+          <button class="rs-pill ${state.settings.resumeMark === false ? 'active' : ''}" data-action="set-resumemark" data-val="0">不标</button>
         </div></div>
         <div class="rs-row"><label>纸张</label><div class="rs-pills">${paperList.map(([k, c]) =>
           `<button class="rs-pill ${state.settings.paper === k ? 'active' : ''}" data-action="set-paper" data-val="${k}"><span class="paper-dot" style="background:${c};vertical-align:middle;margin-right:6px"></span>${({ xuan: '宣纸', bamboo: '青竹', sheep: '羊皮', night: '夜墨' })[k]}</button>`).join('')}</div></div>
@@ -11508,6 +11515,19 @@ MJ.sources.register({
         state.settings.indent = String(val) !== '0'; save(); restyleReader();
         if (!$('#reader')) { rerender(); break; }
         $$('#readerPanel .rs-pill').forEach((p) => { if (p.dataset.action === 'set-indent') p.classList.toggle('active', (p.dataset.val === '0') === (state.settings.indent === false)); });
+        break;
+      }
+      /* 落点痕开关：关掉后重排一次阅读器，把可能还挂着的痕一起撤掉 */
+      case 'set-resumemark': {
+        state.settings.resumeMark = String(val) !== '0'; save();
+        if (state.settings.resumeMark === false) {
+          $$('#readerPaper p.resume-hit, #flipPage p.resume-hit').forEach((el) => {
+            el.classList.remove('resume-hit');
+            el.removeAttribute('title');
+          });
+        }
+        if (!$('#reader')) { rerender(); break; }
+        $$('#readerPanel .rs-pill').forEach((p) => { if (p.dataset.action === 'set-resumemark') p.classList.toggle('active', (p.dataset.val === '0') === (state.settings.resumeMark === false)); });
         break;
       }
       case 'set-paper': {
