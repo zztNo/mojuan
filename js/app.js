@@ -5400,6 +5400,66 @@ MJ.sources.register({
         ? '，点一行接着听那一程的末卷' : ''}。单卷念完不记——那是平常听完一卷，不算一程。${
         groups.length > 1 ? '年份点一下能收起。' : ''}</div>    </div>`;
   }
+  /* ---------- 墨斋的「听墨」 ----------
+     v196 把听的时间从读墨里切出来单记，v201 又把账落到每一卷上；
+     可这两笔账一直没有住处：总账缩成读墨卡底下那行「另听 X 分钟」，
+     按卷的账只在各自卷详情里认得出。想知道「一共听了多久、哪几卷听得最久」，
+     得一本一本点进去。这一节把两笔账摆到一处：累计、听过几天、按卷排行。
+     一分钟以内整节不摆——听了一句就走的，不算听过什么。
+     排行只列还在架上的卷（删掉的卷没有名字可写），柱子的深浅按各卷时长归一。 */
+  function listenInkHtml() {
+    const total = Math.max(0, Number(state.listenSeconds) || 0);
+    if (total < 60) return '';
+    const log = state.listenLog || {};
+    const days = Object.keys(log).filter((k) => Number(log[k]) > 0).sort();
+    /* 最长连听：与读墨年历那边同一套算法（逐日比对是否相差一天），只是数据换成听 */
+    let best = 0, run = 0, prev = '';
+    days.forEach((k) => {
+      const t = new Date(k + 'T00:00:00').getTime();
+      run = (prev && Math.round((t - new Date(prev + 'T00:00:00').getTime()) / 86400000) === 1) ? run + 1 : 1;
+      prev = k;
+      if (run > best) best = run;
+    });
+    const all = Object.keys(state.listenBooks || {})
+      .map((id) => ({ b: getBook(id), sec: Math.max(0, Number(state.listenBooks[id]) || 0) }))
+      .filter((r) => r.sec >= 60);
+    const rows = all.filter((r) => r.b).sort((a, b) => b.sec - a.sec);
+    const gone = all.length - rows.length;
+    const TOP = 6;
+    const top = rows.slice(0, TOP);
+    const max = top.length ? top[0].sec : 1;
+    const todaySec = Math.max(0, Number(log[today()]) || 0);
+    const stat = [];
+    if (days.length) stat.push('听过 <b>' + days.length + '</b> 天');
+    if (best > 1) stat.push('最长连听 <b>' + best + '</b> 天');
+    /* 今天听的在读墨记那张柱状图上也看得见，这里只补一句「今天」——
+       当天一分钟都没听就整段不写，不留一个「今天 0 分钟」占地方 */
+    if (todaySec >= 60) stat.push('今天 <b>' + durText(todaySec) + '</b>');
+    const rowHtml = (r) => {
+      const p = (state.listenPos || {})[r.b.id] || {};
+      const ch = Math.max(1, Math.round(Number(p.ch) || 1));
+      return `<button class="hm-rank-row is-act" data-action="shelf-listen" data-id="${esc(r.b.id)}" data-val="${ch}"
+        title="接着听《${esc(r.b.title)}》· 第 ${ch} 章">
+        <span class="hm-rank-name">《${esc(r.b.title)}》</span>
+        <span class="hm-rank-bar"><i style="width:${Math.max(6, Math.round(r.sec / max * 100))}%"></i></span>
+        <span class="hm-rank-n">${esc(durText(r.sec))}</span></button>`;
+    };
+    const notes = ['听书的时长与读墨分开记，不进读墨目标' + (top.length ? '；点一行接着听那一卷' : '')];
+    if (rows.length > TOP) notes.push('只列听得最久的 ' + TOP + ' 卷');
+    if (gone) notes.push('另有 ' + gone + ' 卷已不在架上');
+    return `<div class="section"><div class="section-head">
+      <h2 class="section-title">听墨</h2>
+      <span class="ink-total">累计 ${esc(durText(total))}</span>
+      </div>
+      <div class="ink-card">
+        ${stat.length ? `<div class="ink-stats">${stat.join('<i>·</i>')}</div>` : ''}
+        ${top.length ? `<div class="hm-rank jade">
+          <div class="hm-rank-title">${rows.length > 1 ? '听得最久的几卷' : '听得最久的一卷'}</div>
+          ${top.map(rowHtml).join('')}</div>`
+        : '<div class="ink-empty">还没有哪一卷听过一分钟。</div>'}
+        <div class="fin-note">${esc(notes.join('。'))}。</div>
+      </div></div>`;
+  }
   function pageMe() {
     /* 开卷 = 有阅读记录的书（打开过就算）；读过篇目 = 每本读过的章数累加 */
     const opened = Object.keys(state.progress || {}).length;
@@ -5430,6 +5490,7 @@ MJ.sources.register({
     </div>`;
     html += finishedShelfHtml();
     html += listenRunsHtml();
+    html += listenInkHtml();
     html += readLogHtml();
     html += readHeatmapHtml();
     html += readTimelineHtml();

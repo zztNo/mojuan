@@ -627,6 +627,28 @@ body[data-theme="night"] .detail-listen { border-color: color-mix(in srgb, var(-
 .hm-rank-bar { flex: 1; height: 5px; border-radius: 99px; background: var(--paper-3); overflow: hidden; }
 .hm-rank-bar i { display: block; height: 100%; border-radius: 99px; background: color-mix(in srgb, var(--cinnabar) 70%, var(--paper-3)); }
 .hm-rank-n { flex: none; font-size: 11px; color: var(--ink-3); min-width: 34px; text-align: right; }
+/* 听墨那一格：柱子换成青竹——与读墨的朱砂分开看（与柱状图里那截绿一个说法）。
+   行本身是「接着听」的按钮：摊平成一行字，别泛出浏览器默认的内边距 */
+.ink-card {
+  background: var(--paper-2); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 15px 16px 14px;
+}
+.ink-total {
+  flex: none; margin-left: 10px; white-space: nowrap; font-variant-numeric: tabular-nums;
+  font-size: 11.5px; letter-spacing: .02em; color: color-mix(in srgb, var(--jade) 88%, var(--ink-3));
+}
+.ink-stats { font-size: 12px; color: var(--ink-3); margin-bottom: 11px; }
+.ink-stats b {
+  font-family: var(--font-serif); font-size: 14px; margin: 0 2px;
+  color: color-mix(in srgb, var(--jade) 96%, transparent); font-variant-numeric: tabular-nums;
+}
+.ink-stats i { font-style: normal; margin: 0 6px; opacity: .5; }
+.ink-card .hm-rank { margin-top: 0; padding-top: 0; border-top: 0; }
+.hm-rank.jade .hm-rank-bar i { background: color-mix(in srgb, var(--jade) 72%, var(--paper-3)); }
+button.hm-rank-row { width: 100%; padding: 0; text-align: left; font: inherit; color: inherit; }
+button.hm-rank-row:hover .hm-rank-name { color: color-mix(in srgb, var(--jade) 92%, var(--ink)); }
+button.hm-rank-row:focus-visible { outline: 2px solid color-mix(in srgb, var(--jade) 65%, transparent); outline-offset: 2px; border-radius: 4px; }
+.ink-empty { font-size: 12px; color: var(--ink-3); }
 /* 有记录的日子做成一枚可按的墨块：按下才展开当天明细 */
 button.hm-cell { position: relative; z-index: 1; border: 0; padding: 0; font: inherit; cursor: pointer; transition: transform .14s ease, box-shadow .14s ease; }
 button.hm-cell:hover { z-index: 2; transform: scale(1.35); box-shadow: 0 0 0 1px var(--cinnabar), 0 2px 6px rgba(0, 0, 0, .18); }
