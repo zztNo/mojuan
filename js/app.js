@@ -3030,6 +3030,46 @@ MJ.sources.register({
     location.hash = target;
   }
 
+  /* 翻页模式只记「这一屏第一个字在整章的第几个字」，折算成段号要先把翻页正文
+     前面那两行（书名 + 章标题）的字数补上 —— flipItems() 就是这么拼的。
+     折算不出来（字数对不上、落在标题页）就返回 -1，不猜 */
+  function paraAtChar(b, ch, co) {
+    const n = Number(co);
+    if (!(n >= 0)) return -1;
+    const chs = chapterList(b);
+    if (!chs[ch - 1]) return -1;
+    let acc = (b.title + ' · ' + b.author + String(chs[ch - 1].title)).length;
+    if (n < acc) return -1;
+    const ps = paragraphs(b, ch - 1);
+    for (let i = 0; i < ps.length; i += 1) {
+      if (acc + ps[i].length > n) return i;
+      acc += ps[i].length;
+    }
+    return -1;
+  }
+  /* 「接着读」行里那句「读到……」：上次停下的那一段的头几个字。
+     搁了一个月的卷，光看章号想不起来读到哪儿；给半句话就想起来了。
+     只在正文此刻就取得到时才写——在线源还没缓存正文时，paragraphs() 会塞一句
+     「这一章暂未取到正文」当正文，那不能冒充摘录。 */
+  const excerptCache = new Map();
+  function readExcerpt(b, ch, pi, co) {
+    if (!b || !hasChapterBody(b, ch)) return '';
+    const hasPi = Number(pi) >= 0;
+    const key = b.id + ':' + ch + ':' + (hasPi ? 'p' + pi : 'c' + co);
+    if (excerptCache.has(key)) return excerptCache.get(key);
+    let out = '';
+    try {
+      const i = hasPi ? Number(pi) : paraAtChar(b, ch, co);
+      if (i >= 0) {
+        const t = String(paragraphs(b, ch - 1)[i] || '').replace(/\s+/g, ' ').trim();
+        /* 太短的段（「※※※」「（本章完）」这类）说不清读了什么，宁可不写 */
+        if (t.length >= 6) out = t.slice(0, 30) + (t.length > 30 ? '…' : '');
+      }
+    } catch (e) { out = ''; }
+    if (excerptCache.size > 60) excerptCache.clear();
+    excerptCache.set(key, out);
+    return out;
+  }
   /* 书肆首页的「接着读」：同时开着三四卷的人，最常做的是回到上次停下的那一章。
      只收「真的开过卷」的（点过加入藏卷但没读的卷 progress 也是 ch:1/pct:0，
      那不叫在读），按上次翻页的时间倒序，最多摆三卷。 */
@@ -3042,19 +3082,21 @@ MJ.sources.register({
       const ch = Math.max(1, Math.min(total, Number(pr.ch) || 1));
       const pct = Math.max(0, Math.min(1, bookPct(b)));
       if (!(ch > 1 || pct > 0)) return null;
-      return { b, ch, total, pct, at: Number(pr.updated) || 0 };
+      return { b, ch, total, pct, at: Number(pr.updated) || 0, pi: Number(pr.pi), co: Number(pr.co) };
     }).filter(Boolean).sort((x, y) => y.at - x.at);
     if (!rows.length) return '';
     return `<div class="section">${sectionHead('接着读 · ' + rows.length + ' 卷', '去书架', 'go-shelf')}
       <div class="read-on">${rows.slice(0, 3).map((r) => {
         const pct = Math.max(1, Math.round(r.pct * 100));
         const ago = readAgo(r.at);
+        const ex = readExcerpt(r.b, r.ch, r.pi, r.co);
         return `<button class="read-on-row" data-action="continue-read" data-id="${esc(r.b.id)}"
           title="接着读《${esc(r.b.title)}》· 第 ${r.ch} 章${ago ? ' · ' + ago + '翻过' : ''}">
           <span class="ro-cover">${coverHtml(r.b)}</span>
           <span class="ro-info">
             <b class="ro-name">《${esc(r.b.title)}》</b>
             <small class="ro-meta">第 ${r.ch} 章 / 共 ${r.total} 章 · 已读 ${pct}%</small>
+            ${ex ? `<small class="ro-excerpt">读到「${esc(ex)}」</small>` : ''}
             <i class="ro-bar"><i style="width:${pct}%"></i></i>
           </span>
           <span class="ro-side">${ago ? `<i class="ro-ago">${ago}</i>` : ''}<span class="ro-go">接着读</span></span>

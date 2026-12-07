@@ -303,6 +303,11 @@ img, svg { display: block; }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .ro-meta { font-size: 10.5px; letter-spacing: .03em; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 上次停下的那半句话：比章号那句更像「自己读过的字」，用衬线、字大一点、颜色深一点 */
+.ro-excerpt {
+  font-family: var(--font-serif); font-size: 11.5px; line-height: 1.45;
+  color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .ro-bar { display: block; height: 3px; border-radius: 3px; background: var(--paper-3); overflow: hidden; margin-top: 1px; }
 .ro-bar i { display: block; height: 100%; border-radius: 3px; background: var(--cinnabar); }
 .ro-go { flex: none; font-size: 11.5px; letter-spacing: .06em; color: var(--jade); white-space: nowrap; }
