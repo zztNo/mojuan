@@ -3162,6 +3162,21 @@ MJ.sources.register({
     for (let i = 0; i < ps.length; i += 1) n += String(ps[i] || '').length + 1;
     return n;
   }
+  /* 「从这一段听起」：把「第几段第几个字」折成整章的字符位置。
+     听卷的句子起点是按 parts（章标题 + 各段，段间补一个换行）算出来的，
+     这里必须一个字不差地照同一个拼法算，差一个字就会落到上一句 / 下一句去 */
+  function listenCharOf(b, ch, pi, off) {
+    if (!b || !hasChapterBody(b, ch)) return -1;
+    const chs = chapterList(b);
+    if (!chs[ch - 1]) return -1;
+    const ps = paragraphs(b, ch - 1);
+    const i = Number(pi);
+    if (!(i >= 0) || i >= ps.length) return -1;
+    let pos = String(chs[ch - 1].title || '').length + 1;
+    for (let j = 0; j < i; j += 1) pos += String(ps[j] || '').length + 1;
+    const o = Math.max(0, Math.min(String(ps[i] || '').length, Math.round(Number(off) || 0)));
+    return pos + o;
+  }
   function readOnRowHtml(r) {
     const pct = Math.max(1, Math.round(r.pct * 100));
     const ago = readAgo(r.at);
@@ -5510,6 +5525,7 @@ MJ.sources.register({
         <button class="hl-btn" data-action="hl-save">划线</button>
         <button class="hl-btn" data-action="hl-note-open">批注</button>
         <button class="hl-btn" data-action="hl-quote">书摘</button>
+        <button class="hl-btn" data-action="listen-here" title="从这一段念起" aria-label="从这一段念起">听</button>
         <span class="hl-colors" id="hlColors">${[['red', '朱砂'], ['jade', '青竹'], ['gold', '泥金']].map(([k, l]) =>
           `<button class="hl-dot hl-${k} ${ui.hlColor === k ? 'active' : ''}" data-action="hl-color" data-val="${k}" title="${l}" aria-label="${l}"></button>`).join('')}</span>
         <div class="hl-note" id="hlNote" hidden>
@@ -6878,7 +6894,7 @@ MJ.sources.register({
     const below = r.bottom + 132 < window.innerHeight;
     pop.dataset.below = below ? '1' : '0';
     pop.hidden = false;
-    pop.style.left = Math.max(140, Math.min(window.innerWidth - 140, r.left + r.width / 2)) + 'px';
+    placePopCenter(pop, r.left + r.width / 2);
     pop.style.top = (below ? r.bottom + 8 : Math.max(10, r.top - 8)) + 'px';
   }
   /* 目标索引可能因为中间删过别的笔记而错位，落笔前先核对一遍 */
@@ -6897,6 +6913,15 @@ MJ.sources.register({
     const el = n && (n.nodeType === 3 ? n.parentElement : n);
     return el && el.closest ? el.closest('#readerPaper p[data-pi], #flipPage p[data-fi]') : null;
   };
+  /* 选段弹层是按内容撑宽的，窄屏上比视口还宽：得按它的实际宽度收边。
+     原先拿写死的 132 去夹，三个按钮时就有一点点出界，加上「听」之后
+     360px 上左边的「划线」被切掉了一截——多一个按钮就夹不住了 */
+  function placePopCenter(pop, cx) {
+    if (!pop) return;
+    const w = pop.offsetWidth || 0;
+    const half = Math.min(w, window.innerWidth - 12) / 2 + 6;
+    pop.style.left = Math.max(half, Math.min(window.innerWidth - half, cx)) + 'px';
+  }
   /* 跨段选择：按段落切开，每段各取一段文字。
      划线是按「章:段:原文」存的，只有逐段对齐才能画出连续的几条高亮。 */
   function splitSelectionByPara(sel) {
@@ -6947,7 +6972,7 @@ MJ.sources.register({
     const below = r.bottom + 120 < window.innerHeight;
     pop.dataset.below = below ? '1' : '0';
     pop.hidden = false;
-    pop.style.left = Math.max(132, Math.min(window.innerWidth - 132, r.left + r.width / 2)) + 'px';
+    placePopCenter(pop, r.left + r.width / 2);
     pop.style.top = (below ? r.bottom + 8 : Math.max(10, r.top - 8)) + 'px';
     if (note) note.hidden = true;
   }
@@ -9506,7 +9531,7 @@ MJ.sources.register({
     /* 听卷页撤了，把背后被它让开的阅读器 / 页面收回来 */
     syncListenInert();
   }
-  async function openListen(id, ch) {
+  async function openListen(id, ch, atChar) {
     const b = getBook(id); if (!b) return;
     if (!speechOK()) { toast('当前浏览器不支持语音朗读'); return; }
     if (b.local && !contentCache[id]) {
@@ -9541,11 +9566,22 @@ MJ.sources.register({
       return;
     }
     listenLoadText();
-    /* 上次听到一半就从那一句接着听，听完的从头来 */
+    /* 起点有两个来源：
+       1) 调用方指了个字位（选中一段点「听」）——就从那一个字所在的那句念起，
+          选到半句也从这句的头念起，不从半句中间开口；
+       2) 没指——同一章有听位就从上次那一句接着听，听完的从头来。 */
+    let fromChar = -1;
+    if (Number.isFinite(atChar) && atChar >= 0) {
+      const n = Math.round(Number(atChar));
+      for (let i = 0; i < listen.sents.length; i += 1) {
+        if (listen.sents[i].start <= n) fromChar = i; else break;
+      }
+    }
     const resumeAt = listenResumeIndex();
-    if (resumeAt > 0) {
-      const rs = listen.sents[resumeAt];
-      listen.sentIndex = resumeAt;
+    const startAt = fromChar >= 0 ? fromChar : resumeAt;
+    if (startAt > 0) {
+      const rs = listen.sents[startAt];
+      listen.sentIndex = startAt;
       listen.charIndex = rs ? rs.start : 0;
       listen.paraIndex = rs ? rs.para : 0;
     }
@@ -9555,7 +9591,8 @@ MJ.sources.register({
     listenMediaSession(true);
     listenKeepAlive(true);
     listenSpeak(true);
-    if (resumeAt > 0) toast('接着上次听到的地方');
+    if (fromChar >= 0) toast('从这句念起');
+    else if (resumeAt > 0) toast('接着上次听到的地方');
     clearInterval(listenTick);
     listenTick = setInterval(() => {
       if (!listen.active) return;
@@ -12217,6 +12254,22 @@ MJ.sources.register({
       case 'fn-close': closeFnPop(); break;
       case 'fn-all': closeFnPop(); openPanel('notes'); break;
       case 'hl-save': saveHl(''); break;
+      /* 选中一段点「听」：从这段的头一句念起。听卷的「接着上次」只解决
+         「上回听到哪儿」，解决不了「我现在想看这段、顺便听它」——同一章里
+         耳朵与眼睛本来就不在一处时，得让眼睛说了算 */
+      case 'listen-here': {
+        if (!hlDraft) break;
+        const lb = getBook(hlDraft.bid);
+        const lch = hlDraft.ch;
+        const lpi = hlDraft.pi;
+        /* 选到半句也算：先在这段原文里找到选中那几个字的位置，找不到就从段首起 */
+        const lfull = lb ? String((paragraphs(lb, lch - 1) || [])[lpi] || '') : '';
+        const loff = lfull && hlDraft.text ? lfull.indexOf(hlDraft.text) : -1;
+        hideHlPop();
+        if (!lb) break;
+        openListen(lb.id, lch, listenCharOf(lb, lch, lpi, loff < 0 ? 0 : loff));
+        break;
+      }
       case 'hl-quote': {
         if (!hlDraft) break;
         const qb = getBook(hlDraft.bid);
