@@ -8007,6 +8007,41 @@ MJ.sources.register({
     /* 听到尾巴就从头来，别停在最后一句反复念 */
     return i > 0 && i < listen.sents.length - 1 ? i : 0;
   }
+  /* 听卷页中间那块字：原先整段一铺，段落一长就被三行截断在开头，
+     耳朵念到第五句时眼前还停在第一句；也没有任何标记指出「念的是哪一句」。
+     现在从正在念的这一句起往后摆：第一行就是耳朵里那句（永远看得见），
+     后面接着排还没念到的字、颜色淡一档，朱砂底只铺在正在念的那一句上。
+     切的位置按字符算，不按句子拼回去——句子切分把引号剥掉了
+     （「引号本身不念出来」），拼回来会丢对白的「」。 */
+  function listenLyricHtml(pi, si) {
+    const para = String(listen.paras[pi] || '');
+    if (!para) return '';
+    const base = Number(listen.paraBase[pi]) || 0;
+    const idx = [];
+    listen.sents.forEach((s, i) => { if (s.para === pi) idx.push(i); });
+    const at = si >= 0 ? idx.indexOf(si) : -1;
+    if (at < 0) return esc(para);
+    const from = Math.max(0, listen.sents[idx[at]].start - base);
+    const nxt = idx[at + 1] != null ? listen.sents[idx[at + 1]] : null;
+    let to = nxt ? Math.max(from, nxt.start - base) : para.length;
+    /* 对白的开引号是被切到后一句开头去的（「引号本身不念出来」），标到「她说：」就停，
+       记号外头会剩一个孤零零的「。把紧挨着的开引号并进这一句——
+       它虽然不出声，摆在记号里才读得通 */
+    while (to < para.length && '「『“‘"'.indexOf(para.charAt(to)) >= 0) to += 1;
+    return '<span class="ly-cur">' + esc(para.slice(from, to)) + '</span>' + esc(para.slice(to));
+  }
+  /* 每秒都在重画进度，这块字只在「换段 / 换句」时才重写，免得每秒钟丢一次选区与动画 */
+  let lyricKey = '';
+  function renderListenLyric() {
+    const lyric = $('#listenLyric');
+    if (!lyric) return;
+    const s = listen.sents[listen.sentIndex];
+    const pi = s ? s.para : listen.paraIndex;
+    const key = listen.ch + ':' + pi + ':' + (s ? listen.sentIndex : -1);
+    if (key === lyricKey) return;
+    lyricKey = key;
+    lyric.innerHTML = listenLyricHtml(pi, s ? listen.sentIndex : -1);
+  }
   function listenRenderDynamic() {
     if (!listen.active) return;
     const total = listen.text.length / Math.max(1, listen.rate * 4.6);
@@ -8034,7 +8069,7 @@ MJ.sources.register({
       lmTimer.hidden = !on;
       if (on) lmTimer.textContent = listen.fadeOut ? '收尾' : '⏱' + Math.max(1, Math.ceil((listen.timerAt - Date.now()) / 60000)) + '分';
     }
-    const lyric = $('#listenLyric'); if (lyric) lyric.textContent = listen.paras[listen.paraIndex] || '';
+    renderListenLyric();
     const cover = $('#listenCover'); if (cover) cover.classList.toggle('playing', listen.playing);
     /* 章名跟着 listen.ch 走：换章取回期间至少让人看见「在取哪一章」 */
     const chEl = $('#listenChapter');
@@ -9112,6 +9147,7 @@ MJ.sources.register({
     let root = $('#listenRoot');
     if (!root) { root = document.createElement('div'); root.id = 'listenRoot'; document.body.appendChild(root); }
     root.innerHTML = listenShell(b);
+    lyricKey = ''; /* 外壳刚换过，中间那块字是新节点，得允许它再画一次 */
     const l = $('#listen'), m = $('#listenMini');
     if (l) l.hidden = !listen.expanded;
     if (m) {

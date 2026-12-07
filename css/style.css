@@ -2239,8 +2239,24 @@ body[data-theme="night"] .rank-tab.active { background: #333c3e; color: #e8a08d;
 .listen-lyric {
   max-width: min(520px, 88vw); min-height: 3.6em; margin-top: 14px; padding: 11px 15px;
   border-radius: 10px; border: 1px solid color-mix(in srgb, var(--link) 9%, transparent);
-  font-family: var(--font-serif); font-size: 13px; line-height: 1.9; color: var(--link);
+  font-family: var(--font-serif); font-size: 13px; line-height: 1.9;
+  /* 还没念到的字淡一档：同一个字号里用浓淡分出「耳朵里这句」与「下面接着的」 */
+  color: color-mix(in srgb, var(--link) 60%, transparent);
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+/* 正在念的这一句：浮层铺满整屏时正文盖在后面看不见，中间这块字没有记号，
+   眼睛就没有落点（三行里还不一定落在第一行）。朱砂只铺这一句，与正文的句底同一个说法：
+   15% 底 + 一道下划线，与阅读器里的 .lp-sent 同一组数字，两处看起来才是一回事 */
+.listen-lyric .ly-cur {
+  color: var(--link);
+  background: color-mix(in srgb, var(--cinnabar) 18%, transparent);
+  box-shadow: inset 0 -1px 0 0 color-mix(in srgb, var(--cinnabar) 52%, transparent);
+  border-radius: 2px; padding: 0 1px;
+  -webkit-box-decoration-break: clone; box-decoration-break: clone;
+}
+body[data-theme="night"] .listen-lyric .ly-cur {
+  background: color-mix(in srgb, #d17663 20%, transparent);
+  box-shadow: inset 0 -1px 0 0 color-mix(in srgb, #d17663 52%, transparent);
 }
 .listen-bottom {
   padding: 16px 24px calc(20px + env(safe-area-inset-bottom));
