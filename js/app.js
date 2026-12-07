@@ -3765,13 +3765,18 @@ MJ.sources.register({
     const lPos = (state.listenPos || {})[b.id];
     const lCh = lPos ? Math.max(1, Math.min(chapters.length, Math.round(Number(lPos.ch) || 1))) : 0;
     const lSpan = lSec >= 60 ? durText(lSec) : '';
-    const lBits = [];
-    if (lSpan) lBits.push('听过 <b>' + esc(lSpan) + '</b>');
-    if (lCh) lBits.push('听到第 <b>' + lCh + '</b> 章');
-    const lLine = lBits.length
+    /* 这一卷听了几成：与墨斋排行、书肆「接着听」走同一个 listenPctOf（→ listenBookPct），
+       不是另估一套。整行原本就是「按卷账」的一行，所以这笔账不足一分钟、或老备份
+       根本没有它时，只留「听到第 N 章」这句轻量提示，不替几秒钟挂一枚成绩签；
+       没有听位、或听位还停在第一章第一句，listenPctOf 自己会整句不写。 */
+    const lPct = lSpan ? listenPctOf(b) : '';
+    /* 时长段单独包一层：窄屏上先收它，章号与成数始终完整，不把「听到第几章」挤成省略号 */
+    const lTxt = (lSpan ? `<span class="dl-span">听过 <b>${esc(lSpan)}</b></span><span class="dl-sep"> · </span>` : '')
+      + (lCh ? `<span class="dl-ch">听到第 <b>${lCh}</b> 章</span>` : '');
+    const lLine = lTxt
       ? `<button class="detail-listen" data-action="shelf-listen" data-id="${esc(b.id)}" data-val="${lCh || 1}"
-           title="接着听《${esc(b.title)}》${lCh ? '第 ' + lCh + ' 章' : ''}">${icon('volume', 'ic-sm')}
-           <span class="dl-txt">${lBits.join(' · ')}</span><span class="dl-go"><i>接着听</i>${icon('right', 'ic-sm')}</span></button>`
+           title="接着听《${esc(b.title)}》${lCh ? '第 ' + lCh + ' 章' : ''}${lSpan ? ' · 本卷听了 ' + esc(lSpan) : ''}${lPct ? ' · ' + esc(lPct) : ''}">${icon('volume', 'ic-sm')}
+           <span class="dl-txt">${lTxt}</span>${lPct ? `<i class="dl-pct">${esc(lPct)}</i>` : ''}<span class="dl-go"><i>接着听</i>${icon('right', 'ic-sm')}</span></button>`
       : '';
     let html = `<button class="btn btn-ghost btn-sm" style="margin-bottom:18px" data-action="history-back">${icon('back', 'ic-sm')} 返回</button>`;
     html += `<div class="detail-hero">

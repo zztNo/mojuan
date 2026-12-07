@@ -529,14 +529,36 @@ body.shelf-dragging, body.shelf-dragging .shelf-grip { cursor: grabbing; }
   font-family: inherit;
 }
 .detail-listen b { font-family: var(--font-serif); font-size: 13.5px; font-weight: 600; margin: 0 1px; }
-.dl-txt { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 这一行里三段各管各的：时长段单独可收缩（窄屏先截它），章号与成数都 flex:none，
+   不会被挤成「听到第 …」。420 以下整段收起时长，按钮的 title 里仍带着。 */
+.dl-txt { display: inline-flex; align-items: baseline; min-width: 0; white-space: nowrap; overflow: hidden; }
+.dl-span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dl-sep { flex: none; white-space: pre; }
+.dl-ch { flex: none; }
 .dl-go { flex: none; display: inline-flex; align-items: center; gap: 2px; font-size: 11.5px; opacity: .8; }
 .dl-go i { font-style: normal; }
-/* 360 上「听过 3 小时 15 分 · 听到第 3 章」加「接着听」会挤掉最后一个字：
-   把「接着听」三个字收起来，只留箭头——按钮本身有 title 与 aria 说清去向 */
-@media (max-width: 420px) {
+/* 「已听约 29%」是一枚青竹小签，不是主文字：与墨斋排行、书肆听行同一句话 */
+.dl-pct {
+  flex: none; font-style: normal; font-size: 10px; letter-spacing: 0; white-space: nowrap;
+  padding: 1px 6px; border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--jade) 26%, transparent);
+  background: color-mix(in srgb, var(--jade) 11%, transparent);
+  color: color-mix(in srgb, var(--jade) 92%, transparent);
+}
+body[data-theme="night"] .dl-pct {
+  border-color: color-mix(in srgb, var(--jade) 52%, transparent);
+  background: color-mix(in srgb, var(--jade) 24%, transparent);
+  color: color-mix(in srgb, var(--jade) 62%, #fff);
+}
+/* 430 上「接着听」三个字会把「2 小时 15 分」挤成半截省略号：先收这三个字，只留箭头，
+   让时长与章号都完整。按钮本身有 title 说清去向 */
+@media (max-width: 480px) {
   .detail-listen { padding: 6px 10px; gap: 6px; }
   .dl-go i { display: none; }
+}
+/* 360 上连时长段一起收起，只留章号与成数——账没丢，title 里照实写着，墨斋与卷卡也都有 */
+@media (max-width: 420px) {
+  .detail-listen .dl-span, .detail-listen .dl-sep { display: none; }
 }
 .detail-listen:hover { background: color-mix(in srgb, var(--jade) 15%, transparent); }
 .detail-listen:focus-visible { outline: 2px solid color-mix(in srgb, var(--jade) 60%, transparent); outline-offset: 2px; }
