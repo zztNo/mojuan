@@ -144,6 +144,8 @@ const snap = (p) => p.evaluate(() => {
     Array.isArray(a.runs) && a.runs.length === 1 && a.runs[0].n === 3
       && a.runs[0].names.join('|') === '甲卷|乙卷|丙卷',
     JSON.stringify(a.runs));
+  ok('A7b 连卷走过的卷 id 也记下了（点那一行要靠它认卷）',
+    Array.isArray(a.runs[0].ids) && a.runs[0].ids.join('|') === 'lA|lB|lC', JSON.stringify(a.runs[0].ids));
   ok('A8 底部说明写着几程共念几卷', /连卷念到架上最后一卷时记一笔/.test(a.note) && /一共念了 3 卷/.test(a.note),
     a.note);
 

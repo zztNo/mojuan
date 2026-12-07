@@ -823,7 +823,14 @@
               ? r.names.filter((t) => typeof t === 'string' && t.trim()).slice(0, 12)
               : [];
             if (names.length < 2) return null;
-            return { at, n: names.length, names };
+            const rec = { at, n: names.length, names };
+            /* id 表要么一个不少地对上书名，要么干脆不收：
+               错位一条就会点开另一卷，比不能点更糟 */
+            if (Array.isArray(r.ids) && r.ids.length === names.length
+              && r.ids.every((x) => typeof x === 'string' && x)) {
+              rec.ids = r.ids.slice();
+            }
+            return rec;
           }).filter(Boolean).sort((a, b) => b.at - a.at).slice(0, 20);
         })(),
         pinned: Array.isArray((raw || {}).pinned) ? raw.pinned : [],
@@ -4636,19 +4643,35 @@ MJ.sources.register({
     const md = (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日';
     return d.getFullYear() === new Date().getFullYear() ? md : d.getFullYear() + ' 年 ' + md;
   }
+  /* 这一程的末卷还在架上吗：在就返回 id，能点着接着听；不在就没有可点的行 */
+  function runLiveId(r) {
+    const lastId = (Array.isArray(r.ids) && r.ids.length === r.names.length)
+      ? r.ids[r.ids.length - 1] : '';
+    return lastId && getBook(lastId) ? lastId : '';
+  }
   function listenRunsHtml() {
     const runs = (Array.isArray(state.listenRuns) ? state.listenRuns : [])
       .filter((r) => r && r.n >= 2 && Array.isArray(r.names) && r.names.length >= 2);
     if (!runs.length) return '';
     const total = runs.reduce((a, r) => a + (Number(r.n) || 0), 0);
-    return `<div class="section">${sectionHead('连卷听记 · ' + runs.length + ' 程', '', '')}
-      <div class="fin-shelf">${runs.map((r) => `<div class="fin-item run-item">
-          <span class="fin-seal run-seal">听</span>
+    const rowHtml = (r) => {
+      /* 末卷还在架上才点得动：那一程停在哪儿，就是从那本接着听。
+         卷已删、书源撤了、或是老备份里没有 id 的，就只当一行账看 */
+      const lastId = runLiveId(r);
+      const live = lastId ? getBook(lastId) : null;
+      const inner = `<span class="fin-seal run-seal">听</span>
           <span class="fin-txt"><b>连卷念完 ${r.n} 卷</b>
             <small>${esc(r.names.map((t) => '《' + t + '》').join(' → '))}</small></span>
-          <span class="fin-meta">${runDay(r.at)}</span>
-        </div>`).join('')}</div>
-      <div class="fin-note">连卷念到架上最后一卷时记一笔。${total ? '这几程一共念了 ' + total + ' 卷。' : ''}</div>
+          <span class="fin-meta">${runDay(r.at)}</span>`;
+      return live
+        ? `<button class="fin-item run-item is-act" data-action="run-listen" data-val="${esc(lastId)}"
+            title="接着听《${esc(live.title)}》">${inner}</button>`
+        : `<div class="fin-item run-item">${inner}</div>`;
+    };
+    return `<div class="section">${sectionHead('连卷听记 · ' + runs.length + ' 程', '', '')}
+      <div class="fin-shelf">${runs.map(rowHtml).join('')}</div>
+      <div class="fin-note">连卷念到架上最后一卷时记一笔${runs.some((r) => runLiveId(r))
+        ? '，点一行接着听那一程的末卷' : ''}。${total ? '这几程一共念了 ' + total + ' 卷。' : ''}</div>
     </div>`;
   }
   function pageMe() {
@@ -7209,6 +7232,9 @@ MJ.sources.register({
     /* 这一程连卷走过的卷名，按接过来的先后排；收尾时用来说「连卷念完几卷」。
        只活在这一程里：开卷重新算，停止听书就清空，不写进备份 */
     trail: [],
+    /* 与 trail 一一对应的卷 id：记进墨斋以后靠它，点那一行能接着听末卷。
+       书重名的时候只能靠 id 认——「庄子」可以是两个版本 */
+    trailIds: [],
     /* 走到架上最后一卷、停了下来：界面留一行收尾小结，手动换章就收起 */
     trailEnd: false
   };
@@ -8071,14 +8097,18 @@ MJ.sources.register({
     toast(listen.scope === 'chapter' ? '这一章读完了' : '这一卷读完了');
     listenRenderDynamic();
   }
-  /* 连卷走到架上最后一卷：这一程念了几卷，收尾时交代一句再停。
-     只交代、不记账——听了几卷不写进备份，重开一卷就重新算。
+  /* 连卷走到架上最后一卷：这一程念了几卷，收尾时交代一句再停，
+     顺手在墨斋记一笔（见 logListenRun）——收尾那句话几十秒就散，
+     账要留得比 toast 久。
      原来这里会先报「架上已经没有下一卷了」再被「这卷念完了」盖掉，
      两句话抢同一个 toast，等于白说。 */
   function listenEndSeries(b) {
     const trail = (listen.trail || []).slice();
-    if (b && trail.indexOf(b.title) < 0) trail.push(b.title);
+    const ids = (listen.trailIds || []).slice();
+    /* 末卷还没进表（末章就在开卷那一本里听完的）就地补上，两张表一起补 */
+    if (b && trail.indexOf(b.title) < 0) { trail.push(b.title); ids.push(b.id); }
     listen.trail = trail;
+    listen.trailIds = ids;
     listen.playing = false;
     listen.trailEnd = trail.length >= 2;
     renderListen();   /* 先重画，收尾那行才出得来（播报节点也跟着换新） */
@@ -8088,7 +8118,7 @@ MJ.sources.register({
       return;
     }
     const n = trail.length;
-    logListenRun(trail);
+    logListenRun(trail, ids);
     /* 说「念完」不说「听完」：接过来的那几卷只念了上次之后的那部分，全须全尾的不多 */
     toast('连卷念完 ' + n + ' 卷');
     /* 书名念多了耳朵会累：最多念三本，剩下的用「等」带过 */
@@ -8098,15 +8128,20 @@ MJ.sources.register({
   }
   /* 连卷念完记一笔：收尾那句 toast 一刷新就没了，墨斋里得留个痕迹。
      同一程里念到章末会再触发一次（用户又点了播放），名字一样、时间又挨着，就并作一次。 */
-  function logListenRun(names) {
+  function logListenRun(names, ids) {
     const list = (names || []).filter((t) => typeof t === 'string' && t.trim()).slice(0, 12);
     if (list.length < 2) return;
+    /* id 只在与书名单一一对上时才存：对不上的话点那一行会开错卷 */
+    const idl = (Array.isArray(ids) && ids.length === list.length)
+      ? ids.map((x) => String(x || '')) : [];
     const runs = Array.isArray(state.listenRuns) ? state.listenRuns : [];
     const key = list.join('|');
     const last = runs[0];
     if (last && Array.isArray(last.names) && last.names.join('|') === key
       && Math.abs(Date.now() - (Number(last.at) || 0)) < 30 * 60000) return;
-    runs.unshift({ at: Date.now(), n: list.length, names: list });
+    const rec = { at: Date.now(), n: list.length, names: list };
+    if (idl.length) rec.ids = idl.slice(0, 12);
+    runs.unshift(rec);
     state.listenRuns = runs.slice(0, 20);
     save();
   }
@@ -8184,8 +8219,12 @@ MJ.sources.register({
       ch: target,
       resume: at > 0
     };
-    /* 这一程连卷走过的卷：只记接过的那一本，重名不重复记，太长就停记 */
-    if (listen.trail.indexOf(nb.title) < 0 && listen.trail.length < 12) listen.trail.push(nb.title);
+    /* 这一程连卷走过的卷：只记接过的那一本，重名不重复记，太长就停记。
+       trailIds 跟着一起走，两个表必须一样长——对不上就没法点回那一卷 */
+    listen.trailIds = Array.isArray(listen.trailIds) ? listen.trailIds : [];
+    if (listen.trail.indexOf(nb.title) < 0 && listen.trail.length < 12) {
+      listen.trail.push(nb.title); listen.trailIds.push(nb.id);
+    }
     listen.trailEnd = false;
     /* 书架的「接着听 / 接着读」跟着换到这一卷，别还停在刚念完的那本上 */
     state.lastRead = nb.id;
@@ -8878,7 +8917,7 @@ MJ.sources.register({
     listenCommitProgress(true); /* 强制补上最后一句，别被 1.2s 节流吃掉 */
     listen.active = false; listen.playing = false; listen.expanded = true;
     listen.pausedByHide = false;
-    listen.trail = []; listen.trailEnd = false; /* 这一程到此为止 */
+    listen.trail = []; listen.trailIds = []; listen.trailEnd = false; /* 这一程到此为止 */
     listen.timerMin = 0; listen.timerAt = 0;
     listenMediaSession(false);
     listenKeepAlive(false);
@@ -8904,7 +8943,7 @@ MJ.sources.register({
     }
     listen.active = true; listen.expanded = true;
     listen.handoff = null; /* 从头开一卷：跟连卷接过来的那一卷无关了 */
-    listen.trail = [b.title]; listen.trailEnd = false; /* 这一程从这本书算起 */
+    listen.trail = [b.title]; listen.trailIds = [id]; listen.trailEnd = false; /* 这一程从这本书算起 */
     listen.bookId = id; listen.ch = Math.max(1, Math.min(chapterList(b).length, ch || (state.progress[id] || {}).ch || 1));
     if (!b.local && !hasChapterBody(b, listen.ch)) {
       await ensureChapter(b, listen.ch);
@@ -10665,6 +10704,16 @@ MJ.sources.register({
         break;
       }
       case 'fin-month-all': ui.finMonth = null; rerender(); break;
+      case 'run-listen': {
+        /* 接着听那一程的末卷：听位还在就接上次那句，没听过就从第一章起 */
+        const rb = getBook(val);
+        if (!rb) { toast('这卷已不在架上'); break; }
+        /* 章号得自己递：openListen 不传章时只看阅读进度，
+           听过却没读过的那一卷会被当成第一章，听位也就接不上了 */
+        const rp = (state.listenPos || {})[val] || {};
+        openListen(val, Number(rp.ch) || 1);
+        break;
+      }
       case 'open-finish-card': {
         /* 只重看卡：不写标记、不改进度，墨斋里点一百次也不动账 */
         const fb = getBook(val);

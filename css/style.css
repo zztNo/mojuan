@@ -1262,6 +1262,10 @@ body[data-theme="night"] .lp-sent {
    这几行不是按钮，别跟着 .fin-item 一起泛出可点的底色。 */
 .run-item { cursor: default; }
 .run-item:hover, .run-item:focus-visible { background: transparent; }
+/* 末卷还在架上的那一行点得动：接着听那一程停下的地方 */
+.run-item.is-act { cursor: pointer; }
+.run-item.is-act:hover, .run-item.is-act:focus-visible { background: var(--line-2); }
+.run-item.is-act .fin-txt b { color: var(--ink); }
 .run-seal {
   font-size: 14px; transform: rotate(2deg);
   background: color-mix(in srgb, var(--jade) 78%, transparent);
