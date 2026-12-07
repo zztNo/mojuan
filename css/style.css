@@ -1258,6 +1258,20 @@ body[data-theme="night"] .lp-sent {
 .fin-txt small { font-size: 11.5px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fin-meta { flex: none; font-size: 11px; color: var(--ink-3); letter-spacing: .02em; }
 .fin-note { margin-top: 8px; font-size: 11.5px; line-height: 1.8; color: var(--ink-3); }
+/* 连卷听记：形状跟「已竟」一样，印换成青竹的「听」——耳朵与眼睛分开记。
+   这几行不是按钮，别跟着 .fin-item 一起泛出可点的底色。 */
+.run-item { cursor: default; }
+.run-item:hover, .run-item:focus-visible { background: transparent; }
+.run-seal {
+  font-size: 14px; transform: rotate(2deg);
+  background: color-mix(in srgb, var(--jade) 78%, transparent);
+}
+/* 夜墨的青竹偏亮，白字压不住：改成一枚描边印，亮青的字在深底上最清楚 */
+body[data-theme="night"] .run-seal {
+  background: color-mix(in srgb, var(--jade) 15%, transparent);
+  color: var(--jade);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--jade) 58%, transparent);
+}
 .density-toggle button { min-width: 26px; font-size: 11.5px; padding: 4px 6px; }
 /* 书架自动分组行 */
 .shelf-autogroup { align-items: center; gap: 6px; margin-top: -6px; }

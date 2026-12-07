@@ -668,6 +668,9 @@
     /* 听书续听位置单独存句子下标，别再和阅读进度 progress.pct 混用：
        后者在滚动模式是 scrollTop 比例、翻页模式是页码比例，不是字符进度。 */
     listenPos: {},
+    /* 连卷听记：[{at, n, names}]，每次连卷念到架上最后一卷记一条，最多 20 条。
+       只记「连了两卷以上」的——单卷念完是平常事，用不着记账。 */
+    listenRuns: [],
     pinned: [],
     bookTags: {},
     /* 整本书的备注（区别于某一段的划线批注） */
@@ -807,6 +810,22 @@
         bookTags: Object.assign({}, DEFAULTS.bookTags, (raw || {}).bookTags || {}),
         bookNotes: Object.assign({}, DEFAULTS.bookNotes, (raw || {}).bookNotes || {}),
         listenPos: Object.assign({}, DEFAULTS.listenPos, (raw || {}).listenPos || {}),
+        /* 连卷听记：坏日子、卷数对不上、名字不是字符串的，一律不收；
+           表涨到 20 条就只留最近的（这是顶多回头看一眼的账，不是档案） */
+        listenRuns: (() => {
+          const src = (raw || {}).listenRuns;
+          if (!Array.isArray(src)) return [];
+          return src.map((r) => {
+            if (!r || typeof r !== 'object') return null;
+            const at = Number(r.at);
+            if (!(at > 0) || !Number.isFinite(at)) return null;
+            const names = Array.isArray(r.names)
+              ? r.names.filter((t) => typeof t === 'string' && t.trim()).slice(0, 12)
+              : [];
+            if (names.length < 2) return null;
+            return { at, n: names.length, names };
+          }).filter(Boolean).sort((a, b) => b.at - a.at).slice(0, 20);
+        })(),
         pinned: Array.isArray((raw || {}).pinned) ? raw.pinned : [],
         subscriptions: Array.isArray((raw || {}).subscriptions) ? raw.subscriptions : [],
         subRead: Object.assign({}, DEFAULTS.subRead, (raw || {}).subRead || {}),
@@ -4606,6 +4625,32 @@ MJ.sources.register({
         : `读完的卷按年收在这里，点一条重看那天的读竟卡。${qs ? '这些年里留下 ' + qs + ' 条摘记。' : ''}`}</div>
     </div>`;
   }
+  /* ---------- 墨斋的「连卷听记」 ----------
+     连卷一路念到架上最后一卷，是这软件里最费时间的一件事，
+     可它原先只在收尾那一刻的 toast 里活几秒，刷新就没了。
+     这里按程记一行：哪天、念完几卷、都是哪几卷。
+     单卷念完不记——那是平常听完一卷，不算「一程」。 */
+  function runDay(ts) {
+    const n = Number(ts);
+    const d = new Date(Number.isFinite(n) && n > 0 ? n : Date.now());
+    const md = (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日';
+    return d.getFullYear() === new Date().getFullYear() ? md : d.getFullYear() + ' 年 ' + md;
+  }
+  function listenRunsHtml() {
+    const runs = (Array.isArray(state.listenRuns) ? state.listenRuns : [])
+      .filter((r) => r && r.n >= 2 && Array.isArray(r.names) && r.names.length >= 2);
+    if (!runs.length) return '';
+    const total = runs.reduce((a, r) => a + (Number(r.n) || 0), 0);
+    return `<div class="section">${sectionHead('连卷听记 · ' + runs.length + ' 程', '', '')}
+      <div class="fin-shelf">${runs.map((r) => `<div class="fin-item run-item">
+          <span class="fin-seal run-seal">听</span>
+          <span class="fin-txt"><b>连卷念完 ${r.n} 卷</b>
+            <small>${esc(r.names.map((t) => '《' + t + '》').join(' → '))}</small></span>
+          <span class="fin-meta">${runDay(r.at)}</span>
+        </div>`).join('')}</div>
+      <div class="fin-note">连卷念到架上最后一卷时记一笔。${total ? '这几程一共念了 ' + total + ' 卷。' : ''}</div>
+    </div>`;
+  }
   function pageMe() {
     /* 开卷 = 有阅读记录的书（打开过就算）；读过篇目 = 每本读过的章数累加 */
     const opened = Object.keys(state.progress || {}).length;
@@ -4627,6 +4672,7 @@ MJ.sources.register({
       <div class="stat-card"><b>${opened}</b><span>开卷（卷）</span></div>
     </div>`;
     html += finishedShelfHtml();
+    html += listenRunsHtml();
     html += readLogHtml();
     html += readHeatmapHtml();
     html += readTimelineHtml();
@@ -8042,12 +8088,27 @@ MJ.sources.register({
       return;
     }
     const n = trail.length;
+    logListenRun(trail);
     /* 说「念完」不说「听完」：接过来的那几卷只念了上次之后的那部分，全须全尾的不多 */
     toast('连卷念完 ' + n + ' 卷');
     /* 书名念多了耳朵会累：最多念三本，剩下的用「等」带过 */
     listenAnnounce('连卷念完 ' + n + ' 卷：' + trail.slice(0, 3).join('、')
       + (n > 3 ? '，等' : '') + '。架上已经没有下一卷了');
     listenRenderDynamic();
+  }
+  /* 连卷念完记一笔：收尾那句 toast 一刷新就没了，墨斋里得留个痕迹。
+     同一程里念到章末会再触发一次（用户又点了播放），名字一样、时间又挨着，就并作一次。 */
+  function logListenRun(names) {
+    const list = (names || []).filter((t) => typeof t === 'string' && t.trim()).slice(0, 12);
+    if (list.length < 2) return;
+    const runs = Array.isArray(state.listenRuns) ? state.listenRuns : [];
+    const key = list.join('|');
+    const last = runs[0];
+    if (last && Array.isArray(last.names) && last.names.join('|') === key
+      && Math.abs(Date.now() - (Number(last.at) || 0)) < 30 * 60000) return;
+    runs.unshift({ at: Date.now(), n: list.length, names: list });
+    state.listenRuns = runs.slice(0, 20);
+    save();
   }
   /* 一程听过的卷串成一行：多了就截，别把章名挤下去 */
   function trailNames(list) {
