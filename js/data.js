@@ -34,7 +34,19 @@
 
   /* 水墨书封背景图形。w = 白，d = 黑，逐层叠加出水墨层次。
    * 画幅 200×290，右上留白给竖排书名，左下留白给作者。 */
+  /* 封面的两个颜色直接拼进 SVG 属性里。书源/老备份里缺色、或是塞了个
+     `"><script>` 之类的东西时，既会渲出 stop-color="undefined"，
+     也等于开了个注入口子。只放行 #hex 与 rgb()/rgba()，其余落回墨绿。 */
+  const INK_C1 = '#2f4f46', INK_C2 = '#1b2f2a';
+  function safeColor(c, dft) {
+    const s = String(c == null ? '' : c).trim();
+    if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(s)) return s;
+    if (/^rgba?\(\s*[\d.\s,%]+\)$/i.test(s)) return s;
+    return dft;
+  }
   function motifSvg(motif, c1, c2, uid) {
+    c1 = safeColor(c1, INK_C1);
+    c2 = safeColor(c2, INK_C2);
     const w = 'rgba(255,255,255,';
     const d = 'rgba(0,0,0,';
     let art = '';

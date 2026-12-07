@@ -1086,6 +1086,15 @@
     ['#6C5878', '#382C43', '紫檀'], ['#375E68', '#1A333A', '青碧'], ['#8A4B32', '#4B2818', '唐红'],
     ['#61735F', '#2A352A', '苍青'], ['#8C6438', '#4A3419', '月赭'], ['#6C4C5C', '#32212B', '梦胭']
   ];
+  /* 封面那枚印：自定义的 → 书源自带的 → 书名首字 → 「卷」。
+     任何一环缺失都不能让封面上白纸黑字地印出「undefined」——那比留白难看多了。
+     封面编辑器也走这一个口，打开时输入框里才不会是个 undefined。 */
+  function sealOf(b, s) {
+    const own = s && s.seal;
+    if (own) return own;
+    if (b && b.seal) return b.seal;
+    return String((b && b.title) || '').replace(/[《》\s]/g, '').charAt(0) || '卷';
+  }
   function coverHtml(b, override) {
     const o = Object.assign({}, state.covers[b.id] || {}, override || {});
     const uid = 'c' + (++coverUid);
@@ -1101,8 +1110,8 @@
       : D.motifSvg(o.motif || b.motif, o.color || b.color, o.color2 || b.color2, uid);
     const text = o.hideText ? '' : `<div class="cover-mark">墨卷藏书</div>
       <div class="cover-title${tcls}">${esc(b.title)}</div>
-      <div class="cover-author">${esc(b.author)}</div>
-      <div class="cover-seal">${esc(o.seal || b.seal)}</div>`;
+      <div class="cover-author">${esc(b.author || '佚名')}</div>
+      <div class="cover-seal">${esc(sealOf(b, o))}</div>`;
     return `<div class="cover ${pic ? 'has-photo' : ''}">${art}<i class="cover-grain" aria-hidden="true"></i>${text}</div>`;
   }
   /* ---------- 自定义封面 ---------- */
@@ -1135,7 +1144,7 @@
       id,
       draft: {
         motif: s.motif || b.motif, color: s.color || b.color, color2: s.color2 || b.color2,
-        seal: s.seal || b.seal, image: s.image || null, hideText: !!s.hideText
+        seal: sealOf(b, s), image: s.image || null, hideText: !!s.hideText
       }
     };
     renderCoverEditor();
@@ -1156,7 +1165,7 @@
           <button class="icon-btn" data-action="meta-close" title="关闭">${icon('close')}</button></div>
         <div class="mm-body">
           <label>卷名<input id="metaTitle" maxlength="40" value="${esc(b.title)}" autocomplete="off"></label>
-          <label>作者<input id="metaAuthor" maxlength="24" value="${esc(b.author)}" autocomplete="off"></label>
+          <label>作者<input id="metaAuthor" maxlength="24" value="${esc(b.author || '')}" autocomplete="off"></label>
           <p class="mm-hint">只改这卷在本设备上的显示名，不会改动原文件；藏卷、封面、搜索会一起更新。</p>
         </div>
         <div class="ce-foot"><div></div>
@@ -2447,7 +2456,7 @@ MJ.sources.register({
       ${grip}
       <div class="cover-wrap">${coverHtml(b)}${badge}${unreadBadge}${finStamp}${listenStamp}${pick}${quick}</div>
       <div class="book-name">${esc(b.title)}</div>
-      <div class="book-meta"><span class="bm-text">${esc(b.author)} · ${esc(b.category)}</span>${miniTags(b)}</div>
+      <div class="book-meta"><span class="bm-text">${esc(b.author || '佚名')} · ${esc(b.category || '未分类')}</span>${miniTags(b)}</div>
       ${prog}
     </div>`;
   }
@@ -2477,7 +2486,7 @@ MJ.sources.register({
       <div class="book-row-info">
         <h3 role="heading" aria-level="2">${markText(b.title, opts.mark)} <span class="muted" style="font-size:11px;font-weight:400">/ ${markText(b.author, opts.mark)}</span></h3>
         <p>${opts.hint ? `<b style="color:var(--cinnabar);font-weight:500">${esc(opts.hint)}</b> ` : ''}${esc(b.desc || '')}</p>
-        <div class="row-tags"><span class="tag tag-red">${esc(b.status)}</span><span class="tag">${esc(b.category)}</span>
+        <div class="row-tags"><span class="tag tag-red">${esc(b.status || '已完')}</span><span class="tag">${esc(b.category || '未分类')}</span>
           <span class="tag">${esc(b.words)}</span><span class="tag">${chapNum(b)} 篇</span>${(state.finished || {})[b.id] ? '<span class="tag tag-done">读竟</span>' : ''}${miniTags(b)}</div>
       </div>
     </div>`;
@@ -3339,7 +3348,7 @@ MJ.sources.register({
       <div class="detail-info">
         <div class="muted" style="font-size:11px;letter-spacing:.2em">${esc(b.category || '未分类')} · ${esc(b.status || '来自书源')}</div>
         <h1>${esc(b.title)}</h1>
-        <div class="detail-byline">${esc(b.author)} · ${b.local ? '本地导入' : (b.online ? '维基文库' : '墨卷公版')}</div>
+        <div class="detail-byline">${esc(b.author || '佚名')} · ${b.local ? '本地导入' : (b.online ? '维基文库' : '墨卷公版')}</div>
         <div class="detail-stats">
           <div class="stat"><b>${chapters.length}</b><span>篇目</span></div>
           <div class="stat"><b>${esc(b.words)}</b><span>总字数</span></div>
@@ -3387,7 +3396,7 @@ MJ.sources.register({
           ? `<div class="review"><p>这卷来自「${esc((SRC.get(b.sourceId) || {}).name || '在线书源')}」，正文在开卷时从公共书库取回，需要联网。读到哪一章就取哪一章，不占本地空间。</p>
               <div class="row-tags" style="margin-top:8px"><span class="tag">公共书库</span><span class="tag">需联网</span></div></div>`
           : `<div class="review"><p>${esc(b.desc || '')}</p>
-              <p class="muted" style="font-size:12px;margin-top:8px">作者${esc(b.author)}，作品已入公有领域，可自由阅读与分发。全文随墨卷离线内置，断网也能读。</p>
+              <p class="muted" style="font-size:12px;margin-top:8px">作者${esc(b.author || '佚名')}，作品已入公有领域，可自由阅读与分发。全文随墨卷离线内置，断网也能读。</p>
               <div class="row-tags" style="margin-top:8px"><span class="tag">公有领域</span><span class="tag">离线可读</span>${(b.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div></div>`}
         <div class="book-note">
           <h3 role="heading" aria-level="2">我的备注
@@ -5040,7 +5049,7 @@ MJ.sources.register({
           <div class="flip-foot" id="flipFoot">—</div>
         </div>`
       : `<div class="reader-paper" id="readerPaper">
-          <div class="reader-chapter-no">${esc(b.title)} · ${esc(b.author)}</div>
+          <div class="reader-chapter-no">${esc(b.title)} · ${esc(b.author || '佚名')}</div>
           <h1>${esc(cur.title)}</h1>
           ${errMsg ? errBlock : (isComic
             ? `<div class="comic-page${comicTwo ? ' dual' : ''}" data-ch="${ch}" data-per="${comicTwo ? 2 : 1}"${comicRTL ? ' data-rtl="1"' : ''}>
@@ -8576,7 +8585,7 @@ MJ.sources.register({
       <div class="listen-main">
         <div class="listen-cover" id="listenCover">${coverHtml(b)}</div>
         <div class="listen-book">${esc(b.title)}</div>
-        <div class="listen-author">${esc(b.author)}</div>
+        <div class="listen-author">${esc(b.author || '佚名')}</div>
         ${listen.handoff && listen.handoff.title ? `<div class="listen-handoff" id="listenHandoff">
           上一卷《${esc(listen.handoff.title)}》已念完 · ${listen.handoff.resume
             ? '接着上次听到的第 ' + listen.handoff.ch + ' 章' : '这卷从第 ' + listen.handoff.ch + ' 章起'}</div>` : ''}
