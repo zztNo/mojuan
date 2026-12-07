@@ -843,7 +843,31 @@
         })(),
         bookTags: Object.assign({}, DEFAULTS.bookTags, (raw || {}).bookTags || {}),
         bookNotes: Object.assign({}, DEFAULTS.bookNotes, (raw || {}).bookNotes || {}),
-        listenPos: Object.assign({}, DEFAULTS.listenPos, (raw || {}).listenPos || {}),
+        /* 听书位置：章 / 句 / 字三条都得站得住，书架那枚「听」印和续听都靠它。
+           备份里塞进 ch:'abc'、负数、NaN 一律不收——留着会让封面挂一枚
+           「听到第 1 章」的假印，明明没听过 */
+        listenPos: (() => {
+          const src = (raw || {}).listenPos;
+          const out = {};
+          if (!src || typeof src !== 'object' || Array.isArray(src)) return out;
+          Object.keys(src).slice(0, 500).forEach((k) => {
+            const v = src[k];
+            if (!v || typeof v !== 'object') return;
+            const ch = Math.round(Number(v.ch));
+            if (!(ch >= 1 && ch <= 20000)) return;
+            const sent = Math.round(Number(v.sentIndex));
+            const ci = Number(v.charIndex);
+            const rec = {
+              ch,
+              sentIndex: sent >= 0 && Number.isFinite(sent) ? sent : 0,
+              charIndex: Number.isFinite(ci) && ci >= 0 ? Math.round(ci) : 0
+            };
+            const at = Number(v.updated);
+            if (at > 0 && Number.isFinite(at)) rec.updated = at;
+            out[k] = rec;
+          });
+          return out;
+        })(),
         /* 连卷听记：坏日子、卷数对不上、名字不是字符串的，一律不收；
            表涨到 20 条就只留最近的（这是顶多回头看一眼的账，不是档案） */
         listenRuns: (() => {
@@ -3103,38 +3127,108 @@ MJ.sources.register({
     excerptCache.set(key, out);
     return out;
   }
-  /* 书肆首页的「接着读」：同时开着三四卷的人，最常做的是回到上次停下的那一章。
-     只收「真的开过卷」的（点过加入藏卷但没读的卷 progress 也是 ch:1/pct:0，
-     那不叫在读），按上次翻页的时间倒序，最多摆三卷。 */
+  /* 听位里「听到第几章第几句」：只有真的开过口才认。
+     写 listenPos 的时机是「每句念完」，所以第一章第一句也会留下一条
+     {ch:1, sentIndex:0}——那等于还没开始，连卷把它捎上时也不该说「听到这儿」。 */
+  function listeningNowOf(b, total) {
+    const pos = (state.listenPos || {})[b.id];
+    if (!pos) return null;
+    const ch = Math.max(1, Math.min(total, Math.round(Number(pos.ch) || 1)));
+    const sent = Math.max(0, Math.round(Number(pos.sentIndex) || 0));
+    if (ch === 1 && sent === 0) return null;
+    return { ch, sent, at: Number(pos.updated) || 0, ci: Math.max(0, Number(pos.charIndex) || 0) };
+  }
+  /* 听位的 charIndex 是「整章里第几个字」，坐标跟听书自己拼的 parts
+     （章标题 + 各段，段间补一个换行）一致；翻页模式那个 co 前面还多一轮
+     「书名 · 作者」，交给 paraAtChar 会整体前移一段，所以这里另算一遍。 */
+  function listenParaOf(b, ch, ci) {
+    if (!b || !hasChapterBody(b, ch)) return -1;
+    const chs = chapterList(b);
+    if (!chs[ch - 1]) return -1;
+    const n = Number(ci);
+    if (!(n >= 0)) return -1;
+    const parts = [chs[ch - 1].title].concat(paragraphs(b, ch - 1));
+    let pos = 0, hit = -1;
+    for (let j = 0; j < parts.length; j += 1) {
+      if (pos <= n) hit = j; else break;
+      pos += String(parts[j] || '').length + 1;
+    }
+    return hit >= 1 ? hit - 1 : -1; /* parts[0] 是章标题，不是正文段 */
+  }
+  function listenChapterChars(b, ch) {
+    if (!hasChapterBody(b, ch)) return 0;
+    const ps = paragraphs(b, ch - 1);
+    let n = 0;
+    for (let i = 0; i < ps.length; i += 1) n += String(ps[i] || '').length + 1;
+    return n;
+  }
+  function readOnRowHtml(r) {
+    const pct = Math.max(1, Math.round(r.pct * 100));
+    const ago = readAgo(r.at);
+    const ex = readExcerpt(r.b, r.ch, r.pi, r.co);
+    return `<button class="read-on-row" data-action="continue-read" data-id="${esc(r.b.id)}"
+      title="接着读《${esc(r.b.title)}》· 第 ${r.ch} 章${ago ? ' · ' + ago + '翻过' : ''}">
+      <span class="ro-cover">${coverHtml(r.b)}</span>
+      <span class="ro-info">
+        <b class="ro-name">《${esc(r.b.title)}》</b>
+        <small class="ro-meta">第 ${r.ch} 章 / 共 ${r.total} 章 · 已读 ${pct}%</small>
+        ${ex ? `<small class="ro-excerpt">读到「${esc(ex)}」</small>` : ''}
+        <i class="ro-bar"><i style="width:${pct}%"></i></i>
+      </span>
+      <span class="ro-side">${ago ? `<i class="ro-ago">${ago}</i>` : ''}<span class="ro-go">接着读</span></span>
+    </button>`;
+  }
+  /* 只听不读的那一卷：听书中途不再往 state.progress 写，只写 listenPos，
+     所以纯听的卷原先在书肆首页一个入口都没有，得进藏卷找封面上的「听」印。 */
+  function listenOnRowHtml(r) {
+    const ago = readAgo(r.at);
+    const para = listenParaOf(r.b, r.ch, r.ci);
+    const ex = para >= 0 ? readExcerpt(r.b, r.ch, para) : '';
+    /* 章内比例只在正文取得到时才算：算不出来就不摆那根条，
+       宁可少画一根，也不拿句号去猜一个百分比 */
+    const clen = listenChapterChars(r.b, r.ch);
+    const pct = clen > 0 ? Math.max(1, Math.min(100, Math.round(r.ci / clen * 100))) : 0;
+    return `<button class="read-on-row is-listen" data-action="listen-resume" data-id="${esc(r.b.id)}" data-val="${r.ch}"
+      title="接着听《${esc(r.b.title)}》· 第 ${r.ch} 章 第 ${r.sent + 1} 句${ago ? ' · ' + ago + '听过' : ''}">
+      <span class="ro-cover">${coverHtml(r.b)}</span>
+      <span class="ro-info">
+        <b class="ro-name">《${esc(r.b.title)}》</b>
+        <small class="ro-meta">听到第 ${r.ch} 章 / 共 ${r.total} 章 · 第 ${r.sent + 1} 句</small>
+        ${ex ? `<small class="ro-excerpt">听到「${esc(ex)}」</small>` : ''}
+        ${pct ? `<i class="ro-bar"><i style="width:${pct}%"></i></i>` : ''}
+      </span>
+      <span class="ro-side">${ago ? `<i class="ro-ago">${ago}</i>` : ''}<span class="ro-go">接着听</span></span>
+    </button>`;
+  }
+  /* 书肆首页的「接着」：同时开着三四卷的人，最常做的是回到上次停下的地方。
+     读过的（有阅读进度）进「接着读」，只听过没读过的进「接着听」，
+     既读又听的只摆一行、点进去还是阅读器（读的位置比听的准）。
+     按各自上次的时间倒序，最多摆三卷。 */
   function readingNowHtml() {
     const done = state.finished || {};
     const rows = state.shelf.map(getBook).filter(Boolean).map((b) => {
-      const pr = state.progress[b.id];
-      if (!pr || done[b.id]) return null;
+      if (done[b.id]) return null;
       const total = Math.max(1, chapterList(b).length);
-      const ch = Math.max(1, Math.min(total, Number(pr.ch) || 1));
-      const pct = Math.max(0, Math.min(1, bookPct(b)));
-      if (!(ch > 1 || pct > 0)) return null;
-      return { b, ch, total, pct, at: Number(pr.updated) || 0, pi: Number(pr.pi), co: Number(pr.co) };
+      const pr = state.progress[b.id];
+      const pct = pr ? Math.max(0, Math.min(1, bookPct(b))) : 0;
+      const ch = pr ? Math.max(1, Math.min(total, Number(pr.ch) || 1)) : 1;
+      if (pr && (ch > 1 || pct > 0)) {
+        return { b, kind: 'read', ch, total, pct, at: Number(pr.updated) || 0,
+          pi: Number(pr.pi), co: Number(pr.co), sent: 0, ci: 0 };
+      }
+      const ln = listeningNowOf(b, total);
+      if (!ln) return null;
+      return { b, kind: 'listen', ch: ln.ch, total, pct: 0, at: ln.at,
+        pi: -1, co: -1, sent: ln.sent, ci: ln.ci };
     }).filter(Boolean).sort((x, y) => y.at - x.at);
     if (!rows.length) return '';
-    return `<div class="section">${sectionHead('接着读 · ' + rows.length + ' 卷', '去书架', 'go-shelf')}
-      <div class="read-on">${rows.slice(0, 3).map((r) => {
-        const pct = Math.max(1, Math.round(r.pct * 100));
-        const ago = readAgo(r.at);
-        const ex = readExcerpt(r.b, r.ch, r.pi, r.co);
-        return `<button class="read-on-row" data-action="continue-read" data-id="${esc(r.b.id)}"
-          title="接着读《${esc(r.b.title)}》· 第 ${r.ch} 章${ago ? ' · ' + ago + '翻过' : ''}">
-          <span class="ro-cover">${coverHtml(r.b)}</span>
-          <span class="ro-info">
-            <b class="ro-name">《${esc(r.b.title)}》</b>
-            <small class="ro-meta">第 ${r.ch} 章 / 共 ${r.total} 章 · 已读 ${pct}%</small>
-            ${ex ? `<small class="ro-excerpt">读到「${esc(ex)}」</small>` : ''}
-            <i class="ro-bar"><i style="width:${pct}%"></i></i>
-          </span>
-          <span class="ro-side">${ago ? `<i class="ro-ago">${ago}</i>` : ''}<span class="ro-go">接着读</span></span>
-        </button>`;
-      }).join('')}</div></div>`;
+    const nRead = rows.filter((r) => r.kind === 'read').length;
+    const title = nRead === rows.length ? '接着读 · ' + rows.length + ' 卷'
+      : (nRead === 0 ? '接着听 · ' + rows.length + ' 卷' : '接着 · ' + rows.length + ' 卷');
+    return `<div class="section">${sectionHead(title, '去书架', 'go-shelf')}
+      <div class="read-on">${rows.slice(0, 3)
+        .map((r) => (r.kind === 'listen' ? listenOnRowHtml(r) : readOnRowHtml(r)))
+        .join('')}</div></div>`;
   }
   function pageStore() {
     let html = '';
@@ -11145,7 +11239,9 @@ MJ.sources.register({
         rerender(); break;
       }
       /* 书架上那枚「听」印：直接开听卷，接着上次听到的那一章 */
-      case 'shelf-listen': {
+      case 'shelf-listen': case 'listen-resume': {
+        /* 书肆首页「接着听」与藏卷封面上的「听」印同一个入口：
+           章号由行自己递，openListen 再按 listenPos 的句号接下去 */
         if (id) openListen(id, Number(val) || 1);
         break;
       }
