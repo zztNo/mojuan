@@ -826,12 +826,17 @@
             });
             const up = Number(v.updated);
             if (Number.isFinite(up) && up > 0) rec.updated = up; else delete rec.updated;
-            /* 段号与段内偏移同生共死：只有段号没有偏移就当停在段首，两个都认不出来就都不留 */
-            const pi = Number(v.pi), fr = Number(v.frac);
-            if (Number.isFinite(pi) && pi >= 0 && pi < 200000) {
+            /* 段号 / 段内偏移 / 翻页的字符偏移：只认 JSON 里本来就是数字的值。
+               null、空串、'abc' 一律当没记过 —— Number(null) 会变成 0，
+               那就把「不知道停在哪」错当成「停在开头」。
+               段号与段内偏移同生共死：只有段号没有偏移就当停在段首 */
+            const pi = v.pi, fr = v.frac, co = v.co;
+            if (typeof pi === 'number' && Number.isFinite(pi) && pi >= 0 && pi < 200000) {
               rec.pi = Math.round(pi);
-              rec.frac = Number.isFinite(fr) ? Math.max(0, Math.min(1, fr)) : 0;
+              rec.frac = (typeof fr === 'number' && Number.isFinite(fr)) ? Math.max(0, Math.min(1, fr)) : 0;
             } else { delete rec.pi; delete rec.frac; }
+            if (typeof co === 'number' && Number.isFinite(co) && co >= 0 && co < 5000000) rec.co = Math.round(co);
+            else delete rec.co;
             out[k] = rec;
           });
           return out;
@@ -5755,7 +5760,12 @@ MJ.sources.register({
     }
     /* 双栏时 page 是「一屏的第一页」，末屏起点可能小于 n-1，按它算比例才能走到 100% */
     const pct = flipLastStart() > 0 ? start / flipLastStart() : 0;
-    state.progress[flipState.id] = { ch: flipState.ch, pct, updated: Date.now() };
+    /* 页码比例只在页数不变时准：字号一改页数全变，同一个比例会落到另一页去。
+       所以另记一个「这一屏第一个字在整章的第几个字」，下次开卷按字落位 */
+    state.progress[flipState.id] = {
+      ch: flipState.ch, pct, updated: Date.now(),
+      co: flipCharOffset(flipState.pages, start)
+    };
     state.lastRead = flipState.id;
     scheduleSave();
     updateReaderSeek();
@@ -9512,7 +9522,10 @@ MJ.sources.register({
       const pages = pg.pages;
       let page = 0;
       if (ui.flipHint === 'last') page = pages.length - 1;
-      else if (pr && pr.ch === ch && pr.pct > 0) page = Math.min(pages.length - 1, Math.round(pr.pct * (pages.length - 1)));
+      else if (pr && pr.ch === ch && Number(pr.co) >= 0 && pr.co <= flipCharOffset(pages, pages.length)) {
+        /* 按「第一个字」落位：换了字号页数全变，比例会漂，字数不会 */
+        page = flipPageAtOffset(pages, pr.co);
+      } else if (pr && pr.ch === ch && pr.pct > 0) page = Math.min(pages.length - 1, Math.round(pr.pct * (pages.length - 1)));
       if (ui.flipTargetPage != null) { page = Math.min(pages.length - 1, ui.flipTargetPage); ui.flipTargetPage = null; }
       ui.flipHint = null;
       flipState = { pages, page, id: b.id, ch, per: pg.per, colW: pg.colW };
