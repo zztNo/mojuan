@@ -1179,7 +1179,7 @@ body[data-theme="night"] .lp-sent {
    不做成书架卡——墨斋是账房，不是书架，这里要的是「哪几卷合上了、什么时候」。 */
 .fin-shelf { display: flex; flex-direction: column; gap: 2px; }
 /* 年格：一条细线把年份与这一年的卷隔开，年份写得淡，卷数落在右边 */
-.fin-year { display: flex; align-items: center; gap: 7px; padding: 13px 12px 5px; }
+.fin-year { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 13px 12px 5px; }
 .fin-year:first-child { padding-top: 2px; }
 .fin-year b { font: 500 12px var(--font-serif, serif); letter-spacing: .06em; color: var(--ink-2); white-space: nowrap; }
 .fin-year-cur {
@@ -1189,6 +1189,34 @@ body[data-theme="night"] .lp-sent {
 }
 .fin-year-rule { flex: 1; height: 1px; background: var(--line); }
 .fin-year-n { flex: none; font-size: 10.5px; letter-spacing: .04em; color: var(--ink-3); white-space: nowrap; }
+/* 年格下的月份谱：一条细柱代表一个月，柱子高低是这一月合上的卷数，
+   最盛那月着朱砂；只列有卷的月份，免得十二根空柱把一年摊成一张表格。 */
+.fin-months {
+  flex: 1 0 100%; display: flex; align-items: flex-end; gap: 3px;
+  margin: 9px 0 1px; padding-left: 1px;
+}
+.fin-m {
+  flex: 1 1 0; min-width: 0; height: 40px;
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 5px;
+}
+.fin-m::before {
+  content: ''; width: 100%; max-width: 24px; min-width: 6px; border-radius: 1px;
+  background: color-mix(in srgb, var(--ink-3) 58%, transparent);
+  transition: height .18s;
+}
+.fin-m[data-l="1"]::before { height: 6px; }
+.fin-m[data-l="2"]::before { height: 11px; }
+.fin-m[data-l="3"]::before { height: 16px; }
+.fin-m[data-l="4"]::before { height: 21px; }
+.fin-m.is-peak::before { background: color-mix(in srgb, var(--cinnabar) 82%, transparent); }
+.fin-m b { font: 400 10px var(--font-serif, serif); letter-spacing: .02em; color: var(--ink-3); }
+.fin-m.is-peak b { color: var(--cinnabar); font-weight: 500; }
+.fin-months-tip {
+  flex: none; margin-left: auto; align-self: flex-end; padding: 0 0 1px 8px;
+  font-size: 10px; letter-spacing: .04em; color: var(--ink-2); white-space: nowrap;
+}
+/* 三年以上、卷多的时候，柱谱也别把行撑得太挤 */
+@media (max-width: 340px) { .fin-months-tip { display: none; } }
 .fin-item {
   display: flex; align-items: center; gap: 12px; width: 100%;
   padding: 11px 12px; border: 0; border-radius: 10px;

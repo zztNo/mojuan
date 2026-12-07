@@ -4496,14 +4496,16 @@ MJ.sources.register({
 
   /* 一年一格。读完的日子会横跨好几年：一年一年收着，
      翻起来才看得出「哪年合上的卷多」，也免得每行都重复一个年份。 */
-  function finYearOf(ts) {
+  /* 日子坏了（早年备份里可能是空值、字符串、负数）一律落回今天。
+     年份与月份都从这一个口取，否则年份算今年、月份却算成 1970 年 1 月。 */
+  function finDateOf(ts) {
     const n = Number(ts);
-    return new Date(Number.isFinite(n) && n > 0 ? n : Date.now()).getFullYear();
+    return new Date(Number.isFinite(n) && n > 0 ? n : Date.now());
   }
+  function finYearOf(ts) { return finDateOf(ts).getFullYear(); }
   /* 只写月日：年份已经升到年格上去了 */
   function finMD(ts) {
-    const n = Number(ts);
-    const d = new Date(Number.isFinite(n) && n > 0 ? n : Date.now());
+    const d = finDateOf(ts);
     return (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日';
   }
   function finGroups(rows) {
@@ -4517,6 +4519,32 @@ MJ.sources.register({
       const g = map.get(y);
       return { year: y, rows: g, quotes: g.reduce((a, r) => a + r.quotes, 0) };
     });
+  }
+  /* 这一年里哪个月合上的卷多：只列有卷的月份，排成一排细柱。
+     一年读完七八卷的人，柱子高低就看出是匀着读、还是攒在某一月里读完的。 */
+  function finMonths(rows) {
+    const bins = new Array(12).fill(0);
+    rows.forEach((r) => { bins[finDateOf(r.at).getMonth()] += 1; });
+    const top = Math.max.apply(null, bins);
+    const list = bins.map((n, i) => ({ m: i + 1, n })).filter((x) => x.n > 0);
+    return { list, top, peak: bins.indexOf(top) + 1 };
+  }
+  /* 柱谱：一月一格，柱子按这一月几卷分四档高低，最盛那月着朱砂。
+     只有一年只读了两三卷、还都攒在同一个月时，柱谱看不出形状，索性不出。 */
+  function finMonthsHtml(g) {
+    if (g.rows.length < 2) return '';
+    const mo = finMonths(g.rows);
+    if (mo.list.length < 2) return '';
+    const peak = mo.top > 1 ? mo.peak : 0;
+    const bars = mo.list.map((x) => {
+      const lv = mo.top <= 1 ? 2 : Math.max(1, Math.round((x.n / mo.top) * 4));
+      const cls = x.n === mo.top && mo.top > 1 ? ' is-peak' : '';
+      return `<i class="fin-m${cls}" data-l="${lv}" title="${x.m} 月 · ${x.n} 卷"><b>${x.m}</b></i>`;
+    }).join('');
+    const label = g.year + ' 年每月合上几卷：' + mo.list.map((x) => x.m + ' 月 ' + x.n + ' 卷').join('，');
+    const tip = peak ? `<span class="fin-months-tip">最盛在 ${peak} 月</span>`
+      : '<span class="fin-months-tip">每月各一卷</span>';
+    return `<div class="fin-months" role="img" aria-label="${esc(label)}">${bars}${tip}</div>`;
   }
   function finishedShelfHtml() {
     const fin = state.finished || {};
@@ -4546,6 +4574,7 @@ MJ.sources.register({
           <b>${g.year} 年</b>${g.year === thisYear ? '<i class="fin-year-cur">今年</i>' : ''}
           <span class="fin-year-rule"></span>
           <span class="fin-year-n">${g.rows.length} 卷${g.quotes ? ' · ' + g.quotes + ' 摘' : ''}</span>
+          ${finMonthsHtml(g)}
         </div>${g.rows.map(itemHtml).join('')}`).join('')}</div>
       <div class="fin-note">读完的卷按年收在这里，点一条重看那天的读竟卡。${qs ? '这些年里留下 ' + qs + ' 条摘记。' : ''}</div>
     </div>`;
