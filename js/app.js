@@ -650,6 +650,11 @@
     history: [],
     seconds: 0,
     readLog: {},
+    /* 听墨：听书用的时间单独记一账。读墨只算「用眼睛读」的那一段——
+       原先两者混在一个数里，开着阅读器听书时听了几小时会算进读墨，
+       而从书肆直接开听又一点不记，同一个数字两种口径。 */
+    listenSeconds: 0,
+    listenLog: {},
     /* 阅读事件流：每次翻章记一条 {t, id, ch}，用于时间轴。最多留 500 条。 */
     readEvents: [],
     /* 读速样本：{[id]: {sec, n}}，n 为「读完/离开某章」的次数，sec 为累计秒数。
@@ -902,6 +907,19 @@
         webdav: Object.assign({}, DEFAULTS.webdav, (raw || {}).webdav || {}),
         proxyUrl: String((raw || {}).proxyUrl || ''),
         readLog: Object.assign({}, DEFAULTS.readLog, (raw || {}).readLog || {}),
+        listenSeconds: Math.max(0, Number((raw || {}).listenSeconds) || 0),
+        /* 听墨的每日账：只留真正的日期键，值小于零或不是数的丢掉——
+           备份里塞进 {"昨天":"很久"} 这种，统计页会印出 NaN 分钟 */
+        listenLog: (function () {
+          const src = (raw || {}).listenLog, out = {};
+          if (!src || typeof src !== 'object') return out;
+          Object.keys(src).forEach((k) => {
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(k)) return;
+            const v = Math.max(0, Number(src[k]) || 0);
+            if (v > 0) out[k] = v;
+          });
+          return out;
+        })(),
         pace: Object.assign({}, DEFAULTS.pace, (raw || {}).pace || {}),
         readEvents: Array.isArray((raw || {}).readEvents) ? raw.readEvents.slice(-500) : []
       });
@@ -2269,6 +2287,12 @@ MJ.sources.register({
     out.seconds = Math.max(Number(out.seconds) || 0, Number(inc.seconds) || 0);
     Object.keys(inc.readLog || {}).forEach((d) => {
       out.readLog[d] = Math.max(Number(out.readLog[d]) || 0, Number(inc.readLog[d]) || 0);
+    });
+    /* 听墨同样按天取大，不相加 */
+    out.listenSeconds = Math.max(Number(out.listenSeconds) || 0, Number(inc.listenSeconds) || 0);
+    out.listenLog = out.listenLog || {};
+    Object.keys(inc.listenLog || {}).forEach((d) => {
+      out.listenLog[d] = Math.max(Number(out.listenLog[d]) || 0, Number(inc.listenLog[d]) || 0);
     });
     if (Array.isArray(inc.readEvents) && inc.readEvents.length) {
       const seen = new Set((out.readEvents || []).map((e) => e.t + '|' + e.id + '|' + e.ch));
@@ -3758,9 +3782,13 @@ MJ.sources.register({
     const log = state.readLog || {};
     /* 一次都没读过的时候，不摆一排零高度的柱子，那看着像加载失败 */
     if (!Object.keys(log).length) {
+      /* 只听不读的人尤其要交代一句：他的时间记在「听墨」，藏在一个空图里
+         等于让他以为统计坏了 */
+      const heard = Object.keys(state.listenLog || {}).length > 0;
       return `<div class="section">${sectionHead('读墨记', '', '')}
         <div class="read-log rl-empty">
-          <p>还没有读墨记录。翻开任意一卷，这里会按日留下痕迹。</p>
+          <p>${heard ? '还没有读墨记录——听书的时间记在「听墨」里，这张图只记用眼睛读的那一段。'
+            : '还没有读墨记录。翻开任意一卷，这里会按日留下痕迹。'}</p>
           <button class="btn btn-ghost btn-sm" data-action="go-store">${icon('book', 'ic-sm')} 去书肆挑一卷</button>
         </div></div>`;
     }
@@ -5205,6 +5233,13 @@ MJ.sources.register({
     const done = state.checkin.last === today();
     const streak = state.checkin.streak || 0;
     const hist = Array.isArray(state.checkin.hist) ? state.checkin.hist : [];
+    /* 听墨单列：读墨只算用眼睛读的那一段，听的那几个小时另记一笔。
+       没听过就不摆这一行——空着一个「另听 0 分钟」只是噪声。
+       用了 durText：「2 小时 15 分」比「135 分钟」好读，也与连卷听记那边一个说法 */
+    const listenSec = Math.max(0, Number(state.listenSeconds) || 0);
+    const listenDur = listenSec > 0 ? durText(listenSec) : '';
+    const listenSub = !listenDur ? ''
+      : (/^不到/.test(listenDur) ? '另听' + listenDur : '另听 ' + listenDur);
     let html = head('墨斋', 'MY INK STUDIO', '读墨这件小事，值得记一笔', importBtn());
     html += `<div class="profile-card">
       <div class="profile-avatar">墨</div>
@@ -5213,7 +5248,8 @@ MJ.sources.register({
     </div>`;
     html += `<div class="stat-grid">
       <div class="stat-card"><b>${state.shelf.length}</b><span>藏书（卷）</span></div>
-      <div class="stat-card"><b>${Math.round(state.seconds / 60)}</b><span>读墨（分钟）</span></div>
+      <div class="stat-card"><b>${Math.round(state.seconds / 60)}</b><span>读墨（分钟）</span>${
+        listenSub ? `<small class="stat-sub">${listenSub}</small>` : ''}</div>
       <div class="stat-card"><b>${chapterCount}</b><span>读过篇目</span></div>
       <div class="stat-card"><b>${opened}</b><span>开卷（卷）</span></div>
     </div>`;
@@ -9599,6 +9635,10 @@ MJ.sources.register({
     clearTimeout(listenTimer); clearInterval(listenTick);
     listenDropAudio();
     listenCommitProgress(true); /* 强制补上最后一句，别被 1.2s 节流吃掉 */
+    /* 收听这一刀同样要切干净：此刻 active 还是 true，这次结算只把起点拨到
+       现在、不往读墨里记（听的那段已由 listenAddSecond 记过），
+       紧接着的 active=false 之后，阅读器再结算就是从零开始 */
+    if (readerSession) accrueReadTime(Date.now());
     listen.active = false; listen.playing = false; listen.expanded = true;
     listen.pausedByHide = false;
     listen.trail = []; listen.trailIds = []; listen.trailEnd = false; /* 这一程到此为止 */
@@ -9622,6 +9662,9 @@ MJ.sources.register({
       try { const rec = await loadContent(id); if (rec && rec.chapters) { contentCache[id] = rec; cacheTouch(id); } } catch (e) { /* 忽略 */ }
     }
     if (!listen.active) {
+      /* 开听这一刀要切在「读墨」与「听墨」之间：先把此前用眼睛读的那一段结算掉，
+         否则它会在 active 变 true 后的第一次结算里被当成「听着的时间」跳过，白白丢掉 */
+      if (readerSession) accrueReadTime(Date.now());
       listen.prevOverflow = document.body.style.overflow;
       try { history.pushState({ mojuanListen: true }, ''); } catch (e) { /* 忽略 */ }
     }
@@ -9682,7 +9725,10 @@ MJ.sources.register({
       if (!listen.active) return;
       /* 正在念、页面又没躲到后台，这一秒算进这一程的时长。
          不看 pausedByHide 的话，切走一个钟头回来会把一小时都记成「听了一小时」 */
-      if (listen.playing && !listen.pausedByHide && !document.hidden) listen.runSec += 1;
+      if (listen.playing && !listen.pausedByHide && !document.hidden) {
+        listen.runSec += 1;
+        listenAddSecond();
+      }
       listenTimerCheck();
       listenRenderDynamic();
       /* 每秒顺带巡检：onend 丢了的句子在这里被捞回来 */
@@ -9850,11 +9896,25 @@ MJ.sources.register({
   function accrueReadTime(now) {
     if (!readerSession) return;
     const sec = Math.max(0, (now - readerSession.start) / 1000);
-    state.seconds += sec;
-    state.readLog = state.readLog || {};
-    const d = today();
-    state.readLog[d] = (state.readLog[d] || 0) + sec;
+    /* 听着的时候阅读器还开着，但这段工夫不是「用眼睛读」的——
+       时间由 listenTick 记进听墨，这里只把计时起点拨过去，
+       否则同一小时会在读墨与听墨里各记一遍（原先正是读墨一栏吃掉全部听书时长） */
+    if (!listen.active) {
+      state.seconds += sec;
+      state.readLog = state.readLog || {};
+      const d = today();
+      state.readLog[d] = (state.readLog[d] || 0) + sec;
+    }
     readerSession.start = now;
+  }
+  /* 听墨：每秒 1 秒。与 listenTick 里那句 runSec += 1 同一个门槛
+     （正在念、没切到后台、页面也没躲在后面），听书页与书肆里开听都记。
+     只动内存，落盘交给原有的 save 节奏与关卷时那一次。 */
+  function listenAddSecond() {
+    state.listenSeconds = (Number(state.listenSeconds) || 0) + 1;
+    state.listenLog = state.listenLog || {};
+    const d = today();
+    state.listenLog[d] = (Number(state.listenLog[d]) || 0) + 1;
   }
   function startReadClock(id, ch) {
     stopReadClock();

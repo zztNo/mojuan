@@ -541,6 +541,12 @@ body.shelf-dragging, body.shelf-dragging .shelf-grip { cursor: grabbing; }
 .stat-card { padding: 18px; border-radius: 12px; background: var(--paper-2); border: 1px solid var(--line); text-align: center; }
 .stat-card b { display: block; font-family: var(--font-serif); font-size: 23px; }
 .stat-card span { font-size: 11.5px; color: var(--ink-3); }
+/* 读墨卡底下那行「另听 N 分钟」：比正标签再淡一档，主数字仍是读的那部分 */
+.stat-sub {
+  display: block; margin-top: 5px; font-size: 10.5px; letter-spacing: .02em;
+  color: color-mix(in srgb, var(--ink-3) 78%, transparent);
+  font-variant-numeric: tabular-nums;
+}
 .checkin-card { display: flex; align-items: center; gap: 16px; padding: 20px 24px; border-radius: var(--radius); background: var(--paper-2); border: 1px solid var(--line); margin-top: 18px; }
 .checkin-days { display: flex; gap: 8px; flex: 1; flex-wrap: wrap; }
 .day-dot { display: flex; flex-direction: column; align-items: center; gap: 5px; font-size: 10.5px; color: var(--ink-3); }
