@@ -1180,8 +1180,20 @@ body[data-theme="night"] .lp-sent {
 .fin-shelf { display: flex; flex-direction: column; gap: 2px; }
 /* 书肆首页的「近期读竟」：一排刚合上的卷，封面右上盖一枚朱砂「竟」，
    底下写「昨天读完」——这里问的不是「哪一天」，是「有多近」 */
-.fin-recents { grid-auto-columns: 104px; gap: 16px; padding-top: 6px; }
+.fin-recents { grid-auto-columns: 104px; gap: 16px; padding-top: 6px; align-items: start; }
+.fin-recent-item { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
 .fin-recent { display: flex; flex-direction: column; gap: 5px; min-width: 0; text-align: left; }
+/* 「同类还有 N 卷」：读完一本最想问的下一句就是它。
+   做在卡片外面——卡片本身就是按钮，胶囊得住在外头才点得动 */
+.fin-recent-cat {
+  align-self: flex-start; max-width: 100%; padding: 1px 7px; border-radius: 999px;
+  font-size: 10.5px; letter-spacing: .02em; line-height: 1.6;
+  color: var(--ink-3); background: var(--paper-2);
+  border: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.fin-recent-cat:hover, .fin-recent-cat:focus-visible {
+  color: var(--cinnabar); border-color: color-mix(in srgb, var(--cinnabar) 42%, transparent);
+}
 .fin-recent .cover { box-shadow: 2px 4px 11px rgba(30, 26, 18, .17); }
 .fin-recent-mark {
   position: absolute; right: 5px; top: 5px; z-index: 6;

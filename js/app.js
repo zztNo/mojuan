@@ -4592,6 +4592,12 @@ MJ.sources.register({
     if (days < 365) return Math.round(days / 30) + ' 个月前读完';
     return Math.round(days / 365) + ' 年前读完';
   }
+  /* 这一类里还有几卷（不含这一本自己）：读完一本最想问的就是
+     「这路子还有别的吗」，把数报在手边，省得自己去分类页数 */
+  function sameCatN(b) {
+    if (!b || !b.category) return 0;
+    return allBooks().filter((x) => x.category === b.category && x.id !== b.id).length;
+  }
   /* 书肆首页的「近期读竟」：读完一卷再回来找下一本，是这儿最常发生的事。
      只摆最近 45 天合上的几卷（最多 4 卷），久了就不摆——半年前的旧账
      冒充「近期」，不如去墨斋慢慢翻。 */
@@ -4607,14 +4613,21 @@ MJ.sources.register({
       return { b, at };
     }).filter(Boolean).sort((x, y) => y.at - x.at);
     if (!rows.length) return '';
-    return `<div class="section">${sectionHead('近期读竟 · ' + rows.length + ' 卷', '看已竟', 'go-me-fin')}
-      <div class="book-hscroll fin-recents">${rows.slice(0, 4).map((r) => `
+    /* 同类那个小胶囊是卡片之外的兄弟按钮：卡片本身已经是 button，
+       里面再套一个 button，点哪儿都只算外层的 */
+    const item = (r) => {
+      const n = sameCatN(r.b);
+      return `<div class="fin-recent-item">
         <button class="fin-recent" data-action="open-finish-card" data-val="${esc(r.b.id)}"
           title="重看《${esc(r.b.title)}》的读竟卡">
           <span class="cover-wrap">${coverHtml(r.b)}<i class="fin-recent-mark">竟</i></span>
           <b class="fin-recent-name">《${esc(r.b.title)}》</b>
           <small class="fin-recent-ago">${esc(finAgo(r.at))}</small>
-        </button>`).join('')}</div></div>`;
+        </button>${n ? `<button class="fin-recent-cat" data-action="quick-cat" data-val="${esc(r.b.category)}"
+          title="看「${esc(r.b.category)}」这一类里的 ${n} 卷">同类 ${n} 卷</button>` : ''}</div>`;
+    };
+    return `<div class="section">${sectionHead('近期读竟 · ' + rows.length + ' 卷', '看已竟', 'go-me-fin')}
+      <div class="book-hscroll fin-recents">${rows.slice(0, 4).map(item).join('')}</div></div>`;
   }
   function finGroups(rows) {
     const map = new Map();
