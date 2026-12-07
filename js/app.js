@@ -3014,15 +3014,16 @@ MJ.sources.register({
     return `<div class="section">${sectionHead('接着读 · ' + rows.length + ' 卷', '去书架', 'go-shelf')}
       <div class="read-on">${rows.slice(0, 3).map((r) => {
         const pct = Math.max(1, Math.round(r.pct * 100));
+        const ago = readAgo(r.at);
         return `<button class="read-on-row" data-action="continue-read" data-id="${esc(r.b.id)}"
-          title="接着读《${esc(r.b.title)}》· 第 ${r.ch} 章">
+          title="接着读《${esc(r.b.title)}》· 第 ${r.ch} 章${ago ? ' · ' + ago + '翻过' : ''}">
           <span class="ro-cover">${coverHtml(r.b)}</span>
           <span class="ro-info">
             <b class="ro-name">《${esc(r.b.title)}》</b>
             <small class="ro-meta">第 ${r.ch} 章 / 共 ${r.total} 章 · 已读 ${pct}%</small>
             <i class="ro-bar"><i style="width:${pct}%"></i></i>
           </span>
-          <span class="ro-go">接着读</span>
+          <span class="ro-side">${ago ? `<i class="ro-ago">${ago}</i>` : ''}<span class="ro-go">接着读</span></span>
         </button>`;
       }).join('')}</div></div>`;
   }
@@ -4650,19 +4651,29 @@ MJ.sources.register({
     const d = finDateOf(ts);
     return (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日';
   }
-  /* 几天前读完的：书肆里说「昨天读完」比「12 月 6 日读完」更像人话——
-     那里问的不是「哪一天」，是「有多近」。按整日算，不按小时，
-     否则早上读完的书到了晚上就成了「0 天前」 */
-  function finAgo(ts) {
-    const d = finDateOf(ts);
+  /* 距今多远，按整日算不按小时：早上翻的卷到晚上仍是「今天」，
+     否则会写成「0 天前」。ts 不是正数（老状态里没记时间）就返回空串，
+     让调用方自己决定不写这一句，而不是谎称「今天」 */
+  function agoText(ts) {
+    const n = Number(ts);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    const d = new Date(n);
     const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
     const days = Math.round((day(new Date()) - day(d)) / 86400000);
-    if (days <= 0) return '今天读完';
-    if (days === 1) return '昨天读完';
-    if (days < 30) return days + ' 天前读完';
-    if (days < 365) return Math.round(days / 30) + ' 个月前读完';
-    return Math.round(days / 365) + ' 年前读完';
+    if (days <= 0) return '今天';
+    if (days === 1) return '昨天';
+    if (days < 30) return days + ' 天前';
+    if (days < 365) return Math.round(days / 30) + ' 个月前';
+    return Math.round(days / 365) + ' 年前';
   }
+  /* 几天前读完的：书肆里说「昨天读完」比「12 月 6 日读完」更像人话——
+     那里问的不是「哪一天」，是「有多近」 */
+  function finAgo(ts) {
+    const s = agoText(ts);
+    return s ? s + '读完' : '今天读完';
+  }
+  /* 「接着读」行尾那句：这一卷上次是什么时候翻的 */
+  function readAgo(ts) { return agoText(ts); }
   /* 这一类里还有几卷（不含这一本自己）：读完一本最想问的就是
      「这路子还有别的吗」，把数报在手边，省得自己去分类页数 */
   function sameCatN(b) {

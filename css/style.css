@@ -306,6 +306,13 @@ img, svg { display: block; }
 .ro-bar { display: block; height: 3px; border-radius: 3px; background: var(--paper-3); overflow: hidden; margin-top: 1px; }
 .ro-bar i { display: block; height: 100%; border-radius: 3px; background: var(--cinnabar); }
 .ro-go { flex: none; font-size: 11.5px; letter-spacing: .06em; color: var(--jade); white-space: nowrap; }
+/* 「接着读」右边一列：上头一行小字说上次多远，下头才是「接着读」。
+   时间不能塞进 .ro-meta，那里已经有章号与百分比，再加就挤成省略号 */
+.ro-side { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+.ro-ago {
+  font-style: normal; font-size: 10px; letter-spacing: .04em;
+  color: var(--ink-3); white-space: nowrap; opacity: .85;
+}
 .continue-card {
   display: flex; gap: 22px; align-items: center; padding: 20px 24px; border-radius: var(--radius);
   background: var(--paper-2); border: 1px solid var(--line); box-shadow: var(--shadow-sm);
