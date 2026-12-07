@@ -8989,19 +8989,54 @@ MJ.sources.register({
     if (s < 120) return '不到 2 分钟';
     return '约 ' + durText(s);
   }
-  /* 章名底下那一行：这一章还剩多久，这一卷还剩几章。
+  /* 整卷还剩多久：本章剩的字（精确）+ 其余各章的字数合计，与进度条同一把尺子。
+     其余章的字数直接数 contentCache 里的原始段落，不走 paragraphs()——
+     那一趟会逐段跑正则净化与简繁转换，一千章的书全洗一遍要好几秒，
+     而这里要的只是一个「约」。反过来，**只要有一章还算不出字数，整卷就不报时长**：
+     拿「平均每章」乘剩余章数是编的，前几章是序、后几章是附录的卷会差出半小时。
+     算出来的和按「书 + 从哪章起」缓存，翻页、换章才重算，不跟着每秒的进度重来。 */
+  function listenRestChars(b, ch) {
+    const key = b.id + ':' + ch;
+    if (listen.restKey === key) return listen.restChars;
+    listen.restKey = key; listen.restChars = -1;
+    const rec = contentCache[b.id];
+    const total = chapterList(b).length;
+    let n = 0;
+    for (let c = ch + 1; c <= total; c += 1) {
+      const item = rec && rec.chapters && rec.chapters[c - 1];
+      let ps = (item && item.paras && item.paras.length) ? item.paras : null;
+      if (!ps && !b.local) {
+        let sync = null;
+        try { sync = SRC.getChapterSync(b.id, c); } catch (e) { sync = null; }
+        if (sync && sync.length) ps = sync;
+      }
+      if (!ps) { listen.restChars = -1; return -1; }
+      for (let i = 0; i < ps.length; i += 1) n += String(ps[i] || '').length + 1;
+    }
+    listen.restChars = n;
+    return n;
+  }
+  /* 整卷时长不进「不到 N 分钟」那个细档：那是给本章收尾用的，
+     一卷听完起码几十分钟，说「约 1 小时 20 分」才像句话 */
+  function listenBookDur(sec) {
+    const s = Math.max(0, Number(sec) || 0);
+    return s < 120 ? listenLeftDur(s) : '约 ' + durText(s);
+  }
+  /* 章名底下那一行：这一章还剩多久，这一卷还剩几章、听完大概还要多久。
      时长拿 listenCharsPerSec() 折算——与进度条右边那个总时长同一把尺子，
-     不另造一个估算（换语速时两边一起变，读者才不会觉得数字对不上）。
-     整卷只说章数不说时长：哪几章还没取到正文也一样数得清，而它们的字数
-     现在还不知道，硬折成一串分钟数就是编的。 */
+     不另造一个估算（换语速时两边一起变，读者才不会觉得数字对不上）。 */
   function listenRestText() {
     if (!listen.active) return '';
     const b = getBook(listen.bookId);
     const chs = b ? chapterList(b) : [];
+    const cps = listenCharsPerSec();
     const left = Math.max(0, String(listen.text || '').length - (Number(listen.charIndex) || 0));
-    const bits = [left > 0 ? '本章还剩' + listenLeftDur(left / listenCharsPerSec()) : '本章已念完'];
-    if (chs.length > listen.ch) bits.push('本卷还剩 ' + (chs.length - listen.ch) + ' 章');
-    else if (chs.length) bits.push('本卷最后一章');
+    const bits = [left > 0 ? '本章还剩' + listenLeftDur(left / cps) : '本章已念完'];
+    if (chs.length > listen.ch) {
+      bits.push('本卷还剩 ' + (chs.length - listen.ch) + ' 章');
+      const rest = b ? listenRestChars(b, listen.ch) : -1;
+      if (rest > 0) bits.push('听完' + listenBookDur((left + rest) / cps));
+    } else if (chs.length) bits.push('本卷最后一章');
     return bits.join(' · ');
   }
   /* 元数据只在换章、换卷时重建：每句都 new 一次 MediaMetadata，

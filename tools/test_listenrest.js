@@ -45,12 +45,31 @@ function restText(sec) {
   if (sec < 120) return '不到 2 分钟';
   return '约 ' + Math.round(sec / 60) + ' 分钟';
 }
+/* 与页面里 durText 同一套：整卷时长走粗档（「1 小时 20 分」比「80 分钟」好读） */
+function durLike(sec) {
+  const n = Math.max(0, Math.round(Number(sec) || 0));
+  if (!n) return '';
+  if (n < 60) return '不到 1 分钟';
+  const m = Math.round(n / 60);
+  if (m < 60) return m + ' 分钟';
+  const h = Math.floor(m / 60), mm = m % 60;
+  return h + ' 小时' + (mm ? ' ' + mm + ' 分' : '');
+}
+function bookRestText(sec) { return sec < 120 ? restText(sec) : '约 ' + durLike(sec); }
+/* 其余各章的正文段字数（不含章标题——listenRestChars 数的就是这些） */
+function restBodyChars(id, ch) {
+  let n = 0;
+  for (let c = ch + 1; c <= CH_TOTAL; c += 1) n += chapLen(id, c) - ('第' + c + '章').length;
+  return n;
+}
 function expectRest(id, ch, rate, fromChar) {
   const len = chapLen(id, ch);
   const left = Math.max(0, len - (fromChar || 0));
   const main = left > 0 ? '本章还剩' + restText(left / (rate * 4.6)) : '本章已念完';
   const rest = CH_TOTAL - ch;
-  return main + ' · ' + (rest > 0 ? '本卷还剩 ' + rest + ' 章' : '本卷最后一章');
+  if (!rest) return main + ' · 本卷最后一章';
+  const sec = (left + restBodyChars(id, ch)) / (rate * 4.6);
+  return main + ' · 本卷还剩 ' + rest + ' 章 · 听完' + bookRestText(sec);
 }
 
 function seedSource(arg) {
@@ -226,11 +245,13 @@ const toSec = (t) => {
     await p.waitForTimeout(320);
     const after = await snap(p);
     /* 三个档都要认得：拖到一半往往落进「不到 2 分钟」，只认「约 N 分钟」会漏 */
+    /* 只看第一段「本章还剩…」：整卷那句里也有「约」，全文取第一个会拿错 */
     const m = (t) => {
-      const k = /约 (\d+) 分钟/.exec(t);
+      const head = String(t).split(' · ')[0];
+      const k = /约 (\d+) 分钟/.exec(head);
       if (k) return Number(k[1]) * 60;
-      if (/不到 2 分钟/.test(t)) return 120;
-      if (/不到 1 分钟/.test(t)) return 60;
+      if (/不到 2 分钟/.test(head)) return 120;
+      if (/不到 1 分钟/.test(head)) return 60;
       return -1;
     };
     const mb = m(before.text), ma = m(after.text);
