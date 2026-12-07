@@ -922,7 +922,7 @@ body[data-theme="night"] .lp-sent {
 /* 开卷落回上次那一段：一道青竹竖线，静悄悄地淡掉。
    与搜索命中（朱砂脉动）分色：朱砂说「你要找的是这里」，青竹说「你上次停在这是」。
    不弹层、不加文字——正文边上多一行字就得推挤排版，读到一半挪一下最扫兴 */
-.reader-paper p.resume-hit { animation: rsPulse 3.2s ease forwards; }
+.reader-paper p.resume-hit, .flip-page p.resume-hit { animation: rsPulse 3.2s ease forwards; }
 @keyframes rsPulse {
   0% { background: color-mix(in srgb, var(--jade) 14%, transparent); box-shadow: inset 3px 0 0 color-mix(in srgb, var(--jade) 78%, transparent); border-radius: 3px; }
   55% { background: color-mix(in srgb, var(--jade) 9%, transparent); box-shadow: inset 3px 0 0 color-mix(in srgb, var(--jade) 62%, transparent); border-radius: 3px; }

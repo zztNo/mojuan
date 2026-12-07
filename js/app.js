@@ -994,7 +994,10 @@
     bmNote: -1, panelFrom: null, searchFrom: null, modalFrom: null,
     tocLoading: false, tocFailed: false, tocOffline: false, storageFull: false,
     srcHealth: {}, srcChecking: false, comicPer: 1,
-    shelfFt: false, ftQ: '', ftBusy: false, pendingHit: null
+    shelfFt: false, ftQ: '', ftBusy: false, pendingHit: null,
+    /* 翻页模式开卷按「第几个字」落位时，先把折出来的段号存这儿，
+       等这一页真的铺进 DOM 再标那道青竹痕（标完就清，翻页不再重复标） */
+    resumePi: -1, resumeArmed: false
   };
   let readerSession = null;
   let lastFocus = null;   /* { hash, key }：跨页返回时把焦点还给原来那个控件 */
@@ -5842,6 +5845,14 @@ MJ.sources.register({
     scheduleSave();
     updateReaderSeek();
     syncBookmarkBtn();
+    /* 开卷按字落位那一次，给折出来的段落标一道青竹痕；标完就清，之后翻页不再标。
+       那一段若不在这一屏（双栏切分、正文改过），就干脆不标——标到页首会指错段 */
+    if (ui.resumeArmed) {
+      ui.resumeArmed = false;
+      const mark = fp.querySelector('p[data-fi="' + (ui.resumePi + 2) + '"]');
+      ui.resumePi = -1;
+      if (mark) markResume(mark);
+    }
   }
   function renderFlipPage(dir) {
     const fp = $('#flipPage'); if (!fp || !flipState.pages.length) return;
@@ -9609,11 +9620,19 @@ MJ.sources.register({
       if (W < 60 || H < 80) return;
       const pg = paginateFlip(fp, flipItems(b, ch), H, b.id, ch);
       const pages = pg.pages;
+      /* 上次没消费完的落点标记不许带过来：换章 / 换卷时它已经失效了 */
+      ui.resumeArmed = false;
+      ui.resumePi = -1;
       let page = 0;
       if (ui.flipHint === 'last') page = pages.length - 1;
       else if (pr && pr.ch === ch && Number(pr.co) >= 0 && pr.co <= flipCharOffset(pages, pages.length)) {
         /* 按「第一个字」落位：换了字号页数全变，比例会漂，字数不会 */
         page = flipPageAtOffset(pages, pr.co);
+        /* 落位是准的，但翻页时一屏就是一整页，读者看不出这一屏是不是上次那一屏。
+           顺着这个字折回段号，等这一页铺进 DOM 就给那一段留同样的青竹痕。
+           折不出段号（正文改过）就不标，宁可空着也不指错段 */
+        const rp = paraAtChar(b, ch, pr.co);
+        if (!ui.pendingHit && rp >= 0) { ui.resumePi = rp; ui.resumeArmed = true; }
       } else if (pr && pr.ch === ch && pr.pct > 0) page = Math.min(pages.length - 1, Math.round(pr.pct * (pages.length - 1)));
       if (ui.flipTargetPage != null) { page = Math.min(pages.length - 1, ui.flipTargetPage); ui.flipTargetPage = null; }
       ui.flipHint = null;
