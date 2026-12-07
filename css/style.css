@@ -218,6 +218,21 @@ img, svg { display: block; }
   font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 body[data-theme="night"] .tag.tag-hear { border-color: color-mix(in srgb, var(--jade) 46%, transparent); }
+/* 列表里那一卷「听了几成」：与「听过 X」并排的另一枚青竹小签，不混进旧签的文字 */
+.tag.tag-pct {
+  color: var(--jade);
+  border-color: color-mix(in srgb, var(--jade) 40%, transparent);
+  background: color-mix(in srgb, var(--jade) 9%, transparent);
+  font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 10.5px;
+}
+body[data-theme="night"] .tag.tag-pct {
+  border-color: color-mix(in srgb, var(--jade) 62%, transparent);
+  background: color-mix(in srgb, var(--jade) 26%, transparent);
+  color: color-mix(in srgb, var(--jade) 60%, #fff);
+  font-weight: 600;
+}
+/* 两枚签捆在一起换行，别让成数单吊在标签行第二行 */
+.tag-hear-pair { display: inline-flex; align-items: center; gap: 4px; flex: none; }
 .score { color: var(--cinnabar); font-weight: 700; font-family: var(--font-serif); }
 .muted { color: var(--ink-3); }
 .divider { height: 1px; background: var(--line); margin: 20px 0; }
@@ -371,6 +386,29 @@ body[data-theme="night"] .tag.tag-hear { border-color: color-mix(in srgb, var(--
   content: ''; flex: none; width: 2px; height: 10px; border-radius: 1px;
   background: var(--jade); opacity: .85;
 }
+/* 「已听约 17%」与那行时长同一行、各占一截：时长那截可收缩，小签永不被截成半句。
+   成数是独立兄弟节点，.book-hear 那行仍旧只说「听过 X」，两笔账不混在一句里。 */
+.book-card .book-hear-row { display: flex; align-items: center; gap: 5px; min-width: 0; margin-top: 4px; }
+.book-card .book-hear-row .book-hear { flex: 1 1 auto; margin-top: 0; }
+.book-card .book-hear-pct {
+  flex: none; font-style: normal; font-size: 10px; white-space: nowrap;
+  padding: 1px 5px; border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--jade) 40%, transparent);
+  background: color-mix(in srgb, var(--jade) 9%, transparent);
+  color: var(--jade);
+  font-variant-numeric: tabular-nums;
+}
+body[data-theme="night"] .book-hear-pct {
+  border-color: color-mix(in srgb, var(--jade) 66%, transparent);
+  background: color-mix(in srgb, var(--jade) 28%, transparent);
+  color: color-mix(in srgb, var(--jade) 60%, #fff);
+  font-size: 10.5px; font-weight: 600;
+}
+/* 网格一列本就窄（430 上一列才百来像素），硬塞成数会把「听过 2 小时 15 分」截成半句：
+   481px 以下把小签收进「听过 X」与「听」印的 title，主账一个字不动。
+   列表行横着宽得多，到 360 才收。宽屏、列表 430 上两笔账并排都在。 */
+@media (max-width: 480px) { .book-card .book-hear-pct { display: none; } }
+@media (max-width: 420px) { .tag.tag-pct { display: none; } }
 .cover-badge {
   position: absolute; left: -3px; top: 8px; z-index: 5; background: var(--cinnabar); color: #fff8ec;
   font-size: 10px; padding: 2px 7px; border-radius: 3px 3px 3px 0; letter-spacing: .05em;

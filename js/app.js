@@ -2543,7 +2543,13 @@ MJ.sources.register({
        「坐下来听完的」和「听两句就走的」。只看账、不依赖 listenPos——听位清了账还在；
        不到一分钟不摆，与卷详情页、听墨排行同一条线。 */
     const hear = listenSpanText(b.id);
-    const hearLine = hear ? `<div class="book-hear">听过 ${esc(hear)}</div>` : '';
+    /* 「听了多久」与「听了几成」是两笔：成数走 listenPctOf（→ listenBookPct），
+       与卷详情页、听墨排行、书肆「接着听」同一把尺子、同一句话。做成与那行字
+       平级的独立小签，不塞进 .book-hear 的文本里——旧的那行仍只说时长，
+       卡片扫一眼两笔都在。没听位、没开过口、不足一分钟、老备份没有这笔账，
+       listenPctOf / listenSpanText 自己会整句不写，不编一个成数。 */
+    const hearPct = hear ? listenPctOf(b) : '';
+    const hearLine = hear ? `<div class="book-hear-row"><div class="book-hear"${hearPct ? ` title="${esc(hearPct)}"` : ''}>听过 ${esc(hear)}</div>${hearPct ? `<i class="book-hear-pct">${esc(hearPct)}</i>` : ''}</div>` : '';
     /* 藏卷卡角标：未读章节数，红=在读、灰=未开始（对应阅读的红/灰小数字） */
     const total = Math.max(1, chapterList(b).length);
     const unread = Math.max(0, total - (pr ? Math.max(1, Number(pr.ch) || 1) : 1));
@@ -2562,7 +2568,7 @@ MJ.sources.register({
     const lspan = hear;
     const listenStamp = lpos
       ? `<button type="button" class="listen-stamp" data-action="shelf-listen" data-id="${b.id}" data-val="${lch}"
-           title="听过 · 听到第 ${lch} 章${lspan ? ' · 本卷听了 ' + lspan : ''}${lpos.updated ? ' · ' + finMD(lpos.updated) : ''}，点一下接着听"
+           title="听过 · 听到第 ${lch} 章${lspan ? ' · 本卷听了 ' + lspan : ''}${hearPct ? ' · ' + esc(hearPct) : ''}${lpos.updated ? ' · ' + finMD(lpos.updated) : ''}，点一下接着听"
            aria-label="听《${esc(b.title)}》，接着第 ${lch} 章">听</button>` : '';
     const picked = ui.selected.has(b.id);
     const pick = opts.edit
@@ -2608,7 +2614,12 @@ MJ.sources.register({
     /* 列表视图同样露出这一卷的听时：网格卡底下有一行，切到列表不能凭空消失。
        挤进 tags 里比另起一行省地方，青竹边框与「读竟」签分得开。 */
     const hear = listenSpanText(b.id);
-    const hearTag = hear ? `<span class="tag tag-hear">听过 ${esc(hear)}</span>` : '';
+    /* 列表签同理：成数是另一枚签，与「听过 X」并排，不混进旧签的文字里 */
+    const hearPct = hear ? listenPctOf(b) : '';
+    /* 两枚签捆成一组：标签行放不下时一起换到下一行，不会把「已听约 X%」孤零零甩开 */
+    const hearTag = hear
+      ? `<span class="tag-hear-pair"><span class="tag tag-hear"${hearPct ? ` title="${esc(hearPct)}"` : ''}>听过 ${esc(hear)}</span>${hearPct ? `<span class="tag tag-pct">${esc(hearPct)}</span>` : ''}</span>`
+      : '';
     /* 列表视图也得说清「这卷读到哪了」：网格卡上有「已读 42% · 第3章」，
        列表行原先只有书名和简介，自己藏的卷一看全一样，认不出哪本在读。
        只给藏卷、真开过卷、还没读完的写；已读完的册面已有「读竟」签，再报 100% 是废话。 */
