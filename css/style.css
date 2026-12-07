@@ -2227,6 +2227,14 @@ body[data-theme="night"] .rank-tab.active { background: #333c3e; color: #e8a08d;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .listen-chapter { margin-top: 8px; font-family: var(--font-serif); font-size: 13px; color: var(--lmark); }
+/* 章名底下：这一章还剩多久、这一卷还剩几章。比章名淡一档，
+   一眼扫得到、又不抢「在念哪一章」那一行 */
+.listen-rest {
+  margin-top: 5px; max-width: min(520px, 88vw);
+  font-size: 11px; letter-spacing: .03em; line-height: 1.6; color: var(--lsub);
+  font-variant-numeric: tabular-nums;
+}
+.listen-rest:empty { display: none; }
 /* 连卷听完的收尾：这一程走过哪几卷，串成一行。只在停下那一刻出现，手动换章就收起 */
 .listen-trail {
   margin-top: 7px; max-width: min(520px, 88vw);

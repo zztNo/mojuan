@@ -8095,6 +8095,13 @@ MJ.sources.register({
       const text = title + (listen.busy ? ' · 正在取回…' : '');
       if (chEl.textContent !== text) chEl.textContent = text;
     }
+    /* 章名底下那一行：每秒算一遍，但只在分钟数变了才写 DOM——
+       每分钟一次的跳动不吵，一秒钟一次的重排会把这块字抖得看不清 */
+    const restEl = $('#listenRest');
+    if (restEl) {
+      const rest = listenRestText();
+      if (restEl.textContent !== rest) restEl.textContent = rest;
+    }
     const rate = $('#ltRate'); if (rate) rate.textContent = '语速 ' + fmtRate(listen.rate) + '×';
     /* 一个键同时背「范围」和「定时」两件事：有定时就把更紧急的倒计时顶上去，
        没定时显示范围；剩不到一分钟直接报秒，免得挂着一个「0 分」像坏了。 */
@@ -8876,6 +8883,30 @@ MJ.sources.register({
   }
   /* 字/秒：与进度条的估算共用一套，别一个说 4.6 一个字、另一个说 5.6 */
   function listenCharsPerSec() { return Math.max(1, (clampRate(listen.rate) || 1) * 4.6); }
+  /* 剩余时长怎么说：两分钟以内只报「不到 N 分钟」——这一段正好是进度条上
+     看得见分秒的地方，再折成「约 1 分钟」会把 86 秒说少一半，反倒对不上；
+     两分钟往上才进「约 N 分钟」的粗档，那时差几十秒没人会计较。 */
+  function listenLeftDur(sec) {
+    const s = Math.max(0, Number(sec) || 0);
+    if (s < 60) return '不到 1 分钟';
+    if (s < 120) return '不到 2 分钟';
+    return '约 ' + durText(s);
+  }
+  /* 章名底下那一行：这一章还剩多久，这一卷还剩几章。
+     时长拿 listenCharsPerSec() 折算——与进度条右边那个总时长同一把尺子，
+     不另造一个估算（换语速时两边一起变，读者才不会觉得数字对不上）。
+     整卷只说章数不说时长：哪几章还没取到正文也一样数得清，而它们的字数
+     现在还不知道，硬折成一串分钟数就是编的。 */
+  function listenRestText() {
+    if (!listen.active) return '';
+    const b = getBook(listen.bookId);
+    const chs = b ? chapterList(b) : [];
+    const left = Math.max(0, String(listen.text || '').length - (Number(listen.charIndex) || 0));
+    const bits = [left > 0 ? '本章还剩' + listenLeftDur(left / listenCharsPerSec()) : '本章已念完'];
+    if (chs.length > listen.ch) bits.push('本卷还剩 ' + (chs.length - listen.ch) + ' 章');
+    else if (chs.length) bits.push('本卷最后一章');
+    return bits.join(' · ');
+  }
   /* 元数据只在换章、换卷时重建：每句都 new 一次 MediaMetadata，
      安卓上会把锁屏卡片刷得直闪。 */
   function listenMediaMeta() {
@@ -9122,6 +9153,7 @@ MJ.sources.register({
           上一卷《${esc(listen.handoff.title)}》已念完 · ${listen.handoff.resume
             ? '接着上次听到的第 ' + listen.handoff.ch + ' 章' : '这卷从第 ' + listen.handoff.ch + ' 章起'}</div>` : ''}
         <div class="listen-chapter" id="listenChapter">${esc(chs[listen.ch - 1].title)}</div>
+        <div class="listen-rest" id="listenRest"></div>
         ${listen.trailEnd && (listen.trail || []).length >= 2 ? `<div class="listen-trail" id="listenTrail">
           连卷念完 ${listen.trail.length} 卷 · ${esc(trailNames(listen.trail))}</div>` : ''}
         <div class="listen-lyric" id="listenLyric"></div>
