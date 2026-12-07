@@ -2996,9 +2996,42 @@ MJ.sources.register({
     location.hash = target;
   }
 
+  /* 书肆首页的「接着读」：同时开着三四卷的人，最常做的是回到上次停下的那一章。
+     只收「真的开过卷」的（点过加入藏卷但没读的卷 progress 也是 ch:1/pct:0，
+     那不叫在读），按上次翻页的时间倒序，最多摆三卷。 */
+  function readingNowHtml() {
+    const done = state.finished || {};
+    const rows = state.shelf.map(getBook).filter(Boolean).map((b) => {
+      const pr = state.progress[b.id];
+      if (!pr || done[b.id]) return null;
+      const total = Math.max(1, chapterList(b).length);
+      const ch = Math.max(1, Math.min(total, Number(pr.ch) || 1));
+      const pct = Math.max(0, Math.min(1, bookPct(b)));
+      if (!(ch > 1 || pct > 0)) return null;
+      return { b, ch, total, pct, at: Number(pr.updated) || 0 };
+    }).filter(Boolean).sort((x, y) => y.at - x.at);
+    if (!rows.length) return '';
+    return `<div class="section">${sectionHead('接着读 · ' + rows.length + ' 卷', '去书架', 'go-shelf')}
+      <div class="read-on">${rows.slice(0, 3).map((r) => {
+        const pct = Math.max(1, Math.round(r.pct * 100));
+        return `<button class="read-on-row" data-action="continue-read" data-id="${esc(r.b.id)}"
+          title="接着读《${esc(r.b.title)}》· 第 ${r.ch} 章">
+          <span class="ro-cover">${coverHtml(r.b)}</span>
+          <span class="ro-info">
+            <b class="ro-name">《${esc(r.b.title)}》</b>
+            <small class="ro-meta">第 ${r.ch} 章 / 共 ${r.total} 章 · 已读 ${pct}%</small>
+            <i class="ro-bar"><i style="width:${pct}%"></i></i>
+          </span>
+          <span class="ro-go">接着读</span>
+        </button>`;
+      }).join('')}</div></div>`;
+  }
   function pageStore() {
     let html = '';
     html += `<div id="bannerBox">${bannerHtml()}</div>`;
+    /* 开到一半的卷摆在最前：打开书肆最常做的是「回到上次那一章」，
+       而不是重新挑一本。没有在读的卷就整格不出 */
+    html += readingNowHtml();
     html += `<div class="quick-cats">
       ${[['诗词', 'book'], ['典籍', 'scroll'], ['蒙学', 'brush'], ['文集', 'grid'],
         ['小说', 'novel'], ['史部', 'history']].map(([c, ic]) =>

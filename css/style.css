@@ -283,6 +283,29 @@ img, svg { display: block; }
 }
 
 /* ---------- 书架 ---------- */
+/* ---------- 书肆「接着读」 ----------
+   一行一卷：封面小成书脊，中间是章号与细进度条，右边一句「接着读」。
+   整行都是热区，直接进阅读器（不是详情页），少一步 */
+.read-on { display: flex; flex-direction: column; gap: 8px; }
+.read-on-row {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 12px; border-radius: 11px; text-align: left;
+  background: var(--paper-2); border: 1px solid var(--line);
+  box-shadow: var(--shadow-sm); transition: border-color .16s, transform .16s;
+}
+.read-on-row:hover { border-color: color-mix(in srgb, var(--jade) 38%, transparent); transform: translateY(-1px); }
+.ro-cover { flex: none; width: 38px; }
+.ro-cover .cover { box-shadow: 2px 3px 8px rgba(30, 26, 18, .18); }
+.ro-cover .cover:hover { transform: none; }
+.ro-info { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.ro-name {
+  font-family: var(--font-serif); font-size: 14px; font-weight: 600;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ro-meta { font-size: 10.5px; letter-spacing: .03em; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ro-bar { display: block; height: 3px; border-radius: 3px; background: var(--paper-3); overflow: hidden; margin-top: 1px; }
+.ro-bar i { display: block; height: 100%; border-radius: 3px; background: var(--cinnabar); }
+.ro-go { flex: none; font-size: 11.5px; letter-spacing: .06em; color: var(--jade); white-space: nowrap; }
 .continue-card {
   display: flex; gap: 22px; align-items: center; padding: 20px 24px; border-radius: var(--radius);
   background: var(--paper-2); border: 1px solid var(--line); box-shadow: var(--shadow-sm);
