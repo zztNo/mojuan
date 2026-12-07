@@ -830,6 +830,10 @@
               && r.ids.every((x) => typeof x === 'string' && x)) {
               rec.ids = r.ids.slice();
             }
+            /* 章数、秒数：非正数、NaN、离谱的大数（超过 24 小时）一概不收 */
+            const rc = Number(r.ch), rs = Number(r.sec);
+            if (Number.isFinite(rc) && rc > 0 && rc < 100000) rec.ch = Math.round(rc);
+            if (Number.isFinite(rs) && rs > 0 && rs < 86400) rec.sec = Math.round(rs);
             return rec;
           }).filter(Boolean).sort((a, b) => b.at - a.at).slice(0, 20);
         })(),
@@ -4643,6 +4647,25 @@ MJ.sources.register({
     const md = (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日';
     return d.getFullYear() === new Date().getFullYear() ? md : d.getFullYear() + ' 年 ' + md;
   }
+  /* 这一程的分量：念了几章、听了多久。卷数只说「翻过几本」，
+     章数与时间才说得清「这一程花了多少工夫」 */
+  function durText(sec) {
+    const n = Math.max(0, Math.round(Number(sec) || 0));
+    if (!n) return '';
+    if (n < 60) return '不到 1 分钟';
+    const m = Math.round(n / 60);
+    if (m < 60) return m + ' 分钟';
+    const h = Math.floor(m / 60), mm = m % 60;
+    return h + ' 小时' + (mm ? ' ' + mm + ' 分' : '');
+  }
+  function runCost(r) {
+    const bits = [];
+    if (r.ch > 0) bits.push(r.ch + ' 章');
+    const d = durText(r.sec);
+    /* 「不到 1 分钟」前面再加个「约」就别扭了：就这么点工夫，不用估 */
+    if (d) bits.push(/^不到/.test(d) ? d : '约 ' + d);
+    return bits.join(' · ');
+  }
   /* 这一程的末卷还在架上吗：在就返回 id，能点着接着听；不在就没有可点的行 */
   function runLiveId(r) {
     const lastId = (Array.isArray(r.ids) && r.ids.length === r.names.length)
@@ -4659,9 +4682,13 @@ MJ.sources.register({
          卷已删、书源撤了、或是老备份里没有 id 的，就只当一行账看 */
       const lastId = runLiveId(r);
       const live = lastId ? getBook(lastId) : null;
+      /* 章数与时长跟在「念完几卷」后面（淡字），卷名那行就留给卷名：
+         挤在同一行时，三个书名一占，后面的「几章、多久」正好被截掉 */
+      const cost = runCost(r);
+      const names = r.names.map((t) => '《' + t + '》').join(' → ');
       const inner = `<span class="fin-seal run-seal">听</span>
-          <span class="fin-txt"><b>连卷念完 ${r.n} 卷</b>
-            <small>${esc(r.names.map((t) => '《' + t + '》').join(' → '))}</small></span>
+          <span class="fin-txt"><b>连卷念完 ${r.n} 卷${cost ? `<i class="run-cost">${esc(cost)}</i>` : ''}</b>
+            <small title="${esc(names)}">${esc(names)}</small></span>
           <span class="fin-meta">${runDay(r.at)}</span>`;
       return live
         ? `<button class="fin-item run-item is-act" data-action="run-listen" data-val="${esc(lastId)}"
@@ -7235,6 +7262,11 @@ MJ.sources.register({
     /* 与 trail 一一对应的卷 id：记进墨斋以后靠它，点那一行能接着听末卷。
        书重名的时候只能靠 id 认——「庄子」可以是两个版本 */
     trailIds: [],
+    /* 这一程念了几章、念了多久：卷数说不清「花了多少工夫」。
+       章数是准的（每念完一章加一），秒数是每秒巡检时累加的——估个大概，
+       文案里就写「约」，不装作掐着表算过 */
+    runCh: 0,
+    runSec: 0,
     /* 走到架上最后一卷、停了下来：界面留一行收尾小结，手动换章就收起 */
     trailEnd: false
   };
@@ -8082,6 +8114,8 @@ MJ.sources.register({
   }
   function listenChapterDone() {
     if (listen.startedAt) { listen.elapsed += (Date.now() - listen.startedAt) / 1000; listen.startedAt = 0; }
+    /* 这一程念完一章就记一章：换卷、换章都还算在这一程里 */
+    listen.runCh = (Number(listen.runCh) || 0) + 1;
     listen.charIndex = listen.text.length;
     const b = getBook(listen.bookId);
     /* 「只读本章」：本章念完就停，不自动续下一章；手动点下一章仍可继续 */
@@ -8118,7 +8152,7 @@ MJ.sources.register({
       return;
     }
     const n = trail.length;
-    logListenRun(trail, ids);
+    logListenRun(trail, ids, listen.runSec, listen.runCh);
     /* 说「念完」不说「听完」：接过来的那几卷只念了上次之后的那部分，全须全尾的不多 */
     toast('连卷念完 ' + n + ' 卷');
     /* 书名念多了耳朵会累：最多念三本，剩下的用「等」带过 */
@@ -8128,7 +8162,7 @@ MJ.sources.register({
   }
   /* 连卷念完记一笔：收尾那句 toast 一刷新就没了，墨斋里得留个痕迹。
      同一程里念到章末会再触发一次（用户又点了播放），名字一样、时间又挨着，就并作一次。 */
-  function logListenRun(names, ids) {
+  function logListenRun(names, ids, sec, ch) {
     const list = (names || []).filter((t) => typeof t === 'string' && t.trim()).slice(0, 12);
     if (list.length < 2) return;
     /* id 只在与书名单一一对上时才存：对不上的话点那一行会开错卷 */
@@ -8141,6 +8175,11 @@ MJ.sources.register({
       && Math.abs(Date.now() - (Number(last.at) || 0)) < 30 * 60000) return;
     const rec = { at: Date.now(), n: list.length, names: list };
     if (idl.length) rec.ids = idl.slice(0, 12);
+    /* 章数与时长只是这一程的「分量」：数得出来就记，数不出来（老路径没算）就不写 */
+    const rc = Math.round(Number(ch) || 0);
+    const rs = Math.round(Number(sec) || 0);
+    if (rc > 0) rec.ch = rc;
+    if (rs > 0) rec.sec = rs;
     runs.unshift(rec);
     state.listenRuns = runs.slice(0, 20);
     save();
@@ -8944,6 +8983,7 @@ MJ.sources.register({
     listen.active = true; listen.expanded = true;
     listen.handoff = null; /* 从头开一卷：跟连卷接过来的那一卷无关了 */
     listen.trail = [b.title]; listen.trailIds = [id]; listen.trailEnd = false; /* 这一程从这本书算起 */
+    listen.runCh = 0; listen.runSec = 0;
     listen.bookId = id; listen.ch = Math.max(1, Math.min(chapterList(b).length, ch || (state.progress[id] || {}).ch || 1));
     if (!b.local && !hasChapterBody(b, listen.ch)) {
       await ensureChapter(b, listen.ch);
@@ -8983,6 +9023,9 @@ MJ.sources.register({
     clearInterval(listenTick);
     listenTick = setInterval(() => {
       if (!listen.active) return;
+      /* 正在念、页面又没躲到后台，这一秒算进这一程的时长。
+         不看 pausedByHide 的话，切走一个钟头回来会把一小时都记成「听了一小时」 */
+      if (listen.playing && !listen.pausedByHide && !document.hidden) listen.runSec += 1;
       listenTimerCheck();
       listenRenderDynamic();
       /* 每秒顺带巡检：onend 丢了的句子在这里被捞回来 */

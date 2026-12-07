@@ -1266,6 +1266,11 @@ body[data-theme="night"] .lp-sent {
 .run-item.is-act { cursor: pointer; }
 .run-item.is-act:hover, .run-item.is-act:focus-visible { background: var(--line-2); }
 .run-item.is-act .fin-txt b { color: var(--ink); }
+/* 章数与时长：主行右侧的淡字，「念完几卷」是主，几章多久是附注 */
+.run-cost {
+  margin-left: 7px; font-family: var(--font-ui, sans-serif); font-style: normal;
+  font-size: 10.5px; font-weight: 400; letter-spacing: .02em; color: var(--ink-3);
+}
 .run-seal {
   font-size: 14px; transform: rotate(2deg);
   background: color-mix(in srgb, var(--jade) 78%, transparent);

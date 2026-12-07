@@ -101,9 +101,11 @@ const snap = (p) => p.evaluate(() => {
   const rows = sec ? Array.from(sec.querySelectorAll('.run-item')).map((r) => {
     const b = r.getBoundingClientRect();
     return {
-      title: (r.querySelector('.fin-txt b') || {}).textContent || '',
+      /* b 里还挂着「几章 · 多久」的淡字，取第一个文本节点才是主文案 */
+      title: ((r.querySelector('.fin-txt b') || {}).firstChild || {}).textContent || '',
       names: (r.querySelector('.fin-txt small') || {}).textContent || '',
       meta: (r.querySelector('.fin-meta') || {}).textContent || '',
+      cost: (r.querySelector('.run-cost') || {}).textContent || '',
       seal: (r.querySelector('.fin-seal') || {}).textContent || '',
       sealColor: r.querySelector('.fin-seal') ? getComputedStyle(r.querySelector('.fin-seal')).backgroundColor : '',
       w: Math.round(b.width), h: Math.round(b.height)
@@ -148,6 +150,8 @@ const snap = (p) => p.evaluate(() => {
     Array.isArray(a.runs[0].ids) && a.runs[0].ids.join('|') === 'lA|lB|lC', JSON.stringify(a.runs[0].ids));
   ok('A8 底部说明写着几程共念几卷', /连卷念到架上最后一卷时记一笔/.test(a.note) && /一共念了 3 卷/.test(a.note),
     a.note);
+  ok('A9 三卷各一章，账上记着念完 3 章', a.runs[0].ch === 3, String(a.runs[0].ch));
+  ok('A10 行里也写出念了几章', /3 章/.test(a.rows[0].cost), a.rows[0].cost);
 
   console.log('\n[二] 同一程不重复记');
   /* 收尾后播放已停，再点播放会从当前句接着念到章末，又撞一次收尾 —— 名字一样、时间挨着，应作一次 */
@@ -205,7 +209,29 @@ const snap = (p) => p.evaluate(() => {
   ok('E3 抬头写「连卷听记 · 20 程」', e.head === '连卷听记 · 20 程', e.head);
   ok('E4 页面上也是 20 行', e.rows.length === 20, String(e.rows.length));
 
-  console.log('\n[六] 夜墨下看得见');
+  console.log('\n[六] 时长写法');
+  const cost = [
+    { at: Date.now() - 600000, n: 2, names: ['甲卷', '乙卷'], ch: 24, sec: 4620 },   // 1 小时 17 分
+    { at: Date.now() - 7200000, n: 2, names: ['甲卷', '乙卷'], ch: 5, sec: 45 },     // 不到 1 分钟
+    { at: Date.now() - 9000000, n: 2, names: ['甲卷', '乙卷'], ch: 2, sec: 120 },    // 2 分钟
+    { at: Date.now() - 20000000, n: 2, names: ['甲卷', '乙卷'], ch: 3, sec: 3600 },  // 整 1 小时
+    { at: Date.now() - 30000000, n: 2, names: ['甲卷', '乙卷'], ch: 0, sec: 0 },     // 都没有
+    { at: Date.now() - 40000000, n: 2, names: ['甲卷', '乙卷'], ch: -3, sec: -9 }    // 坏值
+  ];
+  const p6 = await newPage(browser, { runs: cost }, errs);
+  await p6.waitForSelector('#listen', { timeout: 8000 });
+  await gotMe(p6);
+  const g = await snap(p6);
+  const sub = g.rows.map((r) => r.cost);
+  ok('F1 一小时以上写成「H 小时 M 分」', /24 章 · 约 1 小时 17 分/.test(sub[0]), sub[0]);
+  ok('F2 不到一分钟就直说，不加「约」', /5 章 · 不到 1 分钟/.test(sub[1]), sub[1]);
+  ok('F3 不满一小时写成分钟', /2 章 · 约 2 分钟/.test(sub[2]), sub[2]);
+  ok('F4 整点不写「0 分」', /3 章 · 约 1 小时$/.test(sub[3]), sub[3]);
+  ok('F5 没有章数时长就什么都不写', sub[4] === '', JSON.stringify(sub[4]));
+  ok('F6 坏值被挡掉，也什么都不写', sub[5] === '', JSON.stringify(sub[5]));
+  ok('F7 坏值也没写进备份', !g.runs.some((r) => r.ch < 0 || r.sec < 0), JSON.stringify(g.runs.map((r) => [r.ch, r.sec])));
+
+  console.log('\n[七] 夜墨下看得见');
   const p5 = await newPage(browser, { theme: 'night' }, errs);
   await p5.waitForSelector('#listenTrail', { timeout: 20000 });
   await p5.waitForTimeout(200);
