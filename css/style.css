@@ -1275,6 +1275,13 @@ body[data-theme="night"] .lp-sent {
   font-size: 14px; transform: rotate(2deg);
   background: color-mix(in srgb, var(--jade) 78%, transparent);
 }
+/* 格头右侧的总账：几程加起来念了多少卷、听了多久。
+   挨着标题右侧、字号压到 11.5px，看是看见了，也不去抢「连卷听记」的名 */
+.run-sum {
+  flex: none; margin-left: 10px; white-space: nowrap;
+  font-size: 11.5px; letter-spacing: .02em; color: var(--ink-3);
+}
+@media (max-width: 360px) { .run-sum { font-size: 11px; } }
 /* 夜墨的青竹偏亮，白字压不住：改成一枚描边印，亮青的字在深底上最清楚 */
 body[data-theme="night"] .run-seal {
   background: color-mix(in srgb, var(--jade) 15%, transparent);

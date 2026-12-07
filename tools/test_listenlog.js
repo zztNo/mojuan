@@ -113,6 +113,9 @@ const snap = (p) => p.evaluate(() => {
   }) : [];
   return {
     head: sec ? (sec.querySelector('.section-title') || {}).textContent : '',
+    /* 格头右侧的总账：卷数 + 时长 */
+    sum: sec ? ((sec.querySelector('.run-sum') || {}).textContent || '') : '',
+    sumTip: sec ? ((sec.querySelector('.run-sum') || {}).title || '') : '',
     note: sec ? (sec.querySelector('.fin-note') || {}).textContent || '' : '',
     rows,
     runs: st.listenRuns || null,
@@ -148,7 +151,7 @@ const snap = (p) => p.evaluate(() => {
     JSON.stringify(a.runs));
   ok('A7b 连卷走过的卷 id 也记下了（点那一行要靠它认卷）',
     Array.isArray(a.runs[0].ids) && a.runs[0].ids.join('|') === 'lA|lB|lC', JSON.stringify(a.runs[0].ids));
-  ok('A8 底部说明写着几程共念几卷', /连卷念到架上最后一卷时记一笔/.test(a.note) && /一共念了 3 卷/.test(a.note),
+  ok('A8 底部说明写着连卷才算一程', /连卷念到架上最后一卷时记一笔/.test(a.note) && /单卷念完不记/.test(a.note),
     a.note);
   ok('A9 三卷各一章，账上记着念完 3 章', a.runs[0].ch === 3, String(a.runs[0].ch));
   ok('A10 行里也写出念了几章', /3 章/.test(a.rows[0].cost), a.rows[0].cost);

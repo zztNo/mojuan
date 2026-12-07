@@ -4666,6 +4666,16 @@ MJ.sources.register({
     if (d) bits.push(/^不到/.test(d) ? d : '约 ' + d);
     return bits.join(' · ');
   }
+  /* 几程加起来的账：程数只说「连卷走过几趟」，
+     卷数、章数、时间才说得清「这些日子里一共搭进去多少工夫」 */
+  function runsTotal(runs) {
+    return (Array.isArray(runs) ? runs : []).reduce((a, r) => {
+      a.n += Number(r.n) || 0;
+      a.ch += Number(r.ch) || 0;
+      a.sec += Number(r.sec) || 0;
+      return a;
+    }, { n: 0, ch: 0, sec: 0 });
+  }
   /* 这一程的末卷还在架上吗：在就返回 id，能点着接着听；不在就没有可点的行 */
   function runLiveId(r) {
     const lastId = (Array.isArray(r.ids) && r.ids.length === r.names.length)
@@ -4676,7 +4686,12 @@ MJ.sources.register({
     const runs = (Array.isArray(state.listenRuns) ? state.listenRuns : [])
       .filter((r) => r && r.n >= 2 && Array.isArray(r.names) && r.names.length >= 2);
     if (!runs.length) return '';
-    const total = runs.reduce((a, r) => a + (Number(r.n) || 0), 0);
+    /* 格头右边挂总账：每一行说一趟，格头说这些年一共。字小、不抢标题 */
+    const tot = runsTotal(runs);
+    const totDur = durText(tot.sec);
+    const sum = '共 ' + tot.n + ' 卷' + (totDur ? ' · ' + (/^不到/.test(totDur) ? totDur : '约 ' + totDur) : '');
+    const sumTip = '这几程共念 ' + tot.n + ' 卷' + (tot.ch ? '、' + tot.ch + ' 章' : '') + (totDur ? '，' + totDur : '');
+
     const rowHtml = (r) => {
       /* 末卷还在架上才点得动：那一程停在哪儿，就是从那本接着听。
          卷已删、书源撤了、或是老备份里没有 id 的，就只当一行账看 */
@@ -4695,10 +4710,13 @@ MJ.sources.register({
             title="接着听《${esc(live.title)}》">${inner}</button>`
         : `<div class="fin-item run-item">${inner}</div>`;
     };
-    return `<div class="section">${sectionHead('连卷听记 · ' + runs.length + ' 程', '', '')}
+    return `<div class="section"><div class="section-head">
+      <h2 class="section-title">连卷听记 · ${runs.length} 程</h2>
+      <span class="run-sum" title="${esc(sumTip)}">${esc(sum)}</span>
+      </div>
       <div class="fin-shelf">${runs.map(rowHtml).join('')}</div>
       <div class="fin-note">连卷念到架上最后一卷时记一笔${runs.some((r) => runLiveId(r))
-        ? '，点一行接着听那一程的末卷' : ''}。${total ? '这几程一共念了 ' + total + ' 卷。' : ''}</div>
+        ? '，点一行接着听那一程的末卷' : ''}。单卷念完不记——那是平常听完一卷，不算一程。</div>
     </div>`;
   }
   function pageMe() {
