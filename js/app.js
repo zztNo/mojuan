@@ -3181,7 +3181,7 @@ MJ.sources.register({
   /* 只听不读的那一卷：听书中途不再往 state.progress 写，只写 listenPos，
      所以纯听的卷原先在书肆首页一个入口都没有，得进藏卷找封面上的「听」印。 */
   function listenOnRowHtml(r) {
-    const ago = readAgo(r.at);
+    const ago = listenAgo(r.at);
     const para = listenParaOf(r.b, r.ch, r.ci);
     const ex = para >= 0 ? readExcerpt(r.b, r.ch, para) : '';
     /* 章内比例只在正文取得到时才算：算不出来就不摆那根条，
@@ -4877,6 +4877,23 @@ MJ.sources.register({
   }
   /* 「接着读」行尾那句：这一卷上次是什么时候翻的 */
   function readAgo(ts) { return agoText(ts); }
+  /* 「接着听」行尾那句要细到分钟。听书是一口气听下去的：
+     早上出门一路听，晚上回来该看见「9 小时前」而不是笼统一句「今天」；
+     刚把手机放下倒杯水，回来该看见「刚刚」——这两个时刻在整日口径里
+     长得一模一样，而它们对「要不要接着听」的意思完全不同。
+     一天以前交回 agoText：隔了几天，「3 天前」比「74 小时前」清楚。 */
+  function listenAgo(ts) {
+    const n = Number(ts);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    const diff = Date.now() - n;
+    /* 未来时间（备份还原时时钟偏了）按「刚刚」算，不出负数 */
+    if (diff < 60000) return '刚刚';
+    const mins = Math.floor(diff / 60000);
+    if (mins < 60) return mins + ' 分钟前';
+    const d = new Date(n), now = new Date();
+    if (d.toDateString() === now.toDateString()) return Math.floor(diff / 3600000) + ' 小时前';
+    return agoText(ts);
+  }
   /* 这一类里还有几卷（不含这一本自己）：读完一本最想问的就是
      「这路子还有别的吗」，把数报在手边，省得自己去分类页数 */
   function sameCatN(b) {
