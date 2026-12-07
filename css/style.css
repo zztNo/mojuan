@@ -1783,6 +1783,16 @@ body[data-theme="night"] .rank-tab.active { background: #333c3e; color: #e8a08d;
 
 /* ---------- 书架整理：状态标签与批量操作面板 ---------- */
 .shelf-filters { margin-bottom: 14px; }
+/* 从「已竟」某一月带过来的过滤条：得写明白现在只剩哪一批，
+   不然架上少了几卷，人会以为是被删了 */
+.shelf-finbar { align-items: center; gap: 8px; margin: -2px 0 2px; }
+.shelf-fin-tag {
+  flex: none; font-size: 11.5px; letter-spacing: .04em; line-height: 1.7;
+  color: var(--cinnabar); padding: 1px 7px; border-radius: 4px;
+  background: color-mix(in srgb, var(--cinnabar) 11%, transparent);
+}
+.shelf-fin-n { flex: none; font-size: 11.5px; letter-spacing: .02em; color: var(--ink-3); }
+.shelf-finbar .chip { padding: 4px 11px; font-size: 11.5px; }
 /* ---------- 藏卷搜索 ---------- */
 .shelf-search {
   display: flex; align-items: center; gap: 8px; margin: 10px 0 16px;

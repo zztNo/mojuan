@@ -951,6 +951,7 @@
     sheetItems: [], sheetTheme: 'day', sheetMode: 'roll', sheetGroup: 'book', mediaKey: '', mediaPosAt: 0,
     finishBook: '', finishTheme: '', annNote: null,
     finMonth: null,        /* { year, month }：已竟里正筛着的那一月，只活在这次会话里 */
+    shelfFin: null,        /* { year, month }：从已竟「去书架」带过来的那一月，同样不进 storage */
     autoPage: false, autoPageMs: 6000,
     searchHits: [], searchIdx: -1, searchNavOn: false, searchBook: '',
     searchRange: 'all', searchRegex: false, searchErr: '',
@@ -2481,9 +2482,9 @@ MJ.sources.register({
       </div>
     </div>`;
   }
-  function sectionHead(title, moreText, moreAction) {
+  function sectionHead(title, moreText, moreAction, moreVal) {
     return `<div class="section-head"><h2 class="section-title">${title}</h2>
-      ${moreText ? `<button class="section-more" data-action="${moreAction}">${moreText} ${icon('right', 'ic-sm')}</button>` : ''}</div>`;
+      ${moreText ? `<button class="section-more" data-action="${moreAction}"${moreVal ? ` data-val="${esc(moreVal)}"` : ''}>${moreText} ${icon('right', 'ic-sm')}</button>` : ''}</div>`;
   }
   function go(path) { location.hash = '#/' + path; }
   /* 排序只用真实字段：chars（字数）、chapters.length（篇目）。
@@ -2511,6 +2512,18 @@ MJ.sources.register({
   /* ---------- 页面：藏卷 ---------- */
   function pageShelf() {
     const shelf = state.shelf.map(getBook).filter(Boolean);
+    /* 从「已竟」某一月点「去书架」过来：只留那一月读完、又还在架上的卷。
+       读完的日子走 finDateOf 同一个口，跟已竟那边算的是同一批，两边不会对不上。
+       先只算「哪些 id 算数」，筛选要等排序之后才做（过滤条要排在筛选行后面）。 */
+    const finKeep = (() => {
+      if (!(ui.shelfFin && Number(ui.shelfFin.year) && Number(ui.shelfFin.month))) return null;
+      const fy = Number(ui.shelfFin.year), fm = Number(ui.shelfFin.month);
+      const ids = new Set(Object.keys(state.finished || {}).filter((bid) => {
+        const d = finDateOf(Number((state.finished[bid] || {}).at) || 0);
+        return d.getFullYear() === fy && d.getMonth() + 1 === fm;
+      }));
+      return { year: fy, month: fm, ids };
+    })();
     const lastTitle = (getBook(state.lastRead) || {}).title;
     const shelfSub = !shelf.length
       ? '还没有藏卷 · 去书肆挑一卷，或导入本地卷'
@@ -2562,6 +2575,14 @@ MJ.sources.register({
       `<button class="chip chip-sm ${ui.shelfFilter === 'auto:' + k ? 'active' : ''}" data-action="set-shelf-filter" data-val="auto:${k}" ${!tagN('auto:' + k) ? 'disabled' : ''}>${l} ${tagN('auto:' + k)}</button>`).join('')}</div>`;
     html += `<div class="chip-row shelf-sorts">${[['recent', '最近阅读'], ['manual', '自定义'], ['name', '书名'], ['added', '添加顺序']].map(([k, l]) =>
       `<button class="chip ${ui.shelfSort === k ? 'active' : ''}" data-action="set-shelf-sort" data-val="${k}">${l}</button>`).join('')}</div>`;
+    /* 过滤器挂着的时候得写明白「现在只看哪一批」，否则少了几卷会以为被删了 */
+    const finPick = finKeep
+      ? { year: finKeep.year, month: finKeep.month, n: shelf.filter((b) => finKeep.ids.has(b.id)).length }
+      : null;
+    if (finPick) html += `<div class="chip-row shelf-finbar">
+      <span class="shelf-fin-tag">${finPick.year} 年 ${finPick.month} 月已竟</span>
+      <span class="shelf-fin-n">架上还剩 ${finPick.n} 卷</span>
+      <button class="chip chip-sm" data-action="clear-shelf-fin">看全部藏卷</button></div>`;
     html += `<div class="shelf-search${ui.shelfFt ? ' ft-on' : ''}">${icon('search', 'ic-sm')}<input id="shelfSearch" placeholder="${ui.shelfFt ? '搜正文，在所有已存本机的卷里找' : '搜书名 / 作者 / 分类'}" value="${esc(ui.shelfSearch || '')}" autocomplete="off"><button class="shelf-ft-btn ${ui.shelfFt ? 'active' : ''}" data-action="toggle-shelf-ft" title="不只是书名：到正文里找一句话" aria-pressed="${ui.shelfFt ? 'true' : 'false'}">全文</button><button class="shelf-search-clear" data-action="clear-shelf-search" title="清空" ${ui.shelfSearch ? '' : 'hidden'}>${icon('close', 'ic-sm')}</button></div>`;
     html += `<div id="shelfFt" class="shelf-ft" hidden></div>`;
     html += `<div class="shelf-toolbar"><h2 class="section-title">架上诸卷</h2>
@@ -2601,20 +2622,26 @@ MJ.sources.register({
       const want = ui.shelfFilter.slice(5);
       order = order.filter((b) => autoGroup(b) === want);
     } else order = order.filter((b) => state.bookTags[b.id] === ui.shelfFilter);
+    /* 「某一月已竟」的过滤：跟标签筛选叠着用也没关系，两个条件同时满足才留 */
+    if (finKeep) order = order.filter((b) => finKeep.ids.has(b.id));
     /* 搜索不在这里裁 order：重渲染若按关键词删卡片，之后删字放宽搜索就再也恢复不了。
        统一由 applyShelfSearch 切 hidden，DOM 里始终保留当前分组的全部卡片。 */
     ui.shelfVisibleIds = order.map((b) => b.id);
     pruneShelfPick();
     /* 手动排序只在「全部 + 没搜索 + 不在整理」时开启：筛掉一部分还敢拖，落点算不准，
        一松手被筛掉的卷会跑到别处去。 */
-    const canDrag = ui.shelfSort === 'manual' && !ui.editMode && ui.shelfFilter === 'all' && !ui.shelfSearch;
+    const canDrag = ui.shelfSort === 'manual' && !ui.editMode && ui.shelfFilter === 'all' && !ui.shelfSearch && !finPick;
     if (ui.shelfSort === 'manual') {
       html += `<div class="shelf-drag-hint">${canDrag
         ? '拖住封面左上角的把手换位置 · 置顶的卷始终排在最前'
         : '把筛选切回「全部」、清掉搜索，才能拖动排序'}</div>`;
     }
     if (!order.length) {
-      html += `<div class="empty">${icon('search')}<p>这个分组还空着，长按卷册可批量理卷</p>
+      /* 筛着某一月却一卷都没有：是那一月读完的卷都下架了，不是「分组空着」 */
+      html += finPick
+        ? `<div class="empty">${icon('shelf')}<p>${finPick.year} 年 ${finPick.month} 月读完的卷，这会儿都不在架上了</p>
+          <button class="btn btn-ghost" data-action="clear-shelf-fin">看全部藏卷</button></div>`
+        : `<div class="empty">${icon('search')}<p>这个分组还空着，长按卷册可批量理卷</p>
         <button class="btn btn-ghost" data-action="set-shelf-filter" data-val="all">看全部</button></div>`;
     } else {
       html += `<div id="shelfBooks">` + (state.viewMode === 'grid'
@@ -4623,7 +4650,10 @@ MJ.sources.register({
     const head = pick
       ? '已竟 · ' + pick + ' 月 · ' + shown + ' 卷'
       : '已竟 · ' + rows.length + ' 卷';
-    return `<div class="section">${sectionHead(head, '去书架', 'go-shelf')}
+    /* 只筛着某一月时，「去书架」顺手把这一月带过去：那一月的卷都在架上哪儿，
+       从这儿点一下就能顺着看；没筛就照旧只是去书架 */
+    return `<div class="section">${sectionHead(head, '去书架', 'go-shelf',
+      pick ? groups[0].year + '-' + pick : '')}
       <div class="fin-shelf">${groups.map((g) => `<div class="fin-year"${g.year === thisYear ? ' data-cur="1"' : ''}>
           <b>${g.year} 年</b>${pick ? `<i class="fin-year-pick">${pick} 月</i>`
             : (g.year === thisYear ? '<i class="fin-year-cur">今年</i>' : '')}
@@ -10182,6 +10212,10 @@ MJ.sources.register({
       Object.keys(tocFailAt).forEach((k) => { delete tocFailAt[k]; });
     }
     if (r.name !== 'shelf') closeShelfMenu();
+    /* 离开书架就把「那一月已竟」的过滤放下：它只是「这一眼只看这批」，
+       不是给书架改的长期设置——回头再进书架该看到全部，不然哪天少了几卷会以为丢了。
+       进阅读器不算离开（那里提前 return 了），读完折回书架还看得见刚才那批。 */
+    if (r.name !== 'shelf') ui.shelfFin = null;
     ui.nav = NAV.some((n) => n.key === r.name) ? r.name
       : (['book', 'search', 'category', 'rank'].includes(r.name) ? 'store'
         : (['subscribe', 'lists'].includes(r.name) ? 'me' : ui.nav));
@@ -10472,7 +10506,15 @@ MJ.sources.register({
         toast('已更新卷册信息');
         break;
       }
-      case 'go-shelf': go('shelf'); break;
+      case 'go-shelf': {
+        /* 带着「年-月」过来就是「只看这一月读完的卷」，没带就照旧去书架
+           （先清掉上次带的，不然从已竟随便点一次还挂着老月份） */
+        const fm = /^(\d{4})-(\d{1,2})$/.exec(String(val || ''));
+        ui.shelfFin = fm ? { year: Number(fm[1]), month: Number(fm[2]) } : null;
+        go('shelf');
+        break;
+      }
+      case 'clear-shelf-fin': ui.shelfFin = null; rerender(); break;
       case 'go-store': go('store'); break;
       case 'go-rank': go('store/rank'); break;
       case 'history-back': history.length > 1 ? history.back() : go('store'); break;
@@ -10752,7 +10794,9 @@ MJ.sources.register({
         ui.selected = allSel ? new Set() : new Set(ids);
         rerender(); break;
       }
-      case 'set-shelf-filter': ui.shelfFilter = val; rerender(); break;
+      /* 点了别的分组就说明不想再看「那一月已竟」了：两个筛选别叠在一起，
+         否则点「在读」却是空的，人会以为书丢了 */
+      case 'set-shelf-filter': ui.shelfFilter = val; ui.shelfFin = null; rerender(); break;
       case 'set-book-tag': {
         if (!id) break;
         if (val) state.bookTags[id] = val; else delete state.bookTags[id];
