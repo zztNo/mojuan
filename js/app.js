@@ -608,6 +608,9 @@
       const oi = cacheOrder.indexOf(x); if (oi >= 0) cacheOrder.splice(oi, 1);
       delete state.progress[x];
       delete state.listenPos[x];
+      /* 卷都不要了，按卷记的听时也别留着：同一 id 再导入一卷，
+         旧卷的听时会被当成新卷的账印在详情页上 */
+      if (state.listenBooks) delete state.listenBooks[x];
       delete state.covers[x]; markCoversDirty();
       delete state.bookmarks[x];
       delete state.annotations[x];
@@ -655,6 +658,10 @@
        而从书肆直接开听又一点不记，同一个数字两种口径。 */
     listenSeconds: 0,
     listenLog: {},
+    /* 听墨按卷再记一笔：{[id]: 秒}。总账说得清「一共听了多久」，
+       说不清「哪几卷听得最多、这一卷搭进去多少工夫」——书架上那枚「听」印、
+       书肆「接着听」行想说的是后面这件事。只记听书的秒数，不掺读。 */
+    listenBooks: {},
     /* 阅读事件流：每次翻章记一条 {t, id, ch}，用于时间轴。最多留 500 条。 */
     readEvents: [],
     /* 读速样本：{[id]: {sec, n}}，n 为「读完/离开某章」的次数，sec 为累计秒数。
@@ -919,6 +926,24 @@
             if (v > 0) out[k] = v;
           });
           return out;
+        })(),
+        /* 听墨按卷那笔账：键是卷 id，值是听书的秒数。
+           只留正数、有限数；表涨到 200 卷（换机搬备份加上一堆试听）就按秒数留前 200，
+           再多的零头本来也不够说「听过一会儿」 */
+        listenBooks: (function () {
+          const src = (raw || {}).listenBooks, out = {};
+          if (!src || typeof src !== 'object' || Array.isArray(src)) return out;
+          Object.keys(src).slice(0, 600).forEach((k) => {
+            if (!k || k === 'undefined' || k === 'null') return;
+            const v = Number(src[k]);
+            if (!Number.isFinite(v) || v <= 0) return;
+            out[k] = Math.round(v);
+          });
+          const keys = Object.keys(out);
+          if (keys.length <= 200) return out;
+          const keep = {};
+          keys.sort((a, b) => out[b] - out[a]).slice(0, 200).forEach((k) => { keep[k] = out[k]; });
+          return keep;
         })(),
         pace: Object.assign({}, DEFAULTS.pace, (raw || {}).pace || {}),
         readEvents: Array.isArray((raw || {}).readEvents) ? raw.readEvents.slice(-500) : []
@@ -2294,6 +2319,12 @@ MJ.sources.register({
     Object.keys(inc.listenLog || {}).forEach((d) => {
       out.listenLog[d] = Math.max(Number(out.listenLog[d]) || 0, Number(inc.listenLog[d]) || 0);
     });
+    /* 按卷那笔账也是取大：两台设备听同一卷，各家记各家的秒数，
+       相加会把同一段时间算两遍 */
+    out.listenBooks = out.listenBooks || {};
+    Object.keys(inc.listenBooks || {}).forEach((id) => {
+      out.listenBooks[id] = Math.max(Number(out.listenBooks[id]) || 0, Number(inc.listenBooks[id]) || 0);
+    });
     if (Array.isArray(inc.readEvents) && inc.readEvents.length) {
       const seen = new Set((out.readEvents || []).map((e) => e.t + '|' + e.id + '|' + e.ch));
       (inc.readEvents || []).forEach((e) => {
@@ -2520,9 +2551,12 @@ MJ.sources.register({
        印与「读竟」分工清楚：朱砂方印说「读完了」，青竹小印说「听过」。 */
     const lpos = opts.shelf ? (state.listenPos || {})[b.id] : null;
     const lch = lpos ? Math.max(1, Math.round(Number(lpos.ch) || 1)) : 0;
+    /* 印上说「听到第几章」，也说「这一卷搭进去多久」：
+       只报章号时，听了一小时与听了十分钟的卷看起来一模一样 */
+    const lspan = lpos ? listenSpanText(b.id) : '';
     const listenStamp = lpos
       ? `<button type="button" class="listen-stamp" data-action="shelf-listen" data-id="${b.id}" data-val="${lch}"
-           title="听过 · 听到第 ${lch} 章${lpos.updated ? ' · ' + finMD(lpos.updated) : ''}，点一下接着听"
+           title="听过 · 听到第 ${lch} 章${lspan ? ' · 本卷听了 ' + lspan : ''}${lpos.updated ? ' · ' + finMD(lpos.updated) : ''}，点一下接着听"
            aria-label="听《${esc(b.title)}》，接着第 ${lch} 章">听</button>` : '';
     const picked = ui.selected.has(b.id);
     const pick = opts.edit
@@ -3162,6 +3196,17 @@ MJ.sources.register({
     if (ch === 1 && sent === 0) return null;
     return { ch, sent, at: Number(pos.updated) || 0, ci: Math.max(0, Number(pos.charIndex) || 0) };
   }
+  /* 这一卷听过多久：listenBooks 里按卷记的秒数。
+     listenSeconds 是总账，只说得清「一共听了多久」，
+     说不清「这一卷搭进去多少工夫」——卷详情、书架上那枚印要的是后者。 */
+  function listenSecOf(id) {
+    return Math.max(0, Number((state.listenBooks || {})[id]) || 0);
+  }
+  /* 「听的时候」那一句：不到一分钟干脆不写（听了一句就走的，不必当账记） */
+  function listenSpanText(id) {
+    const s = listenSecOf(id);
+    return s >= 60 ? durText(s) : '';
+  }
   /* 听位的 charIndex 是「整章里第几个字」，坐标跟听书自己拼的 parts
      （章标题 + 各段，段间补一个换行）一致；翻页模式那个 co 前面还多一轮
      「书名 · 作者」，交给 paraAtChar 会整体前移一段，所以这里另算一遍。 */
@@ -3293,8 +3338,11 @@ MJ.sources.register({
        能走到这一行就说明开过口（listeningNowOf 挡掉了第一章第一句），
        所以最低也写 1%——不写「已听约 0%」那种看着像没开始的话 */
     const pct = Math.max(1, Math.min(100, Math.round(listenBookPct(r.b, r.ch, r.ci) * 100)));
+    /* 行里那两行字已经排满（章号 + 成数 + 摘录），「这一卷听了多久」放进 title：
+       手机上看不到 title，但同一条账在卷详情里摆着，不靠它活着 */
+    const span = listenSpanText(r.b.id);
     return `<button class="read-on-row is-listen" data-action="listen-resume" data-id="${esc(r.b.id)}" data-val="${r.ch}"
-      title="接着听《${esc(r.b.title)}》· 第 ${r.ch} 章 第 ${r.sent + 1} 句${ago ? ' · ' + ago + '听过' : ''}">
+      title="接着听《${esc(r.b.title)}》· 第 ${r.ch} 章 第 ${r.sent + 1} 句${span ? ' · 本卷听了 ' + span : ''}${ago ? ' · ' + ago + '听过' : ''}">
       <span class="ro-cover">${coverHtml(r.b)}</span>
       <span class="ro-info">
         <b class="ro-name">《${esc(r.b.title)}》</b>
@@ -3686,6 +3734,21 @@ MJ.sources.register({
     /* 「读过」看的是真读到哪儿，不是「有没有那条记录」：导入时会先写一条
        {ch:1,pct:0}，只按记录判断就会出现「续卷 · 第 1 章」配「已读 —」的矛盾。 */
     const begun = !!pr && ((pr.ch || 1) > 1 || bp > 0);
+    /* 听过这一卷的人，在详情页想看的是「听了多久、听到哪儿」——与书架那枚「听」印、
+       书肆「接着听」行同一笔账（listenBooks 按卷记的秒数）。没听过就整行不摆，
+       不给一个「听过 0 分钟」。点这一行直接接着听，不必先开卷再点听卷 */
+    const lSec = listenSecOf(b.id);
+    const lPos = (state.listenPos || {})[b.id];
+    const lCh = lPos ? Math.max(1, Math.min(chapters.length, Math.round(Number(lPos.ch) || 1))) : 0;
+    const lSpan = lSec >= 60 ? durText(lSec) : '';
+    const lBits = [];
+    if (lSpan) lBits.push('听过 <b>' + esc(lSpan) + '</b>');
+    if (lCh) lBits.push('听到第 <b>' + lCh + '</b> 章');
+    const lLine = lBits.length
+      ? `<button class="detail-listen" data-action="shelf-listen" data-id="${esc(b.id)}" data-val="${lCh || 1}"
+           title="接着听《${esc(b.title)}》${lCh ? '第 ' + lCh + ' 章' : ''}">${icon('volume', 'ic-sm')}
+           <span class="dl-txt">${lBits.join(' · ')}</span><span class="dl-go"><i>接着听</i>${icon('right', 'ic-sm')}</span></button>`
+      : '';
     let html = `<button class="btn btn-ghost btn-sm" style="margin-bottom:18px" data-action="history-back">${icon('back', 'ic-sm')} 返回</button>`;
     html += `<div class="detail-hero">
       <div class="detail-cover">${coverHtml(b)}
@@ -3701,6 +3764,7 @@ MJ.sources.register({
           <div class="stat"><b>${b.local ? (b.tags[1] || 'TXT') : (b.online ? '在线' : '公版')}</b><span>${b.local ? '文件格式' : '卷源'}</span></div>
           <div class="stat"><b>${bp > 0 ? Math.max(1, Math.round(bp * 100)) + '%' : '—'}</b><span>已读</span></div>
         </div>
+        ${lLine}
         <p class="detail-desc ${ui.descOpen ? '' : 'clamp'}" id="bookDesc">${esc(b.desc || '')}</p>
         <button class="link-more" style="align-self:flex-start;margin-bottom:14px" data-action="toggle-desc">${ui.descOpen ? '收起' : '展开简介'} ${icon('right', 'ic-sm')}</button>
         <div class="detail-tags">${(b.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>
@@ -10061,6 +10125,11 @@ MJ.sources.register({
     state.listenLog = state.listenLog || {};
     const d = today();
     state.listenLog[d] = (Number(state.listenLog[d]) || 0) + 1;
+    /* 按卷那笔账要 bookId：听卷里的 listen.bookId 一直有值（没有它开不了口），
+       这里仍守一道，免得脏状态下往 listenBooks['undefined'] 上记 */
+    state.listenBooks = state.listenBooks || {};
+    const bid = listen.bookId;
+    if (bid) state.listenBooks[bid] = (Number(state.listenBooks[bid]) || 0) + 1;
   }
   function startReadClock(id, ch) {
     stopReadClock();
