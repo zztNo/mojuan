@@ -1194,11 +1194,31 @@ body[data-theme="night"] .lp-sent {
 }
 .fin-year-rule { flex: 1; height: 1px; background: var(--line); }
 .fin-year-n { flex: none; font-size: 10.5px; letter-spacing: .04em; color: var(--ink-3); white-space: nowrap; }
+/* 年格头现在是个按钮：点一下把这一年收起。年份、小标、细线、右字收进同一个容器，
+   排法与原来一模一样；柱谱与行仍是它的兄弟，不会跟着点 */
+.fin-year-tog {
+  flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 7px;
+  min-width: 0; min-height: 20px; padding: 0; text-align: left;
+}
+button.fin-year-tog { cursor: pointer; border-radius: 4px; }
+button.fin-year-tog:hover b { color: var(--ink); }
+button.fin-year-tog:hover .fin-year-n { color: var(--ink-2); }
+button.fin-year-tog:active { opacity: .68; }
+/* 折角：展开朝下、收起朝右。收起后这一格只剩一行账，底下的行不铺开 */
+.fin-fold-i {
+  flex: none; width: 0; height: 0; margin-left: 2px;
+  border-left: 3.5px solid transparent; border-right: 3.5px solid transparent;
+  border-top: 4px solid var(--ink-3);
+  transition: transform .16s ease;
+}
+.fin-year.is-folded .fin-fold-i { transform: rotate(-90deg); }
+.fin-year.is-folded { padding-bottom: 3px; }
+.fin-year.is-folded .fin-year-rule { background: color-mix(in srgb, var(--line) 62%, transparent); }
 /* 年格下的月份谱：一条细柱代表一个月，柱子高低是这一月合上的卷数，
    最盛那月着朱砂；只列有卷的月份，免得十二根空柱把一年摊成一张表格。 */
 .fin-months {
   flex: 1 0 100%; display: flex; align-items: flex-end; gap: 3px;
-  margin: 9px 0 1px; padding-left: 1px;
+  margin: 2px 0 1px; padding-left: 1px;
 }
 .fin-m {
   flex: 1 1 0; min-width: 0; height: 40px;

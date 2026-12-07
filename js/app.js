@@ -951,6 +951,7 @@
     sheetItems: [], sheetTheme: 'day', sheetMode: 'roll', sheetGroup: 'book', mediaKey: '', mediaPosAt: 0,
     finishBook: '', finishTheme: '', annNote: null,
     finMonth: null,        /* { year, month }：已竟里正筛着的那一月，只活在这次会话里 */
+    foldedYear: {},        /* { 'fin:2025': 1, 'run:2025': 1 }：收起不看的年格，同属会话态 */
     shelfFin: null,        /* { year, month }：从已竟「去书架」带过来的那一月，同样不进 storage */
     autoPage: false, autoPageMs: 6000,
     searchHits: [], searchIdx: -1, searchNavOn: false, searchBook: '',
@@ -4620,6 +4621,25 @@ MJ.sources.register({
         : '<span class="fin-months-tip">每月各一卷</span>');
     return `<div class="fin-months"${pick ? ' data-pick="1"' : ''} role="group" aria-label="${esc(label)}">${bars}${tip}</div>`;
   }
+  /* 年格头点一下就把这一年收起来：读上几年，账就长了，
+     想看今年得先滚过全部旧账。收起的是「看」不是「账」——
+     格头照旧写着这一年几卷，只是行不铺开。会话态，不进备份。 */
+  function finFoldKey(kind, year) { return kind + ':' + year; }
+  function finIsFolded(kind, year) { return !!ui.foldedYear[finFoldKey(kind, year)]; }
+  /* 年格头：年份、小标、细线、右字裹在一个按钮里（点一下收/展）。
+     柱谱与行都是它的兄弟——button 里套 button 是点不动的。 */
+  function finYearHead(kind, year, o) {
+    const folded = !!o.fold && finIsFolded(kind, year);
+    const core = `<b>${year} 年</b>${o.badge || ''}<span class="fin-year-rule"></span>`
+      + `<span class="fin-year-n">${o.n}</span>`;
+    const head = o.fold
+      ? `<button class="fin-year-tog" data-action="fin-fold" data-val="${finFoldKey(kind, year)}"
+          aria-expanded="${folded ? 'false' : 'true'}"
+          title="${folded ? '展开 ' + year + ' 年' : '收起 ' + year + ' 年，只留这一行账'}">${core}<i class="fin-fold-i" aria-hidden="true"></i></button>`
+      : `<span class="fin-year-tog">${core}</span>`;
+    return `<div class="fin-year${kind === 'run' ? ' run-year' : ''}${folded ? ' is-folded' : ''}"`
+      + `${o.cur ? ' data-cur="1"' : ''}>${head}${folded ? '' : (o.extra || '')}</div>`;
+  }
   function finishedShelfHtml() {
     const fin = state.finished || {};
     const rows = Object.keys(fin).map((id) => {
@@ -4663,16 +4683,22 @@ MJ.sources.register({
        从这儿点一下就能顺着看；没筛就照旧只是去书架 */
     return `<div class="section">${sectionHead(head, '去书架', 'go-shelf',
       pick ? groups[0].year + '-' + pick : '')}
-      <div class="fin-shelf">${groups.map((g) => `<div class="fin-year"${g.year === thisYear ? ' data-cur="1"' : ''}>
-          <b>${g.year} 年</b>${pick ? `<i class="fin-year-pick">${pick} 月</i>`
-            : (g.year === thisYear ? '<i class="fin-year-cur">今年</i>' : '')}
-          <span class="fin-year-rule"></span>
-          <span class="fin-year-n">${g.rows.length} 卷${g.quotes ? ' · ' + g.quotes + ' 摘' : ''}</span>
-          ${pick ? finMonthsHtml({ year: g.year, rows: g.all }, pick) : finMonthsHtml(g, 0)}
-        </div>${g.rows.map(itemHtml).join('')}`).join('')}</div>
+      <div class="fin-shelf">${groups.map((g) => {
+        const folded = finIsFolded('fin', g.year);
+        return finYearHead('fin', g.year, {
+          cur: g.year === thisYear,
+          badge: pick ? `<i class="fin-year-pick">${pick} 月</i>`
+            : (g.year === thisYear ? '<i class="fin-year-cur">今年</i>' : ''),
+          n: g.rows.length + ' 卷' + (g.quotes ? ' · ' + g.quotes + ' 摘' : ''),
+          /* 正筛着某一月时不收：收了就看不见刚筛出来的那几卷 */
+          fold: !pick,
+          extra: pick ? finMonthsHtml({ year: g.year, rows: g.all }, pick) : finMonthsHtml(g, 0)
+        }) + (folded ? '' : g.rows.map(itemHtml).join(''));
+      }).join('')}</div>
       <div class="fin-note">${pick
         ? `只看 ${pick} 月合上的 ${shown} 卷，点柱谱上的「看全年」回到整年。`
-        : `读完的卷按年收在这里，点一条重看那天的读竟卡。${qs ? '这些年里留下 ' + qs + ' 条摘记。' : ''}`}</div>
+        : `读完的卷按年收在这里，点一条重看那天的读竟卡。${qs ? '这些年里留下 ' + qs + ' 条摘记。' : ''}`
+          + `${groups.length > 1 ? '年份点一下能收起，收起的不占地方。' : ''}`}</div>
     </div>`;
   }
   /* ---------- 墨斋的「连卷听记」 ----------
@@ -4761,25 +4787,29 @@ MJ.sources.register({
     };
     const thisYear = new Date().getFullYear();
     /* 年格头：一年走了几程、多少卷、搭进去多久。这一格是「听」的账，
-       所以「今年」那枚小标跟着换成青竹，不跟着上面的「已竟」一路朱砂 */
+       所以「今年」那枚小标跟着换成青竹，不跟着上面的「已竟」一路朱砂。
+       点一下收起这一年，跟「已竟」一样 */
     const yearHead = (g) => {
       const d = durText(g.tot.sec);
       const n = g.runs.length + ' 程 · ' + g.tot.n + ' 卷'
         + (d ? ' · ' + (/^不到/.test(d) ? d : '约 ' + d) : '');
-      return `<div class="fin-year run-year"${g.year === thisYear ? ' data-cur="1"' : ''}>
-          <b>${g.year} 年</b>${g.year === thisYear ? '<i class="fin-year-cur">今年</i>' : ''}
-          <span class="fin-year-rule"></span>
-          <span class="fin-year-n">${esc(n)}</span>
-        </div>`;
+      return finYearHead('run', g.year, {
+        cur: g.year === thisYear,
+        badge: g.year === thisYear ? '<i class="fin-year-cur">今年</i>' : '',
+        n: esc(n), fold: true
+      });
     };
+    /* 年份多于一个才提「能收起」：只有一年时收起没意义，说了反成噪音 */
+    const groups = runGroups(runs);
     return `<div class="section"><div class="section-head">
       <h2 class="section-title">连卷听记 · ${runs.length} 程</h2>
       <span class="run-sum" title="${esc(sumTip)}">${esc(sum)}</span>
       </div>
-      <div class="fin-shelf">${runGroups(runs)
-        .map((g) => yearHead(g) + g.runs.map(rowHtml).join('')).join('')}</div>
+      <div class="fin-shelf">${groups
+        .map((g) => yearHead(g) + (finIsFolded('run', g.year) ? '' : g.runs.map(rowHtml).join(''))).join('')}</div>
       <div class="fin-note">连卷念到架上最后一卷时记一笔${runs.some((r) => runLiveId(r))
-        ? '，点一行接着听那一程的末卷' : ''}。单卷念完不记——那是平常听完一卷，不算一程。</div>    </div>`;
+        ? '，点一行接着听那一程的末卷' : ''}。单卷念完不记——那是平常听完一卷，不算一程。${
+        groups.length > 1 ? '年份点一下能收起。' : ''}</div>    </div>`;
   }
   function pageMe() {
     /* 开卷 = 有阅读记录的书（打开过就算）；读过篇目 = 每本读过的章数累加 */
@@ -10841,6 +10871,16 @@ MJ.sources.register({
         break;
       }
       case 'fin-month-all': ui.finMonth = null; rerender(); break;
+      case 'fin-fold': {
+        /* 收起/展开一年。只是看法，账一个字不动；校验一下 key，
+           免得别处递进来的野值在 foldedYear 里越攒越多 */
+        const k = String(val || '');
+        if (!/^(fin|run):\d{4}$/.test(k)) break;
+        if (ui.foldedYear[k]) delete ui.foldedYear[k];
+        else ui.foldedYear[k] = 1;
+        rerender();
+        break;
+      }
       case 'run-listen': {
         /* 接着听那一程的末卷：听位还在就接上次那句，没听过就从第一章起 */
         const rb = getBook(val);
