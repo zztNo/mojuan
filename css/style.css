@@ -1154,6 +1154,19 @@ body[data-theme="night"] .lp-sent {
   pointer-events: none;
 }
 .tag-done { color: #f6f0e4; border-color: transparent; background: color-mix(in srgb, var(--cinnabar) 78%, transparent); }
+/* 听过的卷：封面左上角一枚青竹「听」印。
+   它得能点（点一下接着听），所以不像「读竟」那样 pointer-events:none */
+.listen-stamp {
+  position: absolute; top: 6px; left: 6px; z-index: 4;
+  width: 20px; height: 20px; padding: 0; border: 0; border-radius: 4px;
+  display: grid; place-items: center;
+  font: 500 11px var(--font-serif, serif); line-height: 1;
+  color: #f4f8f3; background: color-mix(in srgb, var(--jade) 90%, transparent);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .22);
+  transform: rotate(-3deg); cursor: pointer; transition: transform .14s, background .14s;
+}
+.listen-stamp:hover, .listen-stamp:focus-visible { background: var(--jade); transform: rotate(0) scale(1.08); }
+.book-grid.density-compact .listen-stamp { width: 17px; height: 17px; font-size: 10px; border-radius: 3px; }
 .rb-finish { color: var(--cinnabar) !important; font-weight: 500; }
 .rb-finish.is-done { opacity: .62; }
 /* 书架密度：舒适=大封面，紧凑=宽屏更多列 */

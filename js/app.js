@@ -2388,6 +2388,15 @@ MJ.sources.register({
     /* 读完的卷在封面上盖一枚小小的「读竟」，扫一眼书架就知道哪几卷已经合上了 */
     const fin = (state.finished || {})[b.id];
     const finStamp = fin && opts.shelf ? `<span class="finish-stamp" title="已读完 · ${esc(cnDay(fin.at))}">读竟</span>` : '';
+    /* 听过的卷：封面左上盖一枚青竹「听」印。听书位置原先只活在听卷页里，
+       书架上看不出哪几卷听过一半；点这枚印直接接着听，不必先开卷再点听卷。
+       印与「读竟」分工清楚：朱砂方印说「读完了」，青竹小印说「听过」。 */
+    const lpos = opts.shelf ? (state.listenPos || {})[b.id] : null;
+    const lch = lpos ? Math.max(1, Math.round(Number(lpos.ch) || 1)) : 0;
+    const listenStamp = lpos
+      ? `<button type="button" class="listen-stamp" data-action="shelf-listen" data-id="${b.id}" data-val="${lch}"
+           title="听过 · 听到第 ${lch} 章${lpos.updated ? ' · ' + finMD(lpos.updated) : ''}，点一下接着听"
+           aria-label="听《${esc(b.title)}》，接着第 ${lch} 章">听</button>` : '';
     const picked = ui.selected.has(b.id);
     const pick = opts.edit
       ? `<div class="pick-box ${picked ? 'on' : ''}" data-action="pick-book" data-id="${b.id}">${picked ? icon('check', 'ic-sm') : ''}</div>`
@@ -2404,7 +2413,7 @@ MJ.sources.register({
       : '';
     return `<div class="book-card ${opts.edit ? 'editable' : ''} ${picked ? 'picked' : ''}" data-action="${tap}" data-id="${b.id}" ${opts.shelf ? 'data-shelf-card="1"' : ''} data-st="${esc(b.title.toLowerCase())}" data-sa="${esc((b.author || '').toLowerCase())}" data-sc="${esc((b.category || '').toLowerCase())}">
       ${grip}
-      <div class="cover-wrap">${coverHtml(b)}${badge}${unreadBadge}${finStamp}${pick}${quick}</div>
+      <div class="cover-wrap">${coverHtml(b)}${badge}${unreadBadge}${finStamp}${listenStamp}${pick}${quick}</div>
       <div class="book-name">${esc(b.title)}</div>
       <div class="book-meta"><span class="bm-text">${esc(b.author)} · ${esc(b.category)}</span>${miniTags(b)}</div>
       ${prog}
@@ -10449,6 +10458,11 @@ MJ.sources.register({
       case 'pick-book': {
         if (ui.selected.has(id)) ui.selected.delete(id); else ui.selected.add(id);
         rerender(); break;
+      }
+      /* 书架上那枚「听」印：直接开听卷，接着上次听到的那一章 */
+      case 'shelf-listen': {
+        if (id) openListen(id, Number(val) || 1);
+        break;
       }
       case 'select-all': {
         const ids = ui.shelfVisibleIds.slice();
