@@ -918,7 +918,7 @@
     shelfFilter: 'all', shelfSort: 'recent', shelfVisibleIds: [], shelfSearch: '',
     noteSearch: '', noteBook: '', noteColor: '', hlColor: 'red', seekDragAt: 0, metaDraft: null,
     noteMulti: false, notePicked: new Set(), noteLimit: 200, paraGroup: 0,
-    sheetItems: [], sheetTheme: 'day', sheetMode: 'roll', mediaKey: '', mediaPosAt: 0,
+    sheetItems: [], sheetTheme: 'day', sheetMode: 'roll', sheetGroup: 'book', mediaKey: '', mediaPosAt: 0,
     finishBook: '', finishTheme: '', annNote: null,
     autoPage: false, autoPageMs: 6000,
     searchHits: [], searchIdx: -1, searchNavOn: false, searchBook: '',
@@ -6467,8 +6467,10 @@ MJ.sources.register({
   function sheetPalette() {
     const night = ui.sheetTheme === 'night';
     return night
-      ? { night: true, bg: '#191716', ink: '#e9e2d4', sub: '#8c8478', line: 'rgba(233,226,212,.16)', seal: '#b8503f' }
-      : { night: false, bg: '#f4ecdd', ink: '#2a2622', sub: '#8b8173', line: 'rgba(42,38,34,.14)', seal: '#a8382c' };
+      ? { night: true, bg: '#191716', ink: '#e9e2d4', sub: '#8c8478', line: 'rgba(233,226,212,.16)', seal: '#b8503f',
+          jade: '#5f9c8c', gold: '#c9a24f' }
+      : { night: false, bg: '#f4ecdd', ink: '#2a2622', sub: '#8b8173', line: 'rgba(42,38,34,.14)', seal: '#a8382c',
+          jade: '#3e6f63', gold: '#9a7b34' };
   }
   const SHEET_SERIF = '"Songti SC","SimSun","Noto Serif CJK SC",serif';
   /* 勾选顺序是手指点出来的顺序，印在纸上却该按书的顺序读下去：
@@ -6486,6 +6488,7 @@ MJ.sources.register({
       out.push({
         text: a.text, note: a.note || '', bid: bid,
         book: (b && b.title) || '墨卷', ch: a.ch || 1, pi: a.pi || 0, time: a.time || 0,
+        color: HL_COLORS.indexOf(a.color) >= 0 ? a.color : 'red',
         at: shelfAt[bid] === undefined ? 1e6 : shelfAt[bid]   /* 已从书架删掉的卷排最后 */
       });
     });
@@ -6599,8 +6602,9 @@ MJ.sources.register({
      分册换个排法：同一卷的摘记收在一页上，页眉盖一枚小书封、写上书名，
      翻过去才是下一卷。凑在一起看，就是一册自己抄的手记。 */
   /* 只有一卷时别再报「1 卷」——一个人多半只有一本在读的书，这话是废话 */
-  function albumCountText(nBooks, n) {
-    return nBooks > 1 ? (nBooks + ' 卷 ' + n + ' 条') : (n + ' 条');
+  function albumCountText(nGroups, n, byColor) {
+    if (nGroups <= 1) return n + ' 条';
+    return nGroups + (byColor ? ' 色 ' : ' 卷 ') + n + ' 条';
   }
   /* 依着已排好的书序把条目并成册；同名不同卷（id 不同）不会混在一册里 */
   function sheetBooks(items) {
@@ -6612,6 +6616,17 @@ MJ.sources.register({
       out.push({ key, book: it.book || '墨卷', items: [it] });
     });
     return out;
+  }
+  /* 记号分册：三色固定次序（朱砂→青竹→泥金），只出现真的用过的颜色。
+     组内保持传进来的书序——三色各有各的用途的人，翻册子时心里有三条线。 */
+  const SHEET_COLORS = [['red', '朱砂', '朱'], ['jade', '青竹', '青'], ['gold', '泥金', '金']];
+  function sheetGroups(items) {
+    const list = items || [];
+    if (ui.sheetGroup !== 'color') return sheetBooks(list);
+    return SHEET_COLORS.map(([k, label, mark]) => ({
+      key: k, book: label, mark, color: k,
+      items: list.filter((it) => (it.color || 'red') === k)
+    })).filter((g) => g.items.length);
   }
   function paintAlbumCover(g, x, y, s, book, C, serif) {
     g.fillStyle = C.night ? '#221f1d' : '#efe6d4';
@@ -6628,6 +6643,22 @@ MJ.sources.register({
     g.globalAlpha = 1;
     g.textAlign = 'left'; g.textBaseline = 'alphabetic';
   }
+  /* 按记号分册时，页眉那枚不画书封，画一枚该色的印——朱砂的句子就盖朱印 */
+  function paintAlbumSeal(g, x, y, s, group, C, serif) {
+    /* 朱砂在调色板里叫 seal（落款那枚印用的就是它），青竹与泥金同名 */
+    const ink = group.color === 'red' ? C.seal : (group.color ? C[group.color] : '');
+    if (!ink) { paintAlbumCover(g, x, y, s, group.book, C, serif); return; }
+    g.fillStyle = ink;
+    g.fillRect(x, y, s, s);
+    g.strokeStyle = C.night ? 'rgba(233,226,212,.34)' : 'rgba(248,244,234,.52)';
+    g.lineWidth = 2;
+    g.strokeRect(x + 8, y + 8, s - 16, s - 16);
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = C.night ? '#f2ebdd' : '#f8f4ea';
+    g.font = Math.round(s * 0.46) + 'px ' + serif;
+    g.fillText(group.mark || String(group.book).slice(0, 1), x + s / 2, y + s * 0.52);
+    g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+  }
   function paintQuoteAlbum(canvas, items) {
     if (!canvas) return;
     const list = items || [];
@@ -6642,12 +6673,16 @@ MJ.sources.register({
     const pgap = 92;           /* 册与册之间留白，中间点三个点当翻页 */
     const lineGap = 34;
     const tailH = 236;
-    const books = sheetBooks(list);
+    const books = sheetGroups(list);
+    const byColor = ui.sheetGroup === 'color';
     /* 一页最多 4 条：再多字号就得缩，分册也就白分了。超出的接一页，页眉挂「接上页」 */
     const pages = [];
     books.forEach((bk) => {
       for (let i = 0; i < bk.items.length; i += ALBUM_PAGE_MAX) {
-        pages.push({ book: bk.book, cont: i > 0, items: bk.items.slice(i, i + ALBUM_PAGE_MAX) });
+        pages.push({
+          book: bk.book, mark: bk.mark, color: bk.color, cont: i > 0,
+          items: bk.items.slice(i, i + ALBUM_PAGE_MAX)
+        });
       }
     });
 
@@ -6673,7 +6708,12 @@ MJ.sources.register({
         });
         const headH2 = covS + 46;
         const bodyH = blocks.reduce((a, b) => a + b.h, 0) + Math.max(0, blocks.length - 1) * lineGap;
-        return { book: p.book, cont: p.cont, items: p.items, blocks, headH: headH2, bodyH, h: headH2 + bodyH + 30 };
+        /* color/mark 要带下去：页眉那枚色印就是靠它决定颜色与字，
+           这里重建对象时漏了，色印会一声不响退回成书封 */
+        return {
+          book: p.book, mark: p.mark, color: p.color, cont: p.cont, items: p.items,
+          blocks, headH: headH2, bodyH, h: headH2 + bodyH + 30
+        };
       });
       const total = pg.reduce((a, b) => a + b.h, 0) + Math.max(0, pg.length - 1) * pgap;
       return { pages: pg, bodyFs, bodyLh, noteFs, noteLh, H: Math.max(760, headTop + headH + total + tailH) };
@@ -6694,7 +6734,7 @@ MJ.sources.register({
     ctx.fillStyle = C.sub; ctx.font = '27px ' + serif;
     ctx.fillText('墨 卷 · 书 摘 册', padX, headTop);
     ctx.textAlign = 'right'; ctx.font = '24px ' + serif;
-    ctx.fillText('共 ' + albumCountText(books.length, list.length), W - padX, headTop);
+    ctx.fillText('共 ' + albumCountText(books.length, list.length, byColor), W - padX, headTop);
     ctx.textAlign = 'left'; ctx.strokeStyle = C.line; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(padX, headTop + 34); ctx.lineTo(W - padX, headTop + 34); ctx.stroke();
 
@@ -6710,7 +6750,7 @@ MJ.sources.register({
         ctx.globalAlpha = 1;
       }
       /* 页眉：书封 + 书名 + 这一页几条，底下压一道细线 */
-      paintAlbumCover(ctx, padX, y, covS, pg.book, C, serif);
+      paintAlbumSeal(ctx, padX, y, covS, pg, C, serif);
       ctx.textAlign = 'left';
       ctx.fillStyle = C.ink; ctx.font = '38px ' + serif;
       ctx.fillText(quoteFit(ctx, pg.book, maxW - covS - 34), padX + covS + 34, y + 48);
@@ -6719,10 +6759,12 @@ MJ.sources.register({
       ctx.strokeStyle = C.line; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.moveTo(padX, y + covS + 22); ctx.lineTo(W - padX, y + covS + 22); ctx.stroke();
 
+      /* 引文左边那道竖线跟着这一册的颜色走：青竹册里挂朱线，色就成了空话 */
+      const accent = pg.color === 'red' ? C.seal : (pg.color ? C[pg.color] : C.seal);
       let by = y + pg.headH;
       pg.blocks.forEach((b) => {
         const lineH = (b.lines.length - 1) * L.bodyLh + L.bodyFs;
-        ctx.globalAlpha = C.night ? .5 : .32; ctx.fillStyle = C.seal;
+        ctx.globalAlpha = C.night ? .5 : .32; ctx.fillStyle = accent;
         ctx.fillRect(padX - 36, by + L.bodyFs * 0.16, 4, lineH * 0.92);
         ctx.globalAlpha = 1;
         ctx.fillStyle = C.ink; ctx.font = L.bodyFs + 'px ' + serif;
@@ -6759,7 +6801,7 @@ MJ.sources.register({
     ctx.fillText('墨 卷', tx, sealY + 38);
     ctx.fillStyle = C.sub; ctx.font = '24px ' + serif;
     const d = new Date();
-    ctx.fillText(quoteFit(ctx, albumCountText(books.length, list.length) + ' · '
+    ctx.fillText(quoteFit(ctx, albumCountText(books.length, list.length, byColor) + ' · '
       + d.getFullYear() + ' 年 ' + (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日', W - tx - padX), tx, sealY + 76);
   }
   /* 两种排法共用一个画布：换版式、换纸色都走这里，别各画各的 */
@@ -6774,13 +6816,22 @@ MJ.sources.register({
     const album = ui.sheetMode === 'album';
     const b = root.querySelector('.sh-head b');
     if (b) b.textContent = album
-      ? ('书 摘 册 · ' + albumCountText(sheetBooks(ui.sheetItems).length, n))
+      ? ('书 摘 册 · ' + albumCountText(sheetGroups(ui.sheetItems).length, n, ui.sheetGroup === 'color'))
       : ('书 摘 集 · ' + n + ' 条');
     const btn = root.querySelector('[data-action="qs-layout"]');
     if (btn) btn.textContent = album ? '排成长卷' : '排成册页';
+    /* 「按卷 / 按记号」只在册页里说得通：长卷从头排到尾，没有册可分 */
+    const byColor = ui.sheetGroup === 'color';
+    const gbtn = root.querySelector('[data-action="qs-group"]');
+    if (gbtn) {
+      gbtn.hidden = !album;
+      gbtn.textContent = byColor ? '按卷分册' : '按记号分册';
+    }
     const tip = root.querySelector('.qc-tip');
     if (tip) tip.textContent = album
-      ? '按卷分册：每卷另起一页，页眉上盖一枚小书封，一卷里只收这一卷的摘记。一页排满四条就接下一页。'
+      ? (byColor
+        ? '按记号分册：朱砂、青竹、泥金各成一册，页眉盖一枚同色的印。一页排满四条就接下一页。'
+        : '按卷分册：每卷另起一页，页眉上盖一枚小书封，一卷里只收这一卷的摘记。一页排满四条就接下一页。')
       : '一张长图，按书的顺序排，每条都带着卷名章名。存下来直接发出去就行，不用一张张传。';
   }
   function openQuoteSheet(items) {
@@ -6804,6 +6855,7 @@ MJ.sources.register({
             aria-label="书摘集预览：${esc(list.slice(0, 3).map((x) => x.text.slice(0, 10)).join(' / '))} 等 ${list.length} 条"></canvas>
           <div class="qc-acts">
             <button class="btn btn-ghost btn-sm" data-action="qs-layout">排成册页</button>
+            <button class="btn btn-ghost btn-sm" data-action="qs-group" hidden>按记号分册</button>
             <button class="btn btn-ghost btn-sm" data-action="qs-theme">换纸色</button>
             <button class="btn btn-primary btn-sm" data-action="qs-save">保存图片</button>
           </div>
@@ -11127,6 +11179,11 @@ MJ.sources.register({
         break;
       case 'qs-layout':
         ui.sheetMode = ui.sheetMode === 'album' ? 'roll' : 'album';
+        syncSheetChrome();
+        paintSheet($('#sheetCanvas'), ui.sheetItems);
+        break;
+      case 'qs-group':
+        ui.sheetGroup = ui.sheetGroup === 'color' ? 'book' : 'color';
         syncSheetChrome();
         paintSheet($('#sheetCanvas'), ui.sheetItems);
         break;
