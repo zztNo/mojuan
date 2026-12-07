@@ -2514,15 +2514,34 @@ MJ.sources.register({
     const grip = opts.drag
       ? `<button type="button" class="shelf-grip row" data-shelf-grip="1" title="拖住它换位置，或用方向键移动" aria-label="调整《${esc(b.title)}》的位置，可拖拽或用方向键">${icon('list', 'ic-sm')}</button>`
       : '';
+    /* 列表视图也得说清「这卷读到哪了」：网格卡上有「已读 42% · 第3章」，
+       列表行原先只有书名和简介，自己藏的卷一看全一样，认不出哪本在读。
+       只给藏卷、真开过卷、还没读完的写；已读完的册面已有「读竟」签，再报 100% 是废话。 */
+    const prog = (() => {
+      if (!opts.shelf || opts.edit) return '';
+      const pr = state.progress[b.id];
+      if (!pr) return '';
+      if ((state.finished || {})[b.id]) return '';
+      const total = Math.max(1, chapterList(b).length);
+      const ch = Math.max(1, Math.min(total, Number(pr.ch) || 1));
+      const bp = Math.max(0, Math.min(1, bookPct(b)));
+      /* 加了藏卷但没翻过的卷，progress 是 ch:1/pct:0——那不叫在读 */
+      if (!(ch > 1 || bp > 0)) return '';
+      const pct = Math.max(1, Math.round(bp * 100));
+      const ago = readAgo(Number(pr.updated) || 0);
+      return `<div class="row-read"><i class="rr-bar"><i style="width:${pct}%"></i></i>
+        <span class="rr-txt">第 ${ch} 章 / 共 ${total} 章 · 已读 ${pct}%</span>${ago ? `<span class="rr-ago">${ago}</span>` : ''}</div>`;
+    })();
     return `<div class="book-row ${opts.edit ? 'editable' : ''} ${picked ? 'picked' : ''}" data-action="${tap}" data-id="${b.id}" ${opts.shelf ? 'data-shelf-card="1"' : ''} data-st="${esc(b.title.toLowerCase())}" data-sa="${esc((b.author || '').toLowerCase())}" data-sc="${esc((b.category || '').toLowerCase())}">
       ${grip}${pick}
       ${opts.rank ? `<div class="rank-no ${i < 3 ? 'top' : ''}">${i + 1}</div>` : ''}
       <div style="width:62px;flex:none">${coverHtml(b)}</div>
       <div class="book-row-info">
         <h3 role="heading" aria-level="2">${markText(b.title, opts.mark)} <span class="muted" style="font-size:11px;font-weight:400">/ ${markText(b.author, opts.mark)}</span></h3>
+        ${prog}
         <p>${opts.hint ? `<b style="color:var(--cinnabar);font-weight:500">${esc(opts.hint)}</b> ` : ''}${esc(b.desc || '')}</p>
         <div class="row-tags"><span class="tag tag-red">${esc(b.status || '已完')}</span><span class="tag">${esc(b.category || '未分类')}</span>
-          <span class="tag">${esc(b.words)}</span><span class="tag">${chapNum(b)} 篇</span>${(state.finished || {})[b.id] ? '<span class="tag tag-done">读竟</span>' : ''}${miniTags(b)}</div>
+          ${wordsOf(b) ? `<span class="tag">${esc(wordsOf(b))}</span>` : ''}<span class="tag">${chapNum(b)} 篇</span>${(state.finished || {})[b.id] ? '<span class="tag tag-done">读竟</span>' : ''}${miniTags(b)}</div>
       </div>
     </div>`;
   }
@@ -2539,6 +2558,17 @@ MJ.sources.register({
     return Math.round(w * (/万/.test(String(b.words)) ? 10000 : 1));
   }
   function chapNum(b) { return (b.chapters || []).length; }
+  /* 字数的「人话」：书源自带 words 就用它，没有就按 chars 折算。
+     在线源与某些本地导入卷不带 words，直出 esc(b.words) 会印出「undefined」——
+     那是字段名漏到了页面上，不是书的信息。 */
+  function wordsOf(b) {
+    const w = String((b && b.words) || '').trim();
+    if (w) return w;
+    const c = charNum(b);
+    if (!(c > 0)) return '';
+    if (c >= 10000) return String(Math.round(c / 1000) / 10) + ' 万字';
+    return c + ' 字';
+  }
   function sorted(arr, by) {
     const a = arr.slice();
     if (by === 'short') a.sort((x, y) => charNum(x) - charNum(y));
@@ -3137,10 +3167,10 @@ MJ.sources.register({
           <div>${coverHtml(daily)}</div>
           <div>
             <div class="muted" style="font-size:11px;letter-spacing:.16em">DAILY PICK · 今 日 展 卷</div>
-            <h3>${esc(daily.title)}</h3><div class="byline">${esc(daily.author)} · ${esc(daily.category)} · ${esc(daily.words)}</div>
+            <h3>${esc(daily.title)}</h3><div class="byline">${esc(daily.author)} · ${esc(daily.category)}${wordsOf(daily) ? ' · ' + esc(wordsOf(daily)) : ''}</div>
             <p class="desc">${esc(daily.desc)}</p>
             <div style="display:flex;align-items:center;gap:12px">
-              <span class="score" style="font-size:20px">${chapNum(daily)}</span><span class="muted" style="font-size:12px">篇 · ${daily.words}</span>
+              <span class="score" style="font-size:20px">${chapNum(daily)}</span><span class="muted" style="font-size:12px">篇${wordsOf(daily) ? ' · ' + esc(wordsOf(daily)) : ''}</span>
               <button class="btn btn-ghost btn-sm" style="margin-left:auto" data-action="${dailyInShelf ? 'open-book' : 'add-shelf'}" data-id="${daily.id}">${icon(dailyInShelf ? 'check' : 'plus', 'ic-sm')} ${dailyInShelf ? '已在藏卷' : '收入藏卷'}</button>
             </div>
           </div>
@@ -3465,7 +3495,7 @@ MJ.sources.register({
         <div class="detail-byline">${esc(b.author || '佚名')} · ${b.local ? '本地导入' : (b.online ? '维基文库' : '墨卷公版')}</div>
         <div class="detail-stats">
           <div class="stat"><b>${chapters.length}</b><span>篇目</span></div>
-          <div class="stat"><b>${esc(b.words)}</b><span>总字数</span></div>
+          <div class="stat"><b>${esc(wordsOf(b) || '—')}</b><span>总字数</span></div>
           <div class="stat"><b>${b.local ? (b.tags[1] || 'TXT') : (b.online ? '在线' : '公版')}</b><span>${b.local ? '文件格式' : '卷源'}</span></div>
           <div class="stat"><b>${bp > 0 ? Math.max(1, Math.round(bp * 100)) + '%' : '—'}</b><span>已读</span></div>
         </div>

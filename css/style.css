@@ -396,6 +396,13 @@ body.shelf-dragging, body.shelf-dragging .shelf-grip { cursor: grabbing; }
 .book-row-info h3 { font-family: var(--font-serif); font-size: 15.5px; margin: 0 0 4px; }
 .book-row-info p { margin: 0 0 7px; font-size: 12px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .book-row-info .row-tags { display: flex; gap: 6px; flex-wrap: wrap; }
+/* 列表行里的「读到哪了」：一根细条 + 章号 + 上次翻页的时间。
+   放在书名下、简介上——自己藏的卷先想知道的是读到哪，不是简介讲什么。 */
+.row-read { display: flex; align-items: center; gap: 6px; margin: 0 0 5px; min-width: 0; }
+.rr-bar { flex: none; width: 30px; height: 3px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.rr-bar > i { display: block; height: 100%; border-radius: 2px; background: var(--jade); }
+.rr-txt { font-size: 10.5px; letter-spacing: .02em; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rr-ago { flex: none; font-style: normal; font-size: 10px; letter-spacing: .04em; color: var(--ink-3); opacity: .85; white-space: nowrap; }
 .rank-no {
   font-family: var(--font-serif); font-size: 20px; font-weight: 700; color: var(--ink-3);
   width: 28px; text-align: center; flex: none;
