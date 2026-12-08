@@ -5620,6 +5620,7 @@ MJ.sources.register({
       <h2 class="section-title">听墨</h2>
       <span class="ink-head">
         <span class="ink-total">累计 ${esc(durText(total))}</span>
+        <button class="section-more" data-action="open-ink-year" title="把这一年的听墨按天铺开，点一格看那天">一年 ${icon('right', 'ic-sm')}</button>
         <button class="section-more" data-action="open-year-report" title="看这一年的岁末回望（听书也算进去了）">回望 ${icon('right', 'ic-sm')}</button>
       </span>
       </div>
@@ -5725,6 +5726,139 @@ MJ.sources.register({
   }
   function closeListenMonth() {
     const r = $('#inkMonth');
+    if (r) mjExitDo(r, 'mj-fade-out', () => r.remove());
+  }
+
+  /* ---------- 听墨：把一整年按天铺开 ----------
+     半年六根柱子说「哪个月听得多」，当月明细说「那个月的哪几天」，再往上一层就没了。
+     读墨年历铺的是近半年、按「读+听」合起来上色；这里是听墨自己的一年：
+     只认 listenLog 那一笔耳朵的账，一年一张、可翻年、点一格回到当天明细。
+     年份也从账里来——没听过的年不留一整片空图。listenBooks 从不记日子，
+     所以这里一列书名都不写，写了就是编的。 */
+  function listenYearKeys() {
+    const log = state.listenLog || {};
+    const tkey = today();
+    const set = new Set([String(new Date().getFullYear())]);
+    Object.keys(log).forEach((k) => {
+      /* 未来日、非法键、零账：与月柱同一道闸，别让备份里的脏数据凭空多出一年 */
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(k) || k > tkey || !(Number(log[k]) > 0)) return;
+      set.add(k.slice(0, 4));
+    });
+    return Array.from(set).sort();
+  }
+  function listenYearData(y) {
+    const log = state.listenLog || {};
+    const rlog = state.readLog || {};
+    const tkey = today();
+    const dayMs = 86400000;
+    const jan1 = new Date(y, 0, 1), dec31 = new Date(y, 11, 31);
+    /* 头尾补齐整周：第一列从 1 月 1 日所在周的周日起，最后一列到 12 月 31 日那周的周六 */
+    const start = new Date(jan1.getTime() - jan1.getDay() * dayMs);
+    const end = new Date(dec31.getTime() + (6 - dec31.getDay()) * dayMs);
+    const weeks = Math.floor((end.getTime() - start.getTime()) / dayMs / 7) + 1;
+    let sec = 0, days = 0, best = 0, run = 0, prev = 0;
+    const cols = [];
+    for (let w = 0; w < weeks; w += 1) {
+      const cells = [];
+      for (let d = 0; d < 7; d += 1) {
+        const cur = new Date(start.getTime() + (w * 7 + d) * dayMs);
+        const key = ymd(cur);
+        const inYear = cur.getFullYear() === y;
+        const future = key > tkey;
+        const s = inYear && !future ? Math.max(0, Number(log[key]) || 0) : 0;
+        const rs = inYear && !future ? Math.max(0, Number(rlog[key]) || 0) : 0;
+        const min = Math.round(s / 60);
+        /* 一年的深浅只用一把尺子，横着才比得了；与读墨年历那四档同一个门槛 */
+        const lv = !inYear || future ? -1
+          : (s <= 0 ? 0 : (min < 15 ? 1 : (min < 40 ? 2 : (min < 90 ? 3 : 4))));
+        if (s > 0) {
+          sec += s; days += 1;
+          const t = new Date(key + 'T00:00:00').getTime();
+          run = (prev && Math.round((t - prev) / dayMs) === 1) ? run + 1 : 1;
+          prev = t;
+          if (run > best) best = run;
+        } else { run = 0; prev = 0; }
+        cells.push({ key, inYear, future, s, rs, lv, today: key === tkey });
+      }
+      cols.push(cells);
+    }
+    /* 月份只写在「这一列头一次跨进新月」的地方，不每周都印一个数字 */
+    let lastM = 0;
+    const monthLabels = cols.map((cells) => {
+      const first = cells.find((c) => c.inYear);
+      const m = first ? Number(first.key.slice(5, 7)) : 0;
+      const label = m && m !== lastM ? m + '月' : '';
+      if (m) lastM = m;
+      return label;
+    });
+    return { cols, monthLabels, sec, days, best };
+  }
+  function openListenYear(y) {
+    const keys = listenYearKeys();
+    const want = String(y || keys[keys.length - 1]);
+    if (keys.indexOf(want) < 0) return;
+    let root = $('#inkYear');
+    if (!root) { root = document.createElement('div'); root.id = 'inkYear'; document.body.appendChild(root); }
+    mjExitCancel(root);
+    ui.inkYear = want;
+    paintListenYear();
+    syncModalInert();
+  }
+  function paintListenYear() {
+    const root = $('#inkYear');
+    const y = Number(ui.inkYear);
+    if (!root || !(y >= 1970)) return;
+    const keys = listenYearKeys();
+    const idx = keys.indexOf(String(y));
+    if (idx < 0) return;
+    const data = listenYearData(y);
+    const isCur = y === new Date().getFullYear();
+    const sum = data.days
+      ? `共 <b>${esc(durText(data.sec))}</b> · 听过 <b>${data.days}</b> 天`
+        + (data.best > 1 ? ` · 最长连听 <b>${data.best}</b> 天` : '')
+      : '这笔总账没记下是哪一天听的，画不出格子';
+    const cellHtml = (c) => {
+      if (!c.inYear || c.future) {
+        const cls = 'iy-cell ' + (c.inYear ? 'is-future' : 'is-out');
+        const tip = c.inYear ? c.key + ' · 还没到' : '';
+        return `<i class="${cls}"${tip ? ` title="${tip}"` : ''} aria-hidden="true"></i>`;
+      }
+      const cls = `iy-cell lv${c.lv}${c.rs ? ' is-both' : ''}${c.today ? ' is-today' : ''}`;
+      const bits = [c.s ? '听 ' + durText(c.s) : '', c.rs ? '也读了 ' + durText(c.rs) : ''].filter(Boolean);
+      const tip = c.key + ' · ' + (bits.length ? bits.join(' · ') : '一分没听')
+        + (c.s ? ' · 点开看这天的细节' : '');
+      return c.s
+        ? `<button type="button" class="${cls} is-act" data-action="ink-year-day" data-val="${c.key}"
+            title="${esc(tip)}" aria-label="${esc(tip)}"></button>`
+        : `<i class="${cls}" title="${esc(tip)}" aria-hidden="true"></i>`;
+    };
+    root.innerHTML = `<div class="sh-backdrop" data-action="close-ink-year"></div>
+      <div class="sh-card iy-card" role="dialog" aria-label="${y} 年听墨一年">
+        <div class="sh-head iy-head">
+          <div class="iy-title"><b>${y} 年</b><em>听墨一年</em>${isCur ? '<i>今年</i>' : ''}</div>
+          <div class="iy-acts">
+            <button class="icon-btn" data-action="ink-year-step" data-val="-1" ${idx > 0 ? '' : 'disabled'} aria-label="上一年">‹</button>
+            <button class="icon-btn" data-action="ink-year-step" data-val="1" ${idx < keys.length - 1 ? '' : 'disabled'} aria-label="下一年">›</button>
+            <button class="icon-btn" data-action="close-ink-year" title="关闭">${icon('close', 'ic-sm')}</button>
+          </div>
+        </div>
+        <div class="sh-body iy-body">
+          <div class="iy-sum">${sum}</div>
+          <div class="iy-legend"><span>少</span>${[0, 1, 2, 3, 4].map((l) =>
+            `<i class="iy-cell lv${l}"></i>`).join('')}<span>多</span>
+            <span class="iy-key"><i class="iy-cell lv2 is-both"></i>也读了</span></div>
+          <div class="iy-scroll">
+            <div class="iy-months" aria-hidden="true">${data.monthLabels.map((m) => `<span>${m}</span>`).join('')}</div>
+            <div class="iy-grid" aria-label="${y} 年每日听墨时长热力图">
+              ${data.cols.map((cells) => `<div class="iy-col">${cells.map(cellHtml).join('')}</div>`).join('')}
+            </div>
+          </div>
+          <div class="iy-foot">点一格看那天读 / 听的细节 · 按卷的账不记日子，这里只按天列时长；读墨年历那边是读与听合起来算的。<span class="iy-swipe">窄屏可左右滑动看全年。</span></div>
+        </div>
+      </div>`;
+  }
+  function closeListenYear() {
+    const r = $('#inkYear');
     if (r) mjExitDo(r, 'mj-fade-out', () => r.remove());
   }
   function pageMe() {
@@ -10786,7 +10920,7 @@ MJ.sources.register({
      键盘 Tab 几下就跑到后面的书卡上了，读屏也会把整页再念一遍。
      这里按「有没有弹窗」统一给主干设 inert，弹窗一关就还回去。
      弹窗是 append / remove 的，用 body 的 childList 观察最省事，不必每处开关都改。 */
-  const MODAL_SELS = ['#shortcutHelp', '#dayDetail', '#inkMonth', '#monthCal', '#yearReport', '#yearCompare', '#yearCard', '#finishCard', '#quoteCard', '#quoteSheet', '#annNote', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
+  const MODAL_SELS = ['#shortcutHelp', '#dayDetail', '#inkMonth', '#inkYear', '#monthCal', '#yearReport', '#yearCompare', '#yearCard', '#finishCard', '#quoteCard', '#quoteSheet', '#annNote', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
   let modalWasOpen = false;
   function findOpenModal() {
     for (let i = 0; i < MODAL_SELS.length; i++) {
@@ -12131,6 +12265,22 @@ MJ.sources.register({
         openDayDetail(val);
         break;
       }
+      /* 听墨「一年」：一张图 → 某一天，与月账走同一条回到当天明细的路 */
+      case 'open-ink-year': openListenYear(val); break;
+      case 'close-ink-year': closeListenYear(); break;
+      case 'ink-year-step': {
+        const ks = listenYearKeys();
+        const i = ks.indexOf(String(ui.inkYear || ''));
+        const nx = ks[i + Number(val)];
+        if (nx) { ui.inkYear = nx; paintListenYear(); }
+        break;
+      }
+      case 'ink-year-day': {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(String(val || ''))) break;
+        closeListenYear();
+        openDayDetail(val);
+        break;
+      }
       case 'open-year-report': openYearReport(val); break;
       case 'close-year-report': closeYearReport(); break;
       case 'year-compare': openYearCompare(); break;
@@ -13442,6 +13592,7 @@ MJ.sources.register({
       if ($('#shortcutHelp')) { closeShortcutHelp(); return; }
       if ($('#dayDetail')) { closeDayDetail(); return; }
       if ($('#inkMonth')) { closeListenMonth(); return; }
+      if ($('#inkYear')) { closeListenYear(); return; }
       if ($('#monthCal')) { closeMonthCal(); return; }
       if ($('#yearCard')) { closeYearCard(); return; }
       if ($('#annNote')) { closeAnnNote(); return; }

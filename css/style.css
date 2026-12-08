@@ -829,6 +829,65 @@ body[data-theme="night"] .im-side em { color: color-mix(in srgb, var(--cinnabar)
   .im-row { grid-template-columns: 88px minmax(28px, 1fr) 62px; gap: 6px; }
   .im-day { font-size: 11.5px; }
 }
+/* ---------- 听墨「一年」：一整年的青竹日子 ----------
+   读墨年历是近半年、读与听混色；这里是听墨自己的一年，只按听的时长上深浅。
+   53 列在窄屏铺不下就让图自己横着滑，不把格子压成一条线。 */
+#inkYear { position: fixed; inset: 0; z-index: 300; display: flex; align-items: center; justify-content: center; }
+/* 基础 .sh-card 在文件后半段才定义，同为单类选择器会盖掉这里的宽度：
+   一年的 53 列需要 680px，写高一级特异性才不被压回 420px（否则宽屏也横滚截断） */
+.sh-card.iy-card { width: min(680px, calc(100vw - 32px)); }
+.iy-head { gap: 10px; letter-spacing: .04em; }
+.iy-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; white-space: nowrap; overflow: hidden; }
+.iy-title b { font-size: 15px; }
+.iy-title em { font-style: normal; font-size: 11px; letter-spacing: .14em; color: color-mix(in srgb, var(--jade) 92%, transparent); }
+.iy-title i { font-style: normal; font-size: 10px; padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; color: var(--ink-3); }
+.iy-acts { display: flex; align-items: center; gap: 2px; flex: none; position: relative; z-index: 1; }
+/* 360 上抬头那一行放不下「今年」小签：年份本身已经说清楚了，让按钮区完整 */
+@media (max-width: 420px) {
+  .iy-title i { display: none; }
+  .sh-card.iy-card .iy-head { padding: 12px 14px; }
+}
+#inkYear .icon-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--jade) 65%, transparent); }
+.iy-body { padding-top: 2px; }
+.iy-sum { padding: 11px 0 10px; font-size: 12px; color: var(--ink-3); }
+.iy-sum b { font-family: var(--font-serif); font-size: 14px; font-weight: 600; color: color-mix(in srgb, var(--jade) 92%, transparent); }
+.iy-legend { display: flex; align-items: center; gap: 4px; padding-bottom: 8px; font-size: 10px; color: var(--ink-3); }
+.iy-legend > span { white-space: nowrap; }
+.iy-legend .iy-cell { width: 10px; height: 10px; }
+.iy-key { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; }
+.iy-scroll { overflow-x: auto; overflow-y: hidden; padding: 2px 0 6px; }
+.iy-months { display: flex; gap: 3px; margin-bottom: 4px; min-width: max-content; }
+.iy-months span { flex: none; width: 7px; font-size: 9px; color: var(--ink-3); white-space: nowrap; overflow: visible; }
+.iy-grid { display: flex; gap: 3px; align-items: flex-start; min-width: max-content; }
+.iy-col { display: flex; flex-direction: column; gap: 3px; }
+.iy-cell {
+  display: block; flex: none; width: 7px; height: 7px; border-radius: 1.5px;
+  padding: 0; border: 0; background: var(--paper-3);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.iy-cell.lv1 { background: color-mix(in srgb, var(--jade) 24%, var(--paper-3)); }
+.iy-cell.lv2 { background: color-mix(in srgb, var(--jade) 46%, var(--paper-3)); }
+.iy-cell.lv3 { background: color-mix(in srgb, var(--jade) 72%, transparent); }
+.iy-cell.lv4 { background: var(--jade); }
+.iy-cell.is-out { background: none; box-shadow: none; }
+.iy-cell.is-future { background: none; box-shadow: inset 0 0 0 1px var(--line-2); }
+.iy-cell.is-today { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 45%, transparent); }
+.iy-cell.is-both { position: relative; }
+.iy-cell.is-both::after {
+  content: ''; position: absolute; right: -1px; top: -1px; width: 3px; height: 3px;
+  border-radius: 50%; background: var(--cinnabar);
+}
+button.iy-cell { cursor: pointer; transition: transform .14s ease, box-shadow .14s ease; }
+button.iy-cell:hover { position: relative; z-index: 2; transform: scale(1.4); box-shadow: 0 0 0 1px var(--jade), 0 2px 6px rgba(0, 0, 0, .18); }
+button.iy-cell:active { transform: scale(1.15); }
+button.iy-cell:focus-visible { outline: 2px solid color-mix(in srgb, var(--jade) 65%, transparent); outline-offset: 1px; }
+.iy-foot { padding-top: 11px; font-size: 11px; color: var(--ink-3); line-height: 1.6; }
+.iy-swipe { display: none; color: color-mix(in srgb, var(--jade) 92%, transparent); }
+@media (max-width: 600px) { .iy-swipe { display: inline; } }
+body[data-theme="night"] .iy-cell.lv3 { background: color-mix(in srgb, var(--jade) 78%, transparent); }
+body[data-theme="night"] .iy-cell.is-both::after { background: color-mix(in srgb, var(--cinnabar) 80%, #fff); }
+body[data-theme="night"] .iy-title em,
+body[data-theme="night"] .iy-sum b { color: color-mix(in srgb, var(--jade) 72%, #fff); }
 /* 有记录的日子做成一枚可按的墨块：按下才展开当天明细 */
 button.hm-cell { position: relative; z-index: 1; border: 0; padding: 0; font: inherit; cursor: pointer; transition: transform .14s ease, box-shadow .14s ease; }
 button.hm-cell:hover { z-index: 2; transform: scale(1.35); box-shadow: 0 0 0 1px var(--cinnabar), 0 2px 6px rgba(0, 0, 0, .18); }
