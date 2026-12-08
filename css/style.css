@@ -2574,6 +2574,29 @@ body[data-theme="night"] .listen-lyric .ly-cur {
 }
 /* 进度条 / 播放键 / 工具 统一锁在同一条中轴线上，确保进度条中心与播放键中心对齐 */
 .listen-progress, .listen-buttons, .listen-tools { max-width: 560px; margin-left: auto; margin-right: auto; }
+/* 底栏上面那根青竹说「这一卷听到哪儿」，下面朱砂那根说「这一章念到哪儿」。
+   章数、时长、成数各摆各的位置，别让读者把本章的时间当整卷的成绩。
+   成数与书架 / 卷详情 / 墨斋同出一笔账（listenPctNumOf → listenBookPct）。 */
+.listen-bookbar {
+  display: flex; align-items: center; gap: 8px;
+  max-width: 560px; margin: 0 auto 9px;
+  font-size: 10.5px; letter-spacing: .02em; color: var(--lsub);
+  font-variant-numeric: tabular-nums;
+}
+/* hidden 是 HTML 属性，display:flex 会把它盖掉，这里显式让路 */
+.listen-bookbar[hidden] { display: none; }
+.lbb-cap { flex: none; font-size: 10.5px; font-weight: 600; color: var(--jade); }
+.lbb-track {
+  flex: 1 1 0; min-width: 80px; max-width: 320px; height: 4px; border-radius: 999px;
+  overflow: hidden; background: color-mix(in srgb, var(--link) 14%, transparent);
+}
+.lbb-track i { display: block; height: 100%; width: 0; border-radius: 999px; background: var(--jade); }
+.lbb-pct { flex: none; min-width: 64px; text-align: right; font-weight: 600; color: var(--jade); }
+body[data-theme="night"] .lbb-cap,
+body[data-theme="night"] .lbb-pct {
+  color: color-mix(in srgb, var(--jade) 42%, #fff); font-weight: 600;
+}
+body[data-theme="night"] .lbb-track i { background: color-mix(in srgb, var(--jade) 55%, #fff); }
 .listen-progress {
   display: flex; align-items: center; justify-content: center; gap: 10px; font-size: 11px; color: var(--lsub);
   margin-bottom: 10px;

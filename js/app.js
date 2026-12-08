@@ -3228,19 +3228,37 @@ MJ.sources.register({
     const s = listenSecOf(id);
     return s >= 60 ? durText(s) : '';
   }
-  /* 这一卷听了几成：与书肆「接着听」那根条同一个算法（listenBookPct），
-     不另估一套。没有听位、或听位只是第一章第一句（还没开过口）就整句不写，
-     不印「已听约 0%」——那看着像账坏了。 */
-  function listenPctOf(b) {
-    if (!b) return '';
+  /* 「这一卷听了几成」只有一把尺子：listenBookPct（按整卷字数算）。
+     书架、卷详情、墨斋、书肆拿「记下的听位」问它，听卷页底栏那根条拿「此刻念到的字」问它，
+     都落到 listenPctNumAt 这一个函数上——一处说 17%、另一处说 42% 的旧毛病不会再回来。
+     第一章第一句（还没开过口）一律不摆，最低 1%，不印「已听约 0%」那种像账坏了的话。
+     返回 0 表示「这句不该写」：调用方各自决定收成文字，还是把整行藏起来。 */
+  function listenPctNumAt(b, ch, ci, sent) {
+    if (!b) return 0;
+    const c = Math.max(1, Math.round(Number(ch) || 1));
+    const n = Math.max(0, Number(ci) || 0);
+    const s = Math.max(0, Math.round(Number(sent) || 0));
+    if (c === 1 && s === 0 && n === 0) return 0;
+    return Math.max(1, Math.min(100, Math.round(listenBookPct(b, c, n) * 100)));
+  }
+  /* 五处静态展示读的是「记下的那笔账」：换机并来的备份、清过听位的卷都认这本账。 */
+  function listenPctNumOf(b) {
+    if (!b) return 0;
     const p = (state.listenPos || {})[b.id] || {};
-    if (!p.ch) return '';
-    const ch = Math.max(1, Math.round(Number(p.ch) || 1));
-    const ci = Math.max(0, Number(p.charIndex) || 0);
-    const sent = Math.max(0, Math.round(Number(p.sentIndex) || 0));
-    if (ch === 1 && sent === 0 && ci === 0) return '';
-    const n = Math.max(1, Math.min(100, Math.round(listenBookPct(b, ch, ci) * 100)));
-    return '已听约 ' + n + '%';
+    if (!p.ch) return 0;
+    return listenPctNumAt(b, p.ch, p.charIndex, p.sentIndex);
+  }
+  function listenPctOf(b) {
+    const n = listenPctNumOf(b);
+    return n ? '已听约 ' + n + '%' : '';
+  }
+  /* 听卷页是「正在念」的那一屏，得跟着耳朵走：手动换章会把旧听位清掉，
+     从目录点回第一章重听时账还停在第三章——只认账的话，这根条会凭空消失或说错地方。
+     收卷时 listenStopAll 会强制把账落到当前这一句，那时两边又合成同一个数。 */
+  function listenPctNow() {
+    if (!listen.active) return 0;
+    const b = getBook(listen.bookId); if (!b) return 0;
+    return listenPctNumAt(b, listen.ch, listen.charIndex, listen.sentIndex);
   }
   /* 听位的 charIndex 是「整章里第几个字」，坐标跟听书自己拼的 parts
      （章标题 + 各段，段间补一个换行）一致；翻页模式那个 co 前面还多一轮
@@ -8593,6 +8611,29 @@ MJ.sources.register({
     }
     const now = $('#lpNow'); if (now) now.textContent = fmtTime(elapsed);
     const all = $('#lpTotal'); if (all) all.textContent = fmtTime(total);
+    /* 上面那根青竹说「这一卷听到哪儿」，下面朱砂那根说「这一章念到哪儿」。
+       成数走 listenPctNumAt（→ listenBookPct），与书架、卷详情、墨斋同一把尺子；
+       不够一分钟的账、还没开过口的卷，整行收起，不占底栏的地方。
+       只在成数变了才动 DOM：每秒的重画不该把这行字与条重排一遍。 */
+    const bookBar = $('#listenBookBar');
+    if (bookBar) {
+      const bb = getBook(listen.bookId);
+      const n = bb && listenSpanText(bb.id) ? listenPctNow() : 0;
+      const hide = !n;
+      if (bookBar.hidden !== hide) bookBar.hidden = hide;
+      if (n) {
+        const fill = $('#lpBookBar');
+        if (fill && fill.style.width !== n + '%') fill.style.width = n + '%';
+        const lab = $('#lpBookPct');
+        const word = '已听约 ' + n + '%';
+        if (lab && lab.textContent !== word) lab.textContent = word;
+        const tip = '这一卷已听约 ' + n + '%，与书架、卷详情、墨斋同一把尺子；底下朱砂那根是本章进度';
+        if (bookBar.title !== tip) {
+          bookBar.title = tip;
+          bookBar.setAttribute('aria-label', tip);
+        }
+      }
+    }
     const play = $('#listenPlay');
     if (play) {
       play.innerHTML = icon(listen.playing ? 'pause' : 'play', 'ic-lg');
@@ -9715,6 +9756,11 @@ MJ.sources.register({
         <div class="listen-lyric" id="listenLyric"></div>
       </div>
       <div class="listen-bottom">
+        <div class="listen-bookbar" id="listenBookBar" hidden>
+          <span class="lbb-cap">本卷</span>
+          <span class="lbb-track" id="lpBookTrack"><i id="lpBookBar"></i></span>
+          <span class="lbb-pct" id="lpBookPct"></span>
+        </div>
         <div class="listen-progress">
           <span id="lpNow">00:00</span>
           <div class="progress-line" data-action="listen-seek" id="lpTrack" role="slider" tabindex="0"
@@ -9799,6 +9845,9 @@ MJ.sources.register({
     listen.charIndex = hs ? hs.start : 0;
     listen.paraIndex = hs ? hs.para : 0;
     listen.elapsed = ratio * (listen.text.length / Math.max(1, listen.rate * 4.6));
+    /* 拖到哪儿就把账落到哪儿：底栏「本卷」那根条读的是记下的听位，
+       不立刻落盘的话，本章条已经跳了、整卷条还停在旧地方，同屏两根条会打架 */
+    listenCommitProgress(true);
     if (listen.playing) listenSpeak(true); else listenRenderDynamic();
   }
   function listenFullOpen() { return !!(listen.active && listen.expanded); }
