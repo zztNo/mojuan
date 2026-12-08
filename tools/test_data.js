@@ -45,6 +45,13 @@ const seeded = (st, extra) => {
   return Object.assign(raw, extra || {});
 };
 const readState = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('mojuan.state.v1') || '{}'));
+/* 合并备份现在要先过一张对账单：等浮层出现 → 点「合并进本机」→ 等回执出现
+   （回执是在 save() 之后才摆的，见到它即代表账已落盘）。覆盖式恢复仍走 confirm。 */
+const mergeGo = async (p) => {
+  await p.waitForSelector('#backupReview [data-action="backup-merge-go"]', { timeout: 8000 });
+  await p.click('#backupReview [data-action="backup-merge-go"]');
+  await p.waitForSelector('#backupReview [data-action="backup-receipt-done"]', { timeout: 8000 });
+};
 
 (async () => {
   const browser = await chromium.launch({ executablePath: CHROME });
@@ -777,6 +784,7 @@ const readState = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('mojua
     fs.writeFileSync(f, JSON.stringify(backup), 'utf8');
     await p.evaluate(() => { document.getElementById('backupFileInput').dataset.mode = 'merge'; });
     await p.setInputFiles('#backupFileInput', f);
+    await mergeGo(p);
     await p.waitForTimeout(1900);
     const st = await readState(p);
 
@@ -820,6 +828,7 @@ const readState = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('mojua
     for (let i = 0; i < 2; i++) {
       await sc2.p.evaluate(() => { document.getElementById('backupFileInput').dataset.mode = 'merge'; });
       await sc2.p.setInputFiles('#backupFileInput', f);
+      await mergeGo(sc2.p);
       await sc2.p.waitForTimeout(1900);
     }
     const st2 = await readState(sc2.p);

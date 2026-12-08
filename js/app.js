@@ -2363,6 +2363,141 @@ MJ.sources.register({
     return out;
   }
 
+  /* ---------- 合并备份：先对账，再落笔 ----------
+     换机 / 多设备同步是这里最容易出事的一步：旧弹窗只有一句「只补上本机没有的卷」，
+     用户既看不出选错没选错文件，合并完一句「正在重新载入」刷新掉，补了什么全无交代。
+     这份对账单不另写一套估算：基线 base 与合并结果 merged 都出自同一条
+     normalizeState → mergeBackupState 路径，逐项比出来的每一卷，就是等下真写进去的那一卷。 */
+  function backupMergeDiff(base, merged, obj) {
+    const A = base, B = merged;
+    const rows = [];
+    const add = (group, label, n, tone) => { if (n > 0) rows.push({ group, label, n, tone: tone || '' }); };
+    const addedKeys = (x, y) => Object.keys(y || {}).filter((k) => !(k in (x || {}))).length;
+    const changedKeys = (x, y) => Object.keys(y || {}).filter((k) =>
+      JSON.stringify((x || {})[k]) !== JSON.stringify((y || {})[k])).length;
+    const arrGrown = (x, y) => Math.max(0, (Array.isArray(y) ? y.length : 0) - (Array.isArray(x) ? x.length : 0));
+    const itemCount = (o) => Object.keys(o || {}).reduce((s, k) =>
+      s + (Array.isArray(o[k]) ? o[k].length : 0), 0);
+
+    /* 正文按「备份里本机还没有的键」数，与下面 restoreBackup 组装 payload 同一口径 */
+    const localIds = new Set((A.localBooks || []).map((b) => b && b.id).filter(Boolean));
+    add('卷与正文', '补进藏卷', arrGrown(A.shelf, B.shelf));
+    add('卷与正文', '补进本地卷正文', Object.keys(obj.contents || {}).filter((k) => !localIds.has(k)).length);
+
+    add('读到哪儿', '更新读墨进度', changedKeys(A.progress, B.progress));
+    add('读到哪儿', '更新听书位置', changedKeys(A.listenPos, B.listenPos));
+    add('读到哪儿', '补上读完标记', changedKeys(A.finished, B.finished));
+
+    add('笔记与卷签', '补进卷签', Math.max(0, itemCount(B.bookmarks) - itemCount(A.bookmarks)));
+    add('笔记与卷签', '补进划线批注', Math.max(0, itemCount(B.annotations) - itemCount(A.annotations)));
+    add('笔记与卷签', '补进整卷备注', changedKeys(A.bookNotes, B.bookNotes));
+    add('笔记与卷签', '补进封面图', addedKeys(A.covers, B.covers));
+    add('笔记与卷签', '补进卷签标签', addedKeys(A.bookTags, B.bookTags));
+    add('笔记与卷签', '补进置顶', arrGrown(A.pinned, B.pinned));
+    add('笔记与卷签', '补进书单', arrGrown(A.lists, B.lists));
+    add('笔记与卷签', '补进订阅', arrGrown(A.subscriptions, B.subscriptions));
+
+    /* 读红听青：这两笔账按天 / 按卷「取大」，变化即那天那卷的账更全了，不是时长翻倍 */
+    add('读墨与听墨的账', '补上读墨按日账', changedKeys(A.readLog, B.readLog), 'cinnabar');
+    add('读墨与听墨的账', '补上听墨按日账', changedKeys(A.listenLog, B.listenLog), 'jade');
+    add('读墨与听墨的账', '补上按卷听时', changedKeys(A.listenBooks, B.listenBooks), 'jade');
+    add('读墨与听墨的账', '补上翻章记录', arrGrown(A.readEvents, B.readEvents));
+    add('读墨与听墨的账', '补上开卷打卡', arrGrown((A.checkin || {}).hist, (B.checkin || {}).hist));
+    return rows;
+  }
+  function backupRowsHtml(rows, done) {
+    if (!rows.length) return '<div class="bk-empty">这份备份里没有本机还缺的内容，合并不会改动现有数据。</div>';
+    return ['卷与正文', '读到哪儿', '笔记与卷签', '读墨与听墨的账'].map((g) => {
+      const rs = rows.filter((r) => r.group === g);
+      if (!rs.length) return '';
+      return `<div class="bk-group"><h4>${g}</h4><div class="bk-grid">${rs.map((r) =>
+        `<div class="bk-row${r.tone ? ' is-' + r.tone : ''}"><span>${esc(r.label)}</span><b>${done ? '+' : ''}${r.n}</b></div>`).join('')}</div></div>`;
+    }).join('');
+  }
+  function paintBackupReview() {
+    const r = ui.backupReview, root = $('#backupReview');
+    if (!r || !root) return;
+    const receipt = r.phase === 'receipt', busy = r.phase === 'busy';
+    const { obj, incoming, diff, n, restored } = r;
+    const t = new Date(obj.exportedAt || '');
+    const when = isNaN(t.getTime()) ? '导出时间未记下'
+      : t.getFullYear() + ' 年 ' + (t.getMonth() + 1) + ' 月 ' + t.getDate() + ' 日';
+    const shelfN = Array.isArray(incoming.shelf) ? incoming.shelf.length : 0;
+    const closeAct = receipt ? 'backup-receipt-done' : 'backup-merge-cancel';
+    root.innerHTML = `<div class="sh-backdrop" data-action="${closeAct}"></div>
+      <div class="sh-card bk-card" role="dialog" aria-modal="true" aria-label="${receipt ? '合并回执' : '合并备份对账'}">
+        <div class="sh-head bk-head">
+          <div class="bk-title"><b>${receipt ? '合并完成' : (busy ? '正在合并' : '合并备份 · 先看一眼')}</b><em>${receipt ? '回执' : (busy ? '请稍候' : '只补不删')}</em></div>
+          <button class="icon-btn" data-action="${closeAct}" aria-label="关闭">${icon('close', 'ic-sm')}</button>
+        </div>
+        <div class="sh-body bk-body">
+          <div class="bk-meta">这份备份 <b>${esc(when)}</b> 导出 · 藏卷 <b>${shelfN}</b> 卷 · 本地卷正文 <b>${n}</b> 卷</div>
+          <div class="bk-sum">${receipt
+            ? '下面这些已经写进这台设备' + (restored === false ? '（本机空间不足，部分封面可能没能长期保存）' : '')
+            : (busy ? '正在把备份里的内容并进本机…' : '确认后，下面这些会补进这台设备')}</div>
+          <div class="bk-note">
+            <div><b>不会动</b>：本机已有的卷与正文、当前设置、自定义书源、在线音色与 WebDAV 配置。</div>
+            <div><b>取大不相加</b>：同一天两台设备都读 / 听过的，只记较长的那次，不会算成两倍。</div>
+            ${receipt ? '<div>点「完成」重新载入墨卷，之后看到的就是合并后的书架。</div>' : ''}
+            <div class="bk-swipe">清单较长，可上下滑动看完。</div>
+          </div>
+          ${backupRowsHtml(diff, receipt)}
+        </div>
+        <div class="bk-acts">
+          ${receipt ? '<button class="btn btn-primary" data-action="backup-receipt-done">完成</button>'
+          : busy ? '<button class="btn btn-primary" disabled>正在合并…</button>'
+          : '<button class="btn btn-ghost" data-action="backup-merge-cancel">先不合并</button><button class="btn btn-primary" data-action="backup-merge-go">合并进本机</button>'}
+        </div>
+      </div>`;
+  }
+  function askBackupMerge(obj, incoming, diff, n) {
+    return new Promise((resolve) => {
+      let root = $('#backupReview');
+      if (!root) { root = document.createElement('div'); root.id = 'backupReview'; document.body.appendChild(root); }
+      mjExitCancel(root);
+      ui.backupReview = { phase: 'review', obj, incoming, diff, n, restored: true, resolve };
+      paintBackupReview();
+      syncModalInert();
+      const go = root.querySelector('[data-action="backup-merge-go"]');
+      if (go) go.focus({ preventScroll: true });
+    });
+  }
+  function answerBackupReview(yes) {
+    const r = ui.backupReview;
+    if (!r || r.phase !== 'review') return;
+    if (yes) {
+      /* 留着根节点当回执用：此刻移除会被 mjExitDo 的延时回调把回执一起删掉 */
+      ui.backupReview = { phase: 'busy', obj: r.obj, incoming: r.incoming, diff: r.diff, n: r.n, restored: true };
+      paintBackupReview();
+    } else {
+      ui.backupReview = null;
+      const root = $('#backupReview');
+      if (root) mjExitDo(root, 'mj-fade-out', () => root.remove());
+    }
+    if (r.resolve) r.resolve(yes);
+  }
+  function showBackupReceipt(obj, incoming, diff, n, restored) {
+    let root = $('#backupReview');
+    if (!root) { root = document.createElement('div'); root.id = 'backupReview'; document.body.appendChild(root); }
+    mjExitCancel(root);
+    ui.backupReview = { phase: 'receipt', obj, incoming, diff, n, restored };
+    paintBackupReview();
+    syncModalInert();
+    const done = root.querySelector('[data-action="backup-receipt-done"]');
+    if (done) done.focus({ preventScroll: true });
+  }
+  function clearBackupReview() {
+    ui.backupReview = null;
+    const root = $('#backupReview');
+    if (root) root.remove();
+  }
+  function finishBackupReceipt() {
+    const r = ui.backupReview;
+    if (!r || r.phase !== 'receipt') return;
+    clearBackupReview();
+    location.reload();
+  }
+
   async function restoreBackup(text, mode) {
     let obj;
     try { obj = JSON.parse(String(text).replace(/^\uFEFF/, '')); }
@@ -2377,10 +2512,32 @@ MJ.sources.register({
     const extras = (obj.extras && typeof obj.extras === 'object') ? obj.extras : {};
     const n = Object.keys(contents).length;
     const merge = mode === 'merge';
-    const tip = merge
-      ? '把这份备份合并进当前书架？\n\n只补上本机没有的卷、更新的进度、多出来的卷签与批注；本机已有的内容不会被删，设置、书源与音色配置也不动。'
-      : '确定从这份备份恢复吗？\n\n将覆盖当前的藏卷、进度、卷签、划线批注、封面、设置、书源与音色配置，以及 ' + n + ' 卷本地卷正文。此操作不可撤销。';
-    if (!confirm(tip)) return;
+    const tip = '确定从这份备份恢复吗？\n\n将覆盖当前的藏卷、进度、卷签、划线批注、封面、设置、书源与音色配置，以及 ' + n + ' 卷本地卷正文。此操作不可撤销。';
+    /* 合并模式：先拿「合并前 / 合并后」两份同源 state 逐项比对，把清单摆给用户看；
+       用户点了确认才往下写，取消 / Esc / 遮罩一律零写入。覆盖式恢复仍走原来的 confirm。 */
+    let incoming = null, finalMerged = null, finalDiff = [];
+    if (merge) {
+      try {
+        incoming = normalizeState(obj.state);
+        const snapshot = JSON.stringify(state);
+        const base = normalizeState(JSON.parse(snapshot));
+        finalMerged = mergeBackupState(base, incoming);
+        finalDiff = backupMergeDiff(base, finalMerged, obj);
+        const go = await askBackupMerge(obj, incoming, finalDiff, n);
+        if (!go) return;
+        /* 浮层开着时听书仍在按秒记账：state 若变了，以点确认这一刻的账重算，
+           回执才不会少报 / 多报，也别把这几秒的新账抹掉。 */
+        if (JSON.stringify(state) !== snapshot) {
+          const base2 = normalizeState(JSON.parse(JSON.stringify(state)));
+          finalMerged = mergeBackupState(base2, incoming);
+          finalDiff = backupMergeDiff(base2, finalMerged, obj);
+        }
+      } catch (e) {
+        clearBackupReview();
+        toast('备份内容无法读取：' + (e && e.message ? e.message : '格式不对'));
+        return;
+      }
+    } else if (!confirm(tip)) return;
 
     /* 先落正文，再覆盖 state：任何一步失败，旧的 state 和旧正文都还在。
        IDB 事务本身是原子的，所以不做 clear() —— 只 put 新键、删掉备份里
@@ -2454,14 +2611,15 @@ MJ.sources.register({
     try {
       const idbOK = await putIDB(payload, prune);
       if (!idbOK && !putLS(payload, prune)) {
+        if (merge) clearBackupReview();
         toast('恢复失败：本地卷正文没能完整写入（本机空间不足），已尝试还原原有数据；清理空间后再试');
         return;
       }
       /* 用与启动加载同一套规范化，缺字段的旧备份也不会让页面崩。
          内存里的 state 必须一起换：否则 reload 时 pagehide 的 flushSave()
          会把旧 state 写回 localStorage，刚恢复的数据瞬间被覆盖回去。 */
-      const incoming = normalizeState(obj.state);
-      state = merge ? mergeBackupState(state, incoming) : incoming;
+      /* 合并直接用对账时算出的那份结果：预览里报的每一卷，就是这里真正写进去的那一卷。 */
+      state = merge ? finalMerged : (incoming || normalizeState(obj.state));
       /* 备份里的封面要写进自己的键；主体走 save() 的瘦身路径，
          免得一份几十 MB 的备份因为封面挤不进配额就把整个恢复判成失败。 */
       markCoversDirty();
@@ -2475,10 +2633,17 @@ MJ.sources.register({
           } catch (e) { /* 单个配置失败不影响主体 */ }
         });
       }
-      const okMsg = restored ? '恢复完成，正在重新载入…' : '恢复完成（本机空间不足，部分封面可能没能长期保存），正在重新载入…';
-      toast(merge ? '已合并备份，正在重新载入…' : okMsg);
-      setTimeout(() => location.reload(), 600);
+      if (merge) {
+        /* 不再一闪而过地刷新：把同一份清单改成回执摆给用户，点「完成」再重载。
+           账已经落盘，浮层只是让人看清这一趟到底补了什么。 */
+        showBackupReceipt(obj, incoming, finalDiff, n, restored);
+      } else {
+        const okMsg = restored ? '恢复完成，正在重新载入…' : '恢复完成（本机空间不足，部分封面可能没能长期保存），正在重新载入…';
+        toast(okMsg);
+        setTimeout(() => location.reload(), 600);
+      }
     } catch (e) {
+      if (merge) clearBackupReview();
       toast('恢复失败：' + (e && e.message ? e.message : '未知错误'));
     }
   }
@@ -10920,7 +11085,7 @@ MJ.sources.register({
      键盘 Tab 几下就跑到后面的书卡上了，读屏也会把整页再念一遍。
      这里按「有没有弹窗」统一给主干设 inert，弹窗一关就还回去。
      弹窗是 append / remove 的，用 body 的 childList 观察最省事，不必每处开关都改。 */
-  const MODAL_SELS = ['#shortcutHelp', '#dayDetail', '#inkMonth', '#inkYear', '#monthCal', '#yearReport', '#yearCompare', '#yearCard', '#finishCard', '#quoteCard', '#quoteSheet', '#annNote', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
+  const MODAL_SELS = ['#shortcutHelp', '#dayDetail', '#inkMonth', '#inkYear', '#backupReview', '#monthCal', '#yearReport', '#yearCompare', '#yearCard', '#finishCard', '#quoteCard', '#quoteSheet', '#annNote', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
   let modalWasOpen = false;
   function findOpenModal() {
     for (let i = 0; i < MODAL_SELS.length; i++) {
@@ -11858,6 +12023,9 @@ MJ.sources.register({
       }
       case 'check-sources': checkSources(); break;
       case 'export-backup': exportBackup(); break;
+      case 'backup-merge-go': answerBackupReview(true); break;
+      case 'backup-merge-cancel': answerBackupReview(false); break;
+      case 'backup-receipt-done': finishBackupReceipt(); break;
       case 'clean-covers': {
         /* 只掉图片，保留每本书选过的底纹 / 配色 / 印章，封面还会按原风格重新生成，
            不至于一键清成全白。 */
@@ -13593,6 +13761,14 @@ MJ.sources.register({
       if ($('#dayDetail')) { closeDayDetail(); return; }
       if ($('#inkMonth')) { closeListenMonth(); return; }
       if ($('#inkYear')) { closeListenYear(); return; }
+      /* 合并对账：预览阶段 Esc = 取消（零写入）；回执阶段 Esc = 完成并重载；
+         正在写入的 busy 阶段不打断，避免账写了一半浮层却没了。 */
+      if ($('#backupReview')) {
+        const br = ui.backupReview;
+        if (br && br.phase === 'receipt') finishBackupReceipt();
+        else if (br && br.phase === 'review') answerBackupReview(false);
+        return;
+      }
       if ($('#monthCal')) { closeMonthCal(); return; }
       if ($('#yearCard')) { closeYearCard(); return; }
       if ($('#annNote')) { closeAnnNote(); return; }
