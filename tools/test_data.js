@@ -45,12 +45,22 @@ const seeded = (st, extra) => {
   return Object.assign(raw, extra || {});
 };
 const readState = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('mojuan.state.v1') || '{}'));
-/* 合并备份现在要先过一张对账单：等浮层出现 → 点「合并进本机」→ 等回执出现
-   （回执是在 save() 之后才摆的，见到它即代表账已落盘）。覆盖式恢复仍走 confirm。 */
+/* 合并 / 覆盖两条路都要先过一张对账单：等浮层出现 → 点确认 → 等回执出现
+   （回执是在 save() 之后才摆的，见到它即代表账已落盘）。覆盖式还要点「完成」才重载。 */
 const mergeGo = async (p) => {
   await p.waitForSelector('#backupReview [data-action="backup-merge-go"]', { timeout: 8000 });
   await p.click('#backupReview [data-action="backup-merge-go"]');
   await p.waitForSelector('#backupReview [data-action="backup-receipt-done"]', { timeout: 8000 });
+};
+const overwriteConfirm = async (p) => {
+  await p.waitForSelector('#backupReview [data-action="backup-overwrite-go"]', { timeout: 8000 });
+  await p.click('#backupReview .bk-acts [data-action="backup-overwrite-go"]');
+};
+const overwriteGo = async (p) => {
+  await overwriteConfirm(p);
+  await p.waitForSelector('#backupReview [data-action="backup-receipt-done"]', { timeout: 8000 });
+  await p.click('#backupReview .bk-acts [data-action="backup-receipt-done"]');
+  await p.waitForTimeout(700);
 };
 
 (async () => {
@@ -167,7 +177,7 @@ const mergeGo = async (p) => {
     const f = path.join(os.tmpdir(), 'mj-restore-test.json');
     fs.writeFileSync(f, JSON.stringify(backup), 'utf8');
     await p.setInputFiles('#backupFileInput', f);
-    await p.waitForTimeout(1100);
+    await overwriteGo(p);
     const st = await readState(p);
     ok('恢复后藏卷按备份覆盖', st.shelf && st.shelf[0] === 'daodejing', JSON.stringify(st.shelf));
     ok('缺字段的备份被规范化补齐', st.settings && st.settings.fs === 19 && !!st.bookTags, JSON.stringify(st.settings));
@@ -672,7 +682,7 @@ const mergeGo = async (p) => {
       const f = path.join(os.tmpdir(), 'mj-restore-cover.json');
       fs.writeFileSync(f, JSON.stringify(backup), 'utf8');
       await p.setInputFiles('#backupFileInput', f);
-      await p.waitForTimeout(1100);
+      await overwriteGo(p);
       const r = await p.evaluate(() => {
         const main = localStorage.getItem('mojuan.state.v1') || '';
         const cs = JSON.parse(localStorage.getItem('mojuan.covers.v1') || '{}');
@@ -725,6 +735,8 @@ const mergeGo = async (p) => {
     fs.writeFileSync(f, JSON.stringify(backup), 'utf8');
     await p.evaluate(() => { window.__breakIDB = true; window.__breakLS = true; });
     await p.setInputFiles('#backupFileInput', f);
+    /* 覆盖式也要先点对账单里的「仍要覆盖」；正文写爆时浮层应自己收起 */
+    await overwriteConfirm(p);
     await p.waitForTimeout(700);
     const r = await p.evaluate(() => ({
       a: localStorage.getItem('mojuan.content.a'),

@@ -241,7 +241,9 @@ async function gotoMonthWith(p, want) {
   await A.p.evaluate(() => document.querySelector('#dayDetail [data-action="close-day-detail"]').click());
   await A.p.waitForTimeout(350);
   const mc2 = await gotoMonthWith(A.p, 'both');
-  ok('D3 又读又听的日子有青竹底边', mc2.both.length === 2 && mc2.both.every((x) => isJade(hueOf(x.edge))),
+  /* 种子用的是「今天前 8 / 12 天」：月初时这两天会分属两个月，月历当月只剩一天。
+     这里要验的是「有 both 标记的日子都带青竹底边」，不该把当月天数写死成 2。 */
+  ok('D3 又读又听的日子有青竹底边', mc2.both.length >= 1 && mc2.both.every((x) => isJade(hueOf(x.edge))),
     JSON.stringify(mc2.both.map((x) => x.edge)));
   await A.p.evaluate((k) => document.querySelector('.mc-day.both[data-val="' + k + '"]').click(), mc2.both[0].key);
   await A.p.waitForTimeout(450);

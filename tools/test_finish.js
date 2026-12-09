@@ -273,8 +273,10 @@ const cardInfo = (p) => p.evaluate(() => {
   }, incAt);
   const inc = await p3.evaluate(() => window.__inc);
   await p3.setInputFiles('#backupFileInput', { name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(inc, 'utf-8') });
-  /* 合并成功后会自己 reload 一次，等它安定下来再看落盘结果 */
-  await p3.waitForTimeout(1600);
+  /* 合并先摆对账单：点「合并进本机」、见到回执，账就已经落盘（不再自动 reload） */
+  await p3.waitForSelector('#backupReview [data-action="backup-merge-go"]', { timeout: 8000 });
+  await p3.click('#backupReview .bk-acts [data-action="backup-merge-go"]');
+  await p3.waitForSelector('#backupReview [data-action="backup-receipt-done"]', { timeout: 8000 });
   const afterMerge = await p3.evaluate(() => JSON.parse(localStorage.getItem('mojuan.state.v1')).finished.finA);
   ok('A38 合并后留的是更早那次（11 月 1 日）', new Date(afterMerge.at).getMonth() === 10 && new Date(afterMerge.at).getDate() === 1,
     new Date(afterMerge.at).toLocaleDateString('zh-CN'));

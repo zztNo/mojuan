@@ -2405,69 +2405,146 @@ MJ.sources.register({
     add('读墨与听墨的账', '补上开卷打卡', arrGrown((A.checkin || {}).hist, (B.checkin || {}).hist));
     return rows;
   }
-  function backupRowsHtml(rows, done) {
-    if (!rows.length) return '<div class="bk-empty">这份备份里没有本机还缺的内容，合并不会改动现有数据。</div>';
-    return ['卷与正文', '读到哪儿', '笔记与卷签', '读墨与听墨的账'].map((g) => {
+  /* ---------- 覆盖式恢复：先摆「会丢什么」，再落笔 ----------
+     合并只补不删，覆盖却是把本机整份换掉，看漏一眼就再也找不回来。
+     与合并那张单子同一条基线：两边都经 normalizeState，逐项比出来的
+     就是覆盖后真正不再有的那些；不另写一套估算，也不把「换掉」说成「补上」。 */
+  function backupOverwriteDiff(base, incoming, obj, extras) {
+    const A = base, B = incoming, rows = [];
+    const add = (group, label, n, tone, sign) => { if (n > 0) rows.push({ group, label, n, tone: tone || '', sign: sign || '' }); };
+    const keys = (o) => Object.keys(o || {});
+    const missing = (x, y) => keys(x).filter((k) => !(k in (y || {}))).length;
+    const changed = (x, y) => keys(x).filter((k) => k in (y || {}) && JSON.stringify(x[k]) !== JSON.stringify(y[k])).length;
+    const shrunk = (x, y) => Math.max(0, (Array.isArray(x) ? x.length : 0) - (Array.isArray(y) ? y.length : 0));
+    const itemCount = (o) => keys(o).reduce((s, k) => s + (Array.isArray(o[k]) ? o[k].length : 0), 0);
+    const lostItems = (x, y) => Math.max(0, itemCount(x) - itemCount(y));
+    const contents = obj.contents || {};
+    const localIds = new Set((A.localBooks || []).map((b) => b && b.id).filter(Boolean));
+    const inShelf = new Set((B.shelf || []).map(String));
+    const lose = (label, n, tone) => add('会丢在本机', label, n, tone || 'cinnabar', '−');
+    const swap = (label, n, tone) => add('会一并换掉', label, n, tone || '', '⇄');
+
+    lose('藏卷', (A.shelf || []).filter((id) => !inShelf.has(String(id))).length);
+    /* 覆盖式会 prune 掉备份 contents 里没有的正文键，本机这几卷的正文就没了 */
+    lose('本地卷正文', Array.from(localIds).filter((id) => !(String(id) in contents)).length);
+    lose('读墨进度', missing(A.progress, B.progress));
+    lose('听书位置', missing(A.listenPos, B.listenPos));
+    lose('读完标记', missing(A.finished, B.finished));
+    lose('卷签', lostItems(A.bookmarks, B.bookmarks));
+    lose('划线批注', lostItems(A.annotations, B.annotations));
+    lose('整卷备注', missing(A.bookNotes, B.bookNotes));
+    lose('封面图', missing(A.covers, B.covers));
+    lose('卷签标签', missing(A.bookTags, B.bookTags));
+    lose('书单 · 订阅 · 置顶', shrunk(A.lists, B.lists) + shrunk(A.subscriptions, B.subscriptions) + shrunk(A.pinned, B.pinned));
+    lose('读墨按日账', missing(A.readLog, B.readLog));
+    lose('听墨按日账', missing(A.listenLog, B.listenLog), 'jade');
+    lose('按卷听时', missing(A.listenBooks, B.listenBooks), 'jade');
+    lose('翻章记录 · 打卡', shrunk(A.readEvents, B.readEvents) + shrunk((A.checkin || {}).hist, (B.checkin || {}).hist));
+
+    /* 覆盖不取大、不相加：同一天两边都记过，直接按备份那份，可能比本机短 */
+    swap('同名卷的读墨进度', changed(A.progress, B.progress));
+    swap('重合那几天的读墨账', changed(A.readLog, B.readLog), 'cinnabar');
+    swap('重合那几天的听墨账', changed(A.listenLog, B.listenLog), 'jade');
+    swap('累计读墨 / 听墨总账', ((Number(A.seconds) || 0) !== (Number(B.seconds) || 0)
+      || (Number(A.listenSeconds) || 0) !== (Number(B.listenSeconds) || 0)) ? 1 : 0);
+    swap('当前阅读设置', JSON.stringify(A.settings || {}) !== JSON.stringify(B.settings || {}) ? 1 : 0);
+    swap('WebDAV 备份配置', JSON.stringify(A.webdav || {}) !== JSON.stringify(B.webdav || {}) ? 1 : 0);
+    const ex = extras || {};
+    [['mojuan.sources.custom', '自定义书源'], ['mojuan.sources.off', '停用的书源'], ['mojuan.voice.v1', '在线音色']].forEach((pair) => {
+      let cur = null;
+      try { cur = localStorage.getItem(pair[0]); } catch (e) {}
+      swap(pair[1], ex[pair[0]] == null ? (cur == null ? 0 : 1) : (ex[pair[0]] === cur ? 0 : 1));
+    });
+    return rows;
+  }
+  function backupRowsHtml(rows, phase, mode) {
+    const done = phase === 'receipt', merge = mode === 'merge';
+    if (!rows.length) return `<div class="bk-empty">${merge
+      ? '这份备份里没有本机还缺的内容，合并不会改动现有数据。'
+      : '本机现在的数据与这份备份一致，覆盖不会丢东西。'}</div>`;
+    const groups = [];
+    rows.forEach((r) => { if (groups.indexOf(r.group) < 0) groups.push(r.group); });
+    return groups.map((g) => {
       const rs = rows.filter((r) => r.group === g);
-      if (!rs.length) return '';
-      return `<div class="bk-group"><h4>${g}</h4><div class="bk-grid">${rs.map((r) =>
-        `<div class="bk-row${r.tone ? ' is-' + r.tone : ''}"><span>${esc(r.label)}</span><b>${done ? '+' : ''}${r.n}</b></div>`).join('')}</div></div>`;
+      return `<div class="bk-group"><h4>${esc(g)}</h4><div class="bk-grid">${rs.map((r) => {
+        const sign = merge ? (done ? '+' : '') : (r.sign || '');
+        return `<div class="bk-row${r.tone ? ' is-' + r.tone : ''}"><span>${esc(r.label)}</span><b>${sign}${r.n}</b></div>`;
+      }).join('')}</div></div>`;
     }).join('');
   }
   function paintBackupReview() {
     const r = ui.backupReview, root = $('#backupReview');
     if (!r || !root) return;
-    const receipt = r.phase === 'receipt', busy = r.phase === 'busy';
-    const { obj, incoming, diff, n, restored } = r;
+    const receipt = r.phase === 'receipt', busy = r.phase === 'busy', merge = r.mode === 'merge';
+    const { obj, incoming, diff, n, localN, restored } = r;
     const t = new Date(obj.exportedAt || '');
     const when = isNaN(t.getTime()) ? '导出时间未记下'
       : t.getFullYear() + ' 年 ' + (t.getMonth() + 1) + ' 月 ' + t.getDate() + ' 日';
     const shelfN = Array.isArray(incoming.shelf) ? incoming.shelf.length : 0;
-    const closeAct = receipt ? 'backup-receipt-done' : 'backup-merge-cancel';
+    const cancelAct = merge ? 'backup-merge-cancel' : 'backup-overwrite-cancel';
+    const goAct = merge ? 'backup-merge-go' : 'backup-overwrite-go';
+    const closeAct = receipt ? 'backup-receipt-done' : cancelAct;
+    const title = receipt ? (merge ? '合并完成' : '覆盖完成')
+      : busy ? (merge ? '正在合并' : '正在覆盖恢复')
+      : (merge ? '合并备份 · 先看一眼' : '覆盖恢复 · 先看一眼');
+    const em = receipt ? '回执' : busy ? '请稍候' : (merge ? '只补不删' : '会整份换掉');
+    const sum = receipt
+      ? (merge ? '下面这些已经写进这台设备' : '这台设备现在的数据已由这份备份整份替换，下面这些已经退场或换好')
+        + (restored === false ? '（本机空间不足，部分封面可能没能长期保存）' : '')
+      : busy ? (merge ? '正在把备份里的内容并进本机…' : '正在用这份备份替换本机数据…')
+      : (merge ? '确认后，下面这些会补进这台设备' : '确认后，本机现在的数据会被整份换掉，下面这些不再有。');
+    const note = merge ? `
+            <div><b>不会动</b>：本机已有的卷与正文、当前设置、自定义书源、在线音色与 WebDAV 配置。</div>
+            <div><b>取大不相加</b>：同一天两台设备都读 / 听过的，只记较长的那次，不会算成两倍。</div>
+            ${receipt ? '<div>点「完成」重新载入墨卷，之后看到的就是合并后的书架。</div>' : ''}` : `
+            <div><b>会丢</b>：朱砂那几行是本机有、备份里没有的；青竹两行是听墨的账，恢复后都不再有。</div>
+            <div><b>会换</b>：同名的进度、同日的账、当前设置、自定义书源、在线音色与 WebDAV 配置一律按备份那份记，<b>不取大、不相加</b>——同一天本机记了 1 小时、备份只有 10 分钟，恢复后就是 10 分钟。</div>
+            <div>没写进这份备份的正文与笔记不会自己回来，先导出一份留底更稳妥。</div>
+            ${receipt ? '<div>点「完成」重新载入墨卷，之后看到的就是备份里的书架。</div>' : ''}`;
     root.innerHTML = `<div class="sh-backdrop" data-action="${closeAct}"></div>
-      <div class="sh-card bk-card" role="dialog" aria-modal="true" aria-label="${receipt ? '合并回执' : '合并备份对账'}">
+      <div class="sh-card bk-card${merge ? '' : ' is-overwrite'}" role="dialog" aria-modal="true" aria-label="${receipt ? '恢复回执' : (merge ? '合并备份对账' : '覆盖恢复对账')}">
         <div class="sh-head bk-head">
-          <div class="bk-title"><b>${receipt ? '合并完成' : (busy ? '正在合并' : '合并备份 · 先看一眼')}</b><em>${receipt ? '回执' : (busy ? '请稍候' : '只补不删')}</em></div>
+          <div class="bk-title"><b>${title}</b><em${merge ? '' : ' class="is-danger"'}>${em}</em></div>
           <button class="icon-btn" data-action="${closeAct}" aria-label="关闭">${icon('close', 'ic-sm')}</button>
         </div>
         <div class="sh-body bk-body">
-          <div class="bk-meta">这份备份 <b>${esc(when)}</b> 导出 · 藏卷 <b>${shelfN}</b> 卷 · 本地卷正文 <b>${n}</b> 卷</div>
-          <div class="bk-sum">${receipt
-            ? '下面这些已经写进这台设备' + (restored === false ? '（本机空间不足，部分封面可能没能长期保存）' : '')
-            : (busy ? '正在把备份里的内容并进本机…' : '确认后，下面这些会补进这台设备')}</div>
-          <div class="bk-note">
-            <div><b>不会动</b>：本机已有的卷与正文、当前设置、自定义书源、在线音色与 WebDAV 配置。</div>
-            <div><b>取大不相加</b>：同一天两台设备都读 / 听过的，只记较长的那次，不会算成两倍。</div>
-            ${receipt ? '<div>点「完成」重新载入墨卷，之后看到的就是合并后的书架。</div>' : ''}
-            <div class="bk-swipe">清单较长，可上下滑动看完。</div>
+          <div class="bk-meta">这份备份 <b>${esc(when)}</b> 导出 · 藏卷 <b>${shelfN}</b> 卷 · 本地卷正文 <b>${n}</b> 卷${merge ? '' : ` · 本机现有 <b>${localN}</b> 卷`}</div>
+          ${merge ? '' : '<div class="bk-warn"><b>覆盖不是合并</b>：备份里没有的，本机有也一并清掉；这一步不能撤销。先核对上面的导出日期与卷数，选错文件就找不回来了。</div>'}
+          <div class="bk-sum">${sum}</div>
+          <div class="bk-note">${note}
+            <div class="bk-swipe">清单看不全时，可上下滑动。</div>
           </div>
-          ${backupRowsHtml(diff, receipt)}
+          ${backupRowsHtml(diff, r.phase, r.mode)}
         </div>
         <div class="bk-acts">
           ${receipt ? '<button class="btn btn-primary" data-action="backup-receipt-done">完成</button>'
-          : busy ? '<button class="btn btn-primary" disabled>正在合并…</button>'
-          : '<button class="btn btn-ghost" data-action="backup-merge-cancel">先不合并</button><button class="btn btn-primary" data-action="backup-merge-go">合并进本机</button>'}
+          : busy ? `<button class="btn btn-primary" disabled>${merge ? '正在合并' : '正在覆盖'}…</button>`
+          : `<button class="btn btn-ghost" data-action="${cancelAct}">${merge ? '先不合并' : '先不覆盖'}</button><button class="btn ${merge ? 'btn-primary' : 'btn-danger-solid'}" data-action="${goAct}">${merge ? '合并进本机' : '仍要覆盖'}</button>`}
         </div>
       </div>`;
   }
-  function askBackupMerge(obj, incoming, diff, n) {
+  function openBackupReview(mode, obj, incoming, diff, n, localN) {
     return new Promise((resolve) => {
       let root = $('#backupReview');
       if (!root) { root = document.createElement('div'); root.id = 'backupReview'; document.body.appendChild(root); }
       mjExitCancel(root);
-      ui.backupReview = { phase: 'review', obj, incoming, diff, n, restored: true, resolve };
+      ui.backupReview = { phase: 'review', mode, obj, incoming, diff, n, localN, restored: true, resolve };
       paintBackupReview();
       syncModalInert();
-      const go = root.querySelector('[data-action="backup-merge-go"]');
-      if (go) go.focus({ preventScroll: true });
+      /* 覆盖是高危操作：焦点落在「先不覆盖」，回车不会误按到「仍要覆盖」 */
+      const focusSel = mode === 'merge' ? '[data-action="backup-merge-go"]' : '[data-action="backup-overwrite-cancel"]';
+      const btn = root.querySelector('.bk-acts ' + focusSel);
+      if (btn) btn.focus({ preventScroll: true });
     });
   }
+  const askBackupMerge = (obj, incoming, diff, n, localN) => openBackupReview('merge', obj, incoming, diff, n, localN);
+  const askBackupOverwrite = (obj, incoming, diff, n, localN) => openBackupReview('overwrite', obj, incoming, diff, n, localN);
   function answerBackupReview(yes) {
     const r = ui.backupReview;
     if (!r || r.phase !== 'review') return;
     if (yes) {
       /* 留着根节点当回执用：此刻移除会被 mjExitDo 的延时回调把回执一起删掉 */
-      ui.backupReview = { phase: 'busy', obj: r.obj, incoming: r.incoming, diff: r.diff, n: r.n, restored: true };
+      ui.backupReview = { phase: 'busy', mode: r.mode, obj: r.obj, incoming: r.incoming, diff: r.diff, n: r.n, localN: r.localN, restored: true };
       paintBackupReview();
     } else {
       ui.backupReview = null;
@@ -2476,11 +2553,11 @@ MJ.sources.register({
     }
     if (r.resolve) r.resolve(yes);
   }
-  function showBackupReceipt(obj, incoming, diff, n, restored) {
+  function showBackupReceipt(obj, incoming, diff, n, restored, mode, localN) {
     let root = $('#backupReview');
     if (!root) { root = document.createElement('div'); root.id = 'backupReview'; document.body.appendChild(root); }
     mjExitCancel(root);
-    ui.backupReview = { phase: 'receipt', obj, incoming, diff, n, restored };
+    ui.backupReview = { phase: 'receipt', mode, obj, incoming, diff, n, localN, restored };
     paintBackupReview();
     syncModalInert();
     const done = root.querySelector('[data-action="backup-receipt-done"]');
@@ -2512,32 +2589,39 @@ MJ.sources.register({
     const extras = (obj.extras && typeof obj.extras === 'object') ? obj.extras : {};
     const n = Object.keys(contents).length;
     const merge = mode === 'merge';
-    const tip = '确定从这份备份恢复吗？\n\n将覆盖当前的藏卷、进度、卷签、划线批注、封面、设置、书源与音色配置，以及 ' + n + ' 卷本地卷正文。此操作不可撤销。';
-    /* 合并模式：先拿「合并前 / 合并后」两份同源 state 逐项比对，把清单摆给用户看；
-       用户点了确认才往下写，取消 / Esc / 遮罩一律零写入。覆盖式恢复仍走原来的 confirm。 */
-    let incoming = null, finalMerged = null, finalDiff = [];
-    if (merge) {
-      try {
-        incoming = normalizeState(obj.state);
-        const snapshot = JSON.stringify(state);
-        const base = normalizeState(JSON.parse(snapshot));
+    /* 两条路都先摆对账单：合并说「会补什么」，覆盖说「会丢什么」。
+       base / incoming 同出 normalizeState，清单与等下真写进去的那份是同一套数；
+       用户点了确认才往下写，取消 / Esc / 遮罩一律零写入。 */
+    let incoming = null, finalMerged = null, finalDiff = [], localN = 0;
+    try {
+      incoming = normalizeState(obj.state);
+      const snapshot = JSON.stringify(state);
+      const base = normalizeState(JSON.parse(snapshot));
+      localN = Array.isArray(base.shelf) ? base.shelf.length : 0;
+      if (merge) {
         finalMerged = mergeBackupState(base, incoming);
         finalDiff = backupMergeDiff(base, finalMerged, obj);
-        const go = await askBackupMerge(obj, incoming, finalDiff, n);
-        if (!go) return;
-        /* 浮层开着时听书仍在按秒记账：state 若变了，以点确认这一刻的账重算，
-           回执才不会少报 / 多报，也别把这几秒的新账抹掉。 */
-        if (JSON.stringify(state) !== snapshot) {
-          const base2 = normalizeState(JSON.parse(JSON.stringify(state)));
+        if (!await askBackupMerge(obj, incoming, finalDiff, n, localN)) return;
+      } else {
+        finalDiff = backupOverwriteDiff(base, incoming, obj, extras);
+        if (!await askBackupOverwrite(obj, incoming, finalDiff, n, localN)) return;
+      }
+      /* 浮层开着时听书仍在按秒记账：state 若变了，以点确认这一刻的本机状态重算清单，
+         回执才不会少报。覆盖式本就是整份替换，这几秒的新账不在备份里，正该算进「会丢」。 */
+      if (JSON.stringify(state) !== snapshot) {
+        const base2 = normalizeState(JSON.parse(JSON.stringify(state)));
+        if (merge) {
           finalMerged = mergeBackupState(base2, incoming);
           finalDiff = backupMergeDiff(base2, finalMerged, obj);
+        } else {
+          finalDiff = backupOverwriteDiff(base2, incoming, obj, extras);
         }
-      } catch (e) {
-        clearBackupReview();
-        toast('备份内容无法读取：' + (e && e.message ? e.message : '格式不对'));
-        return;
       }
-    } else if (!confirm(tip)) return;
+    } catch (e) {
+      clearBackupReview();
+      toast('备份内容无法读取：' + (e && e.message ? e.message : '格式不对'));
+      return;
+    }
 
     /* 先落正文，再覆盖 state：任何一步失败，旧的 state 和旧正文都还在。
        IDB 事务本身是原子的，所以不做 clear() —— 只 put 新键、删掉备份里
@@ -2611,7 +2695,7 @@ MJ.sources.register({
     try {
       const idbOK = await putIDB(payload, prune);
       if (!idbOK && !putLS(payload, prune)) {
-        if (merge) clearBackupReview();
+        clearBackupReview();
         toast('恢复失败：本地卷正文没能完整写入（本机空间不足），已尝试还原原有数据；清理空间后再试');
         return;
       }
@@ -2633,17 +2717,11 @@ MJ.sources.register({
           } catch (e) { /* 单个配置失败不影响主体 */ }
         });
       }
-      if (merge) {
-        /* 不再一闪而过地刷新：把同一份清单改成回执摆给用户，点「完成」再重载。
-           账已经落盘，浮层只是让人看清这一趟到底补了什么。 */
-        showBackupReceipt(obj, incoming, finalDiff, n, restored);
-      } else {
-        const okMsg = restored ? '恢复完成，正在重新载入…' : '恢复完成（本机空间不足，部分封面可能没能长期保存），正在重新载入…';
-        toast(okMsg);
-        setTimeout(() => location.reload(), 600);
-      }
+      /* 两条路都不再一闪而过地刷新：把同一份清单改成回执摆给用户，点「完成」再重载。
+         账已经落盘，浮层只是让人看清这一趟到底补了 / 丢了什么。 */
+      showBackupReceipt(obj, incoming, finalDiff, n, restored, merge ? 'merge' : 'overwrite', localN);
     } catch (e) {
-      if (merge) clearBackupReview();
+      clearBackupReview();
       toast('恢复失败：' + (e && e.message ? e.message : '未知错误'));
     }
   }
@@ -12023,8 +12101,10 @@ MJ.sources.register({
       }
       case 'check-sources': checkSources(); break;
       case 'export-backup': exportBackup(); break;
-      case 'backup-merge-go': answerBackupReview(true); break;
-      case 'backup-merge-cancel': answerBackupReview(false); break;
+      case 'backup-merge-go':
+      case 'backup-overwrite-go': answerBackupReview(true); break;
+      case 'backup-merge-cancel':
+      case 'backup-overwrite-cancel': answerBackupReview(false); break;
       case 'backup-receipt-done': finishBackupReceipt(); break;
       case 'clean-covers': {
         /* 只掉图片，保留每本书选过的底纹 / 配色 / 印章，封面还会按原风格重新生成，

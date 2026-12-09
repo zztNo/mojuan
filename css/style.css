@@ -889,7 +889,7 @@ body[data-theme="night"] .iy-cell.is-both::after { background: color-mix(in srgb
 body[data-theme="night"] .iy-title em,
 body[data-theme="night"] .iy-sum b { color: color-mix(in srgb, var(--jade) 72%, #fff); }
 
-/* ---------- 合并备份：对账单 / 回执 ----------
+/* ---------- 备份恢复：对账单 / 回执（合并说补什么，覆盖说丢什么） ----------
    和 .iy-card 同一个坑：基础 .sh-card 写在文件后半段、同为单类选择器，
    这里必须写 .sh-card.bk-card 才压得住那句 420px。 */
 #backupReview { position: fixed; inset: 0; z-index: 300; display: flex; align-items: center; justify-content: center; }
@@ -901,6 +901,14 @@ body[data-theme="night"] .iy-sum b { color: color-mix(in srgb, var(--jade) 72%, 
 .bk-title { display: flex; align-items: baseline; gap: 9px; min-width: 0; white-space: nowrap; }
 .bk-title b { font-size: 15px; letter-spacing: .08em; overflow: hidden; text-overflow: ellipsis; }
 .bk-title em { flex: none; font-style: normal; font-size: 10px; letter-spacing: .1em; color: var(--jade); }
+/* 覆盖式恢复：卡片、抬头与警示框都压朱砂，别让人把它当成合并那张单子 */
+.sh-card.bk-card.is-overwrite { box-shadow: 0 0 0 1px color-mix(in srgb, var(--cinnabar) 30%, transparent), 0 18px 60px rgba(0, 0, 0, .18); }
+.bk-title em.is-danger { color: var(--cinnabar); }
+.bk-warn { margin: 8px 0 2px; padding: 9px 10px; border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--cinnabar) 40%, transparent);
+  background: color-mix(in srgb, var(--cinnabar) 9%, var(--paper-2));
+  font-size: 11.5px; line-height: 1.75; color: var(--ink-2); }
+.bk-warn b { font-weight: 600; color: var(--cinnabar); }
 /* min-height:0 是关键：不写这条，flex 子项会被内容撑开，卡片整体超高而不是内部滚动 */
 .bk-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 12px 18px 14px; }
 .bk-meta { font-size: 11.5px; color: var(--ink-3); line-height: 1.7; }
@@ -923,8 +931,8 @@ body[data-theme="night"] .iy-sum b { color: color-mix(in srgb, var(--jade) 72%, 
 .bk-note { margin: 4px 0 12px; padding: 9px 10px; border-radius: 7px;
   background: var(--paper-3); font-size: 11px; line-height: 1.8; color: var(--ink-3); }
 .bk-note b { font-weight: 600; color: var(--ink-2); }
-.bk-swipe { display: none; color: color-mix(in srgb, var(--jade) 92%, transparent); }
-@media (max-width: 420px) { .bk-swipe { display: block; } }
+/* 430 下清单也会被截断，提示不能只留给窄屏；文案写成「看不全时」才不说谎 */
+.bk-swipe { color: color-mix(in srgb, var(--jade) 92%, transparent); }
 body[data-theme="night"] .bk-note { background: color-mix(in srgb, var(--paper-3) 70%, transparent); }
 .bk-acts { flex: none; display: flex; justify-content: flex-end; gap: 8px;
   padding: 11px 18px 14px; border-top: 1px solid var(--line); }
@@ -932,6 +940,10 @@ body[data-theme="night"] .bk-note { background: color-mix(in srgb, var(--paper-3
 #backupReview .icon-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--jade) 65%, transparent); }
 body[data-theme="night"] .bk-row { background: color-mix(in srgb, var(--paper-3) 78%, transparent); }
 body[data-theme="night"] .bk-title em { color: color-mix(in srgb, var(--jade) 75%, #fff); }
+body[data-theme="night"] .bk-title em.is-danger { color: color-mix(in srgb, var(--cinnabar) 82%, #fff); }
+body[data-theme="night"] .bk-warn { background: color-mix(in srgb, var(--cinnabar) 16%, var(--paper-2));
+  border-color: color-mix(in srgb, var(--cinnabar) 55%, transparent); }
+body[data-theme="night"] .bk-warn b { color: color-mix(in srgb, var(--cinnabar) 88%, #fff); }
 body[data-theme="night"] .bk-row.is-jade b { color: color-mix(in srgb, var(--jade) 78%, #fff); }
 body[data-theme="night"] .bk-row.is-cinnabar b { color: color-mix(in srgb, var(--cinnabar) 85%, #fff); }
 @media (max-width: 420px) {

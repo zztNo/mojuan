@@ -1,6 +1,6 @@
 /* 墨卷 · 合并备份「先对账，再落笔」
    覆盖：对账单出现与元信息、清单与真实 merge 结果一致、读红听青、
-   取消 / Esc / 遮罩零写入、确认后回执、完成重载、覆盖式恢复不受影响、
+   取消 / Esc / 遮罩零写入、确认后回执、完成重载、覆盖式恢复也摆对账单、
    坏备份与更高版本、同一份备份二次合并、360 / 夜墨、会话态不进 storage、无页面报错。 */
 const fs = require('fs');
 const os = require('os');
@@ -253,13 +253,20 @@ const rowsOf = (p) => p.evaluate(() => Array.from(document.querySelectorAll('#ba
     await ctx.close();
   }
 
-  console.log('\n[四] 边界：覆盖式恢复、坏备份、二次合并、缺导出时间');
+  console.log('\n[四] 边界：覆盖式恢复也摆对账单、坏备份、二次合并、缺导出时间');
   {
     const { ctx, p, errs, dialogs } = await scene(browser);
+    const before = await snapLS(p);
     await feed(p, good, 'replace');
-    await p.waitForTimeout(900);
-    ok('D1 覆盖式恢复仍走原生 confirm', dialogs.length === 1 && /不可撤销/.test(dialogs[0]), JSON.stringify(dialogs));
-    ok('D2 覆盖式恢复不摆对账浮层', await p.evaluate(() => !document.getElementById('backupReview')));
+    await p.waitForSelector('#backupReview [data-action="backup-overwrite-go"]', { timeout: 8000 });
+    ok('D1 覆盖式恢复不再弹原生 confirm', dialogs.length === 0, JSON.stringify(dialogs));
+    ok('D2 覆盖式恢复改摆「会整份换掉」的对账单', await p.evaluate(() => {
+      const t = (document.querySelector('#backupReview .bk-title b') || {}).textContent || '';
+      return /覆盖恢复/.test(t) && !!document.querySelector('#backupReview .bk-warn');
+    }));
+    await p.click('#backupReview .bk-acts [data-action="backup-overwrite-cancel"]');
+    await p.waitForTimeout(260);
+    ok('D2b 覆盖式取消同样零写入', JSON.stringify(before) === JSON.stringify(await snapLS(p)));
     await ctx.close();
   }
   {
