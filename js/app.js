@@ -2131,59 +2131,197 @@ MJ.sources.register({
      在线音色（含各家 API key）。这些丢了没法重建，必须一起进备份，
      恢复时回写、重置时清掉。目录缓存属于可重建缓存，不进备份但重置会清。 */
   const EXTRA_KEYS = ['mojuan.sources.custom', 'mojuan.sources.off', 'mojuan.voice.v1'];
+  /* 收集正文时把「哪一步没读到」一起带回来：以前 IDB 打不开、事务出错、
+     坏记录被跳过都静默吞掉，用户拿到一份悄悄少了正文的备份也毫无察觉。 */
   function collectContents() {
     return new Promise((res) => {
-      const out = {};
+      const out = {}, broken = [];
+      let storageOK = true;
       try {
         for (let i = 0; i < localStorage.length; i++) {
           const k = localStorage.key(i);
           if (k && k.indexOf(LS_PREFIX) === 0) {
-            try { out[k.slice(LS_PREFIX.length)] = JSON.parse(localStorage.getItem(k)); } catch (e) { /* 跳过坏记录 */ }
+            const id = k.slice(LS_PREFIX.length);
+            try {
+              const v = JSON.parse(localStorage.getItem(k));
+              if (v != null) out[id] = v; else broken.push(id);
+            } catch (e) { broken.push(id); }
           }
         }
-      } catch (e) { /* 存储不可用 */ }
-      openDB().then((db) => {
-        const tx = db.transaction('books', 'readonly');
-        const req = tx.objectStore('books').openCursor();
-        req.onsuccess = (ev) => {
-          const c = ev.target.result;
-          if (c) { out[c.key] = c.value; c.continue(); }
-        };
-        tx.oncomplete = () => { try { db.close(); } catch (e) {} res(out); };
-        tx.onerror = () => { try { db.close(); } catch (e) {} res(out); };
-      }).catch(() => res(out));
+      } catch (e) { storageOK = false; }
+      let settled = false;
+      const finish = (dbOK) => {
+        if (settled) return;
+        settled = true;
+        res({ contents: out, broken, storageOK, dbOK });
+      };
+      try {
+        openDB().then((db) => {
+          let tx;
+          try { tx = db.transaction('books', 'readonly'); }
+          catch (e) { try { db.close(); } catch (_) {} finish(false); return; }
+          const close = () => { try { db.close(); } catch (e) {} };
+          const req = tx.objectStore('books').openCursor();
+          req.onsuccess = (ev) => {
+            const c = ev.target.result;
+            if (c) { if (c.value != null) out[String(c.key)] = c.value; c.continue(); }
+          };
+          tx.oncomplete = () => { close(); finish(true); };
+          /* abort 必须单独收口：只写 onerror 时，部分浏览器 abort 不触发 error，
+             Promise 会永远 pending，导出就卡在「正在整理备份…」。 */
+          tx.onerror = () => { close(); finish(false); };
+          tx.onabort = () => { close(); finish(false); };
+        }).catch(() => finish(false));
+      } catch (e) { finish(false); }
     });
   }
   /* 备份分段序列化：本地下载与 WebDAV 上传共用，避免两处逻辑分叉。
      一份含 20 卷正文的备份可能几十 MB，整份 stringify 峰值 2–3 倍会爆手机，
      所以按「小字段 + 逐卷正文」交给 Blob 原生拼接，堆里只留单卷字符串。 */
   async function buildBackupParts() {
-    const contents = await collectContents();
+    const { contents, broken, storageOK, dbOK } = await collectContents();
     const extras = {};
+    let extrasOK = true;
     EXTRA_KEYS.forEach((k) => {
-      try { const v = localStorage.getItem(k); if (v != null) extras[k] = v; } catch (e) { /* 存储不可用 */ }
+      try { const v = localStorage.getItem(k); if (v != null) extras[k] = v; }
+      catch (e) { extrasOK = false; }
     });
     const parts = ['\ufeff', '{"app":', JSON.stringify(BACKUP_APP),
       ',"version":', String(BACKUP_VER),
       ',"exportedAt":', JSON.stringify(new Date().toISOString()),
       ',"state":', new Blob([JSON.stringify(state)]),
       ',"contents":{'];
+    const keys = Object.keys(contents);
     let first = true;
-    Object.keys(contents).forEach((k) => {
+    keys.forEach((k) => {
       const sep = first ? '' : ','; first = false;
       parts.push(new Blob([sep, JSON.stringify(k), ':', JSON.stringify(contents[k])]));
     });
     parts.push('},"extras":', JSON.stringify(extras), '}');
-    return { parts, n: Object.keys(contents).length, extrasN: Object.keys(extras).length };
+    /* 自检报告与真正拼进文件的那份 contents / extras 同源：回执里报的卷数，
+       就是下载下来的 JSON 里能数出来的卷数，不另估一套。 */
+    const localIds = new Set((state.localBooks || []).map((b) => b && b.id).filter(Boolean));
+    const missing = Array.from(localIds).filter((id) => !(String(id) in contents));
+    const secretBits = [];
+    if ((state.webdav || {}).pass) secretBits.push('WebDAV 密码');
+    try {
+      const voice = extras['mojuan.voice.v1'];
+      if (voice && /"key"\s*:/i.test(voice)) secretBits.push('在线音色的 API key');
+    } catch (e) { /* 配置读不出来时不猜 */ }
+    const report = {
+      n: keys.length, extrasN: Object.keys(extras).length,
+      expected: localIds.size, missing: missing.length, broken: broken.length,
+      storageOK, dbOK, extrasOK,
+      complete: storageOK && dbOK && extrasOK && broken.length === 0,
+      secretBits
+    };
+    return { parts, n: keys.length, extrasN: report.extrasN, report };
+  }
+  function backupFileName() {
+    const d = new Date();
+    return '墨卷备份-' + today() + '-' + String(d.getHours()).padStart(2, '0')
+      + String(d.getMinutes()).padStart(2, '0') + '.json';
+  }
+  /* ---------- 导出备份：把「这份文件里装了什么」当场交代清楚 ----------
+     恢复那头已有对账单，可导出这头一直只有一句「含 N 卷本地卷正文」：
+     IDB 打不开、事务失败、坏记录被跳过都静默吞掉，用户拿到一份悄悄少了
+     正文的备份也毫无察觉，等到换机才发现。回执与拼进文件的 contents 同源。 */
+  function backupExportRows(report) {
+    const s = state, rows = [];
+    const keys = (o) => Object.keys(o || {}).length;
+    const items = (o) => Object.keys(o || {}).reduce((sum, k) => sum + (Array.isArray(o[k]) ? o[k].length : 0), 0);
+    const add = (group, label, n, tone) => { if (n > 0) rows.push({ group, label, n, tone: tone || '' }); };
+    add('卷与进度', '藏卷', (s.shelf || []).length);
+    add('卷与进度', '本地卷', (s.localBooks || []).length);
+    add('卷与进度', '本地卷正文', report.n);
+    add('卷与进度', '读墨进度', keys(s.progress));
+    add('卷与进度', '听书位置', keys(s.listenPos));
+    add('卷与进度', '读完标记', keys(s.finished));
+    add('笔记与卷签', '卷签', items(s.bookmarks));
+    add('笔记与卷签', '划线批注', items(s.annotations));
+    add('笔记与卷签', '整卷备注', keys(s.bookNotes));
+    add('笔记与卷签', '封面图', keys(s.covers));
+    add('笔记与卷签', '书单与订阅', (s.lists || []).length + (s.subscriptions || []).length);
+    add('读墨与听墨的账', '读墨按日账', keys(s.readLog), 'cinnabar');
+    add('读墨与听墨的账', '听墨按日账', keys(s.listenLog), 'jade');
+    add('读墨与听墨的账', '按卷听时', keys(s.listenBooks), 'jade');
+    add('读墨与听墨的账', '开卷打卡', ((s.checkin || {}).hist || []).length);
+    return rows;
+  }
+  function paintBackupExport() {
+    const r = ui.backupExport, root = $('#backupExport');
+    if (!r || !root) return;
+    const { name, report, target } = r;
+    const d = new Date();
+    const when = d.getFullYear() + ' 年 ' + (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日 '
+      + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    let dest = '文件名 <b>' + esc(name) + '</b>';
+    if (target === 'webdav') {
+      let tail = 'WebDAV';
+      try {
+        const u = new URL(name, location.href);
+        tail = decodeURIComponent(u.pathname.split('/').filter(Boolean).pop() || 'WebDAV');
+      } catch (e) { /* 相对 / 非法 URL 就只说 WebDAV */ }
+      dest = '已上传到 WebDAV · <b>' + esc(tail) + '</b>';
+    }
+    const problems = [];
+    if (!report.storageOK) problems.push('本机存储读不出来，部分正文可能没带上');
+    if (!report.dbOK) problems.push('浏览器正文库没读出来（打开或读取事务失败）');
+    if (!report.extrasOK) problems.push('自定义书源 / 在线音色配置没读全');
+    if (report.broken) problems.push(report.broken + ' 卷正文记录坏了，已跳过');
+    const stateBox = report.complete
+      ? `<div class="bk-ok"><b>这份备份是完整的</b>：本机存储与正文库都读通了，${report.n} 卷正文全部带上。`
+        + (report.missing ? '另有 ' + report.missing + ' 卷本地卷本来就没有正文（空卷），不算遗漏。' : '') + '</div>'
+      : `<div class="bk-warn"><b>这份备份不完整</b>：${esc(problems.join('；'))}。别拿它换机，先修好存储再导出一次。</div>`;
+    const privacy = (report.secretBits && report.secretBits.length)
+      ? `<div class="bk-priv">这份备份里含<b>${esc(report.secretBits.join('、'))}</b>，别随手发给别人；放网盘前先想清楚。</div>` : '';
+    root.innerHTML = `<div class="sh-backdrop" data-action="backup-export-done"></div>
+      <div class="sh-card bk-card is-export" role="dialog" aria-modal="true" aria-label="导出备份回执">
+        <div class="sh-head bk-head">
+          <div class="bk-title"><b>${target === 'webdav' ? '备份已上传' : '备份已导出'} · 回执</b><em>先看一眼</em></div>
+          <button class="icon-btn" data-action="backup-export-done" aria-label="关闭">${icon('close', 'ic-sm')}</button>
+        </div>
+        <div class="sh-body bk-body">
+          <div class="bk-meta">${dest} · <b>${esc(when)}</b> 导出 · 藏卷 <b>${(state.shelf || []).length}</b> 卷 · 本地卷正文 <b>${report.n}</b> 卷 · 独立配置 <b>${report.extrasN}</b> 项</div>
+          ${stateBox}
+          <div class="bk-sum">这份文件里写了下面这些（浏览器若拦下下载，去下载记录里找这个名字）</div>
+          <div class="bk-note">
+            <div><b>只带本机有的</b>：目录缓存这类能重建的东西不进备份，恢复时会自动重算。</div>
+            <div><b>核对同名文件</b>：文件名带导出日期与时刻，同一天导出几份也不会混。</div>
+            <div class="bk-swipe">清单看不全时，可上下滑动。</div>
+          </div>
+          ${privacy}
+          ${backupRowsHtml(backupExportRows(report), 'receipt', 'export')}
+        </div>
+        <div class="bk-acts"><button class="btn btn-primary" data-action="backup-export-done">完成</button></div>
+      </div>`;
+  }
+  function showBackupExport(name, report, target) {
+    let root = $('#backupExport');
+    if (!root) { root = document.createElement('div'); root.id = 'backupExport'; document.body.appendChild(root); }
+    mjExitCancel(root);
+    ui.backupExport = { name, report, target };
+    paintBackupExport();
+    syncModalInert();
+    const done = root.querySelector('.bk-acts [data-action="backup-export-done"]');
+    if (done) done.focus({ preventScroll: true });
+  }
+  function closeBackupExport() {
+    if (!ui.backupExport) return;
+    ui.backupExport = null;
+    const root = $('#backupExport');
+    if (root) mjExitDo(root, 'mj-fade-out', () => root.remove());
   }
   async function exportBackup() {
     toast('正在整理备份…');
-    const { parts, n, extrasN } = await buildBackupParts();
-    const ok = downloadText('墨卷备份-' + today() + '.json', parts);
-    toast(ok
-      ? '备份已导出 · 含 ' + n + ' 卷本地卷正文'
-        + (extrasN ? '、书源与音色配置' : '')
-      : '导出失败，请检查浏览器下载权限');
+    try {
+      const { parts, report } = await buildBackupParts();
+      const name = backupFileName();
+      if (!downloadText(name, parts)) { toast('导出失败，请检查浏览器下载权限'); return; }
+      showBackupExport(name, report, 'download');
+    } catch (e) {
+      toast('导出失败：' + ((e && e.message) || '备份内容无法整理'));
+    }
   }
   /* A9 WebDAV：纯前端 fetch PUT/GET，要求目标服务允许跨域（CORS）。
      不是所有 WebDAV 服务都给跨域头，失败会明确提示，不静默。 */
@@ -2198,10 +2336,12 @@ MJ.sources.register({
     if (!w.url) { toast('先填 WebDAV 地址'); return; }
     try {
       toast('正在整理备份…');
-      const { parts } = await buildBackupParts();
+      const { parts, report } = await buildBackupParts();
       const res = await fetch(w.url, { method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, webdavAuth()), body: new Blob(parts, { type: 'application/json' }) });
       if (!res.ok) throw new Error('HTTP ' + res.status);
-      toast('已上传到 WebDAV');
+      /* 表单和回执别叠两层：上传成功后先收掉 WebDAV 配置浮层 */
+      if ($('#wdUrl')) closeSourceEditor();
+      showBackupExport(w.url, report, 'webdav');
     } catch (e) {
       toast('上传失败：' + ((e && e.message) || '网络或跨域受限') + '（需服务允许 CORS）');
     }
@@ -2461,6 +2601,7 @@ MJ.sources.register({
     const done = phase === 'receipt', merge = mode === 'merge';
     if (!rows.length) return `<div class="bk-empty">${merge
       ? '这份备份里没有本机还缺的内容，合并不会改动现有数据。'
+      : mode === 'export' ? '这台设备还没有可写进备份的内容，导出的是一份空档。'
       : '本机现在的数据与这份备份一致，覆盖不会丢东西。'}</div>`;
     const groups = [];
     rows.forEach((r) => { if (groups.indexOf(r.group) < 0) groups.push(r.group); });
@@ -11163,7 +11304,7 @@ MJ.sources.register({
      键盘 Tab 几下就跑到后面的书卡上了，读屏也会把整页再念一遍。
      这里按「有没有弹窗」统一给主干设 inert，弹窗一关就还回去。
      弹窗是 append / remove 的，用 body 的 childList 观察最省事，不必每处开关都改。 */
-  const MODAL_SELS = ['#shortcutHelp', '#dayDetail', '#inkMonth', '#inkYear', '#backupReview', '#monthCal', '#yearReport', '#yearCompare', '#yearCard', '#finishCard', '#quoteCard', '#quoteSheet', '#annNote', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
+  const MODAL_SELS = ['#shortcutHelp', '#dayDetail', '#inkMonth', '#inkYear', '#backupReview', '#backupExport', '#monthCal', '#yearReport', '#yearCompare', '#yearCard', '#finishCard', '#quoteCard', '#quoteSheet', '#annNote', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
   let modalWasOpen = false;
   function findOpenModal() {
     for (let i = 0; i < MODAL_SELS.length; i++) {
@@ -12106,6 +12247,7 @@ MJ.sources.register({
       case 'backup-merge-cancel':
       case 'backup-overwrite-cancel': answerBackupReview(false); break;
       case 'backup-receipt-done': finishBackupReceipt(); break;
+      case 'backup-export-done': closeBackupExport(); break;
       case 'clean-covers': {
         /* 只掉图片，保留每本书选过的底纹 / 配色 / 印章，封面还会按原风格重新生成，
            不至于一键清成全白。 */
@@ -13849,6 +13991,8 @@ MJ.sources.register({
         else if (br && br.phase === 'review') answerBackupReview(false);
         return;
       }
+      /* 导出回执只是交代一声：Esc / 遮罩 / 关闭都收起，不碰任何数据 */
+      if ($('#backupExport')) { closeBackupExport(); return; }
       if ($('#monthCal')) { closeMonthCal(); return; }
       if ($('#yearCard')) { closeYearCard(); return; }
       if ($('#annNote')) { closeAnnNote(); return; }
