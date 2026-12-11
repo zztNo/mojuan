@@ -626,7 +626,7 @@
   async function deleteLocalBook(id) {
     const b = getBook(id);
     if (!b || !b.local) return;
-    if (!confirm('删除《' + b.title + '》？本地文件内容与读墨进度都会移除。')) return;
+    if (!await askDanger(dangerBookSpec([id], false))) return;
     await removeLocalBooks([id]);
     renderNav(ui.nav); toast('已删除《' + b.title + '》'); go('shelf');
   }
@@ -2714,6 +2714,223 @@ MJ.sources.register({
     if (!r || r.phase !== 'receipt') return;
     clearBackupReview();
     location.reload();
+  }
+
+  /* ---------- 高危操作：落笔前先摆一张「会删什么」 ----------
+     六处删除原来都只有一句原生 confirm：清空全部数据其实连自定义书源、在线音色
+     配置与目录缓存一起清，批量删卷只报一个数字，删笔记也不说哪些带自己写的备注。
+     清单逐项从当前 state / localStorage 现算，与真正删掉的那批键同一来源；
+     浮层只活在会话态，不新增状态字段，取消 / Esc / 遮罩一律零副作用。 */
+  const dKeys = (o) => Object.keys(o || {}).length;
+  const dItems = (o) => Object.keys(o || {}).reduce((s, k) => s + (Array.isArray(o[k]) ? o[k].length : 0), 0);
+  function dRow(rows, group, label, n, tone) { if (n > 0) rows.push({ group, label, n, tone: tone || '' }); }
+  function dangerRowsHtml(rows) {
+    const groups = [];
+    rows.forEach((r) => { if (groups.indexOf(r.group) < 0) groups.push(r.group); });
+    if (!groups.length) return '<div class="bk-empty">这一步没有会删掉的内容。</div>';
+    return groups.map((g) => `<div class="bk-group"><h4>${esc(g)}</h4><div class="bk-grid">${rows
+      .filter((r) => r.group === g)
+      .map((r) => `<div class="bk-row${r.tone ? ' is-' + r.tone : ''}"><span>${esc(r.label)}</span><b>−${r.n}</b></div>`)
+      .join('')}</div></div>`).join('');
+  }
+  function dangerNamesHtml(title, names) {
+    if (!names || !names.length) return '';
+    return `<div class="bk-group"><h4>${esc(title)}</h4><div class="dk-names">${names
+      .map((n) => `<span>${esc(n)}</span>`).join('')}</div></div>`;
+  }
+  function paintDanger() {
+    const r = ui.dangerReview, root = $('#dangerReview');
+    if (!r || !root) return;
+    const s = r.spec;
+    root.innerHTML = `<div class="sh-backdrop" data-action="danger-cancel"></div>
+      <div class="sh-card bk-card is-danger" role="dialog" aria-modal="true" aria-label="${esc(s.title)}">
+        <div class="sh-head bk-head">
+          <div class="bk-title"><b>${esc(s.title)}</b><em class="is-danger">${esc(s.badge || '不可撤销')}</em></div>
+          <button class="icon-btn" data-action="danger-cancel" aria-label="关闭">${icon('close', 'ic-sm')}</button>
+        </div>
+        <div class="sh-body bk-body">
+          <div class="bk-meta">${s.meta}</div>
+          <div class="bk-warn">${s.warn}</div>
+          <div class="bk-sum">${esc(s.sum || '确认后，下面这些会一并清掉：')}</div>
+          <div class="bk-note">${(s.note || []).map((x) => `<div>${x}</div>`).join('')}
+            <div class="bk-swipe">清单看不全时，可上下滑动。</div>
+          </div>
+          ${dangerNamesHtml(s.namesTitle, s.names)}
+          ${dangerRowsHtml(s.rows || [])}
+        </div>
+        <div class="bk-acts">
+          <button class="btn btn-ghost" data-action="danger-cancel">${esc(s.cancel || '先不删')}</button>
+          <button class="btn btn-danger-solid" data-action="danger-go">${esc(s.go || '仍要删')}</button>
+        </div>
+      </div>`;
+  }
+  function askDanger(spec) {
+    return new Promise((resolve) => {
+      let root = $('#dangerReview');
+      if (root) root.remove();
+      root = document.createElement('div'); root.id = 'dangerReview'; document.body.appendChild(root);
+      ui.dangerReview = { spec, resolve };
+      paintDanger();
+      syncModalInert();
+      /* 高危操作默认焦点落在取消，回车 / 空格不会误触发删除 */
+      const cancel = root.querySelector('.bk-acts [data-action="danger-cancel"]');
+      if (cancel) cancel.focus({ preventScroll: true });
+    });
+  }
+  function answerDanger(yes) {
+    const r = ui.dangerReview;
+    if (!r) return;
+    ui.dangerReview = null;
+    const root = $('#dangerReview');
+    /* 确认后紧接着要重绘主干：浮层不能留到淡出结束，否则主干还被 inert 压着 */
+    if (root) {
+      if (yes) { mjExitCancel(root); root.remove(); }
+      else mjExitDo(root, 'mj-fade-out', () => root.remove());
+    }
+    syncModalInert();
+    if (r.resolve) r.resolve(yes);
+  }
+  /* 清单与真删同源：这里的每一项都从「这一刻 state / localStorage 里真有的」数出来，
+     不是按操作数估的；names 点名到卷，免得「删 3 卷」到最后也不知道删了谁。 */
+  function dangerBookSpec(ids, many) {
+    const s = state, rows = [];
+    const nameOf = (id) => '《' + ((getBook(id) || {}).title || id) + '》';
+    const cnt = (fn) => ids.filter(fn).length;
+    dRow(rows, '这几卷连同', '本地卷正文', ids.length);
+    dRow(rows, '这几卷连同', '读墨进度', cnt((id) => s.progress[id]), 'cinnabar');
+    dRow(rows, '这几卷连同', '听书位置', cnt((id) => s.listenPos[id]), 'jade');
+    dRow(rows, '这几卷连同', '按卷听时', cnt((id) => s.listenBooks && s.listenBooks[id]), 'jade');
+    dRow(rows, '这几卷连同', '卷签与划线批注', ids.reduce((n, id) =>
+      n + ((s.bookmarks[id] || []).length) + ((s.annotations[id] || []).length), 0));
+    dRow(rows, '这几卷连同', '整卷备注与封面', cnt((id) => (s.bookNotes && s.bookNotes[id]) || s.covers[id]));
+    dRow(rows, '这几卷连同', '读完标记与卷签标签', cnt((id) => s.finished[id] || s.bookTags[id]));
+    dRow(rows, '这几卷连同', '置顶', cnt((id) => (s.pinned || []).includes(id)));
+    return {
+      title: many ? '彻底删除本地卷 · 先看一眼' : '删除本地卷 · 先看一眼',
+      badge: '不可撤销',
+      meta: ids.length === 1 ? '这一卷是 <b>' + esc(nameOf(ids[0])) + '</b> · 本机现有 <b>' + (s.shelf || []).length + '</b> 卷藏卷'
+        : '选中 <b>' + ids.length + '</b> 卷本地卷 · 本机现有 <b>' + (s.shelf || []).length + '</b> 卷藏卷',
+      warn: '<b>彻底删除不是移出藏卷</b>：正文与这台设备上关于这几卷的记录一并抹掉，不能撤销；书肆里内置的卷还在，先导出备份留底更稳妥。',
+      note: [
+        '<b>会清</b>：下面每一行都按这几卷此刻真有的记录数出来，没有的不摆。',
+        '<b>不会动</b>：按日的读墨与听墨总账照旧（那笔记的是日子，不记哪卷），别处的卷与笔记也不动。'
+      ],
+      namesTitle: many ? '要彻底删掉的卷' : '要删掉的卷',
+      names: ids.map(nameOf),
+      rows,
+      cancel: many ? '先不删' : '先不删',
+      go: many ? '仍要彻底删除' : '仍要删除'
+    };
+  }
+  function dangerResetSpec() {
+    const s = state, rows = [];
+    let del = [], contentN = 0;
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && (k === KEY || k.indexOf('mojuan.') === 0)) {
+          del.push(k);
+          if (k.indexOf('mojuan.content.') === 0) contentN++;
+        }
+      }
+    } catch (e) { /* 存储不可用：清单就按 state 里数得清的摆 */ }
+    dRow(rows, '卷与正文', '藏卷', (s.shelf || []).length);
+    dRow(rows, '卷与正文', '本地卷', (s.localBooks || []).length);
+    dRow(rows, '卷与正文', '本机存的正文', contentN);
+    dRow(rows, '卷与正文', '读墨进度', dKeys(s.progress), 'cinnabar');
+    dRow(rows, '卷与正文', '听书位置', dKeys(s.listenPos), 'jade');
+    dRow(rows, '笔记与卷签', '卷签', dItems(s.bookmarks));
+    dRow(rows, '笔记与卷签', '划线批注', dItems(s.annotations));
+    dRow(rows, '笔记与卷签', '整卷备注', dKeys(s.bookNotes));
+    dRow(rows, '笔记与卷签', '封面', dKeys(s.covers));
+    dRow(rows, '笔记与卷签', '书单与订阅', (s.lists || []).length + (s.subscriptions || []).length);
+    dRow(rows, '读墨与听墨的账', '读墨按日账', dKeys(s.readLog), 'cinnabar');
+    dRow(rows, '读墨与听墨的账', '听墨按日账', dKeys(s.listenLog), 'jade');
+    dRow(rows, '读墨与听墨的账', '按卷听时', dKeys(s.listenBooks), 'jade');
+    dRow(rows, '读墨与听墨的账', '开卷打卡', ((s.checkin || {}).hist || []).length);
+    dRow(rows, '独立配置与缓存', '要清掉的存储键', del.length);
+    return {
+      title: '清空全部数据 · 先看一眼',
+      badge: '不可撤销',
+      meta: '本机现有 <b>' + (s.shelf || []).length + '</b> 卷藏卷 · <b>' + (s.localBooks || []).length
+        + '</b> 卷本地卷 · 共 <b>' + del.length + '</b> 个存储键',
+      warn: '<b>清空不是只重置设置</b>：藏卷、进度、笔记、封面、读墨与听墨的账，连同自定义书源、在线音色配置、WebDAV 配置与目录缓存一并清掉，不能撤销；想留底先导出一份备份。',
+      note: [
+        '<b>会清</b>：下面每一行都按这台设备此刻真有的记录数出来，包括 <b>mojuan.*</b> 下那些独立配置与缓存键。',
+        '<b>不会动</b>：浏览器之外的文件、已经下载过的备份与导出过的图片，都不在这台设备的存储里。'
+      ],
+      rows,
+      cancel: '先不清空',
+      go: '仍要清空'
+    };
+  }
+  function dangerNoteSpec(keys) {
+    const picked = [];
+    keys.forEach((k) => {
+      const [bid, idx] = splitNoteKey(k);
+      const a = annotationList(bid)[idx];
+      if (a) picked.push({ bid, a });
+    });
+    const books = Array.from(new Set(picked.map((x) => x.bid)));
+    const rows = [];
+    dRow(rows, '这批笔记', '选中的划线批注', picked.length);
+    dRow(rows, '这批笔记', '其中写了自己的备注', picked.filter((x) => String(x.a.note || '').trim()).length);
+    dRow(rows, '这批笔记', '分布在', books.length);
+    Object.keys(NOTE_COLORS).forEach((c) => {
+      dRow(rows, '划线颜色', NOTE_COLORS[c] + '划线', picked.filter((x) => (x.a.color || 'red') === c).length);
+    });
+    return {
+      title: '删除选中的笔记 · 先看一眼',
+      badge: '不可撤销',
+      meta: '选中 <b>' + picked.length + '</b> 条 · 分布在 <b>' + books.length + '</b> 卷 · 笔记总数 <b>' + dItems(state.annotations) + '</b> 条',
+      warn: '<b>删掉的笔记不会进回收站</b>：划线、颜色与自己写的备注一起消失，正文原字还在；不能撤销。',
+      note: [
+        '<b>不会动</b>：书架、读墨进度、卷签、整卷备注与封面都不在这批里，正文里的字也不删。'
+      ],
+      namesTitle: '这些卷里的笔记',
+      names: books.map((bid) => '《' + (((getBook(bid) || {}).title) || bid) + '》 × ' + picked.filter((x) => x.bid === bid).length),
+      rows,
+      cancel: '先不删',
+      go: '仍要删除'
+    };
+  }
+  function dangerCoverSpec(ids) {
+    const rows = [];
+    dRow(rows, '会清掉', '自定义封面图', ids.length);
+    return {
+      title: '清理封面图 · 先看一眼',
+      badge: '不可撤销',
+      meta: '本机现有 <b>' + dKeys(state.covers) + '</b> 卷封面 · 其中带图片 <b>' + ids.length + '</b> 张',
+      warn: '<b>只掉图片，不清封面</b>：照片没了不能撤销；底纹、配色与印章都留着，封面会按原风格重新生成。',
+      note: [
+        '<b>会留</b>：每卷选过的底纹、配色、印章，以及藏卷、进度、笔记与读墨听墨的账。'
+      ],
+      namesTitle: '这些卷的照片会被清掉',
+      names: ids.map((id) => '《' + (((getBook(id) || {}).title) || id) + '》'),
+      rows,
+      cancel: '先不清理',
+      go: '仍要清理'
+    };
+  }
+  function dangerListSpec(l) {
+    const ids = l.bookIds || [];
+    const rows = [];
+    dRow(rows, '这份书单', '书单', 1);
+    dRow(rows, '这份书单', '清单里的卷', ids.length);
+    return {
+      title: '删除书单 · 先看一眼',
+      badge: '不可撤销',
+      meta: '书单 <b>' + esc(l.name || '') + '</b> · 收了 <b>' + ids.length + '</b> 卷 · 本机共 <b>' + (state.lists || []).length + '</b> 份书单',
+      warn: '<b>删的是书单，不是书</b>：清单不再有，书本身还留在书肆与藏卷里；不能撤销。',
+      note: [
+        '<b>不会动</b>：书单里那些卷的进度、笔记、封面与读墨的账。'
+      ],
+      namesTitle: '这份书单收着的卷',
+      names: ids.map((id) => '《' + (((getBook(id) || {}).title) || id) + '》'),
+      rows,
+      cancel: '先不删',
+      go: '仍要删除'
+    };
   }
 
   async function restoreBackup(text, mode) {
@@ -7867,10 +8084,9 @@ MJ.sources.register({
     if (ui.noteColor) { ui.notePicked.clear(); rerender(); }
     toast('已改为' + NOTE_COLORS[col] + ' · ' + touched.length + ' 条');
   }
-  function applyNoteBulkDelete() {
+  async function applyNoteBulkDelete() {
     if (!ui.notePicked.size) { toast('先勾选要删除的笔记'); return; }
-    const n = ui.notePicked.size;
-    if (!confirm('删除选中的 ' + n + ' 条笔记？此操作不可撤销。')) return;
+    if (!await askDanger(dangerNoteSpec(new Set(ui.notePicked)))) return;
     const byBook = new Map();
     ui.notePicked.forEach((k) => {
       const [bid, idx] = splitNoteKey(k);
@@ -7889,7 +8105,8 @@ MJ.sources.register({
     const cur = readerRoot.dataset.currentBook;
     if (cur) curTouched.filter((t) => t.bid === cur).forEach((t) => refreshHlParas(cur, t.a.ch, t.a.pi));
     rerender();
-    toast('已删除 ' + n + ' 条笔记');
+    /* 报真正删掉的条数：勾选里若混着已失效的索引，别拿勾选项数虚报 */
+    toast('已删除 ' + curTouched.length + ' 条笔记');
   }
   /* 把散在各卷的划线/批注收成一个 TXT，方便留存或搬到别处。
      onlyFiltered：遵守「我的笔记」当前的搜索词 / 按卷 / 按颜色筛选，无筛选时即全量。 */
@@ -11304,7 +11521,7 @@ MJ.sources.register({
      键盘 Tab 几下就跑到后面的书卡上了，读屏也会把整页再念一遍。
      这里按「有没有弹窗」统一给主干设 inert，弹窗一关就还回去。
      弹窗是 append / remove 的，用 body 的 childList 观察最省事，不必每处开关都改。 */
-  const MODAL_SELS = ['#shortcutHelp', '#dayDetail', '#inkMonth', '#inkYear', '#backupReview', '#backupExport', '#monthCal', '#yearReport', '#yearCompare', '#yearCard', '#finishCard', '#quoteCard', '#quoteSheet', '#annNote', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
+  const MODAL_SELS = ['#shortcutHelp', '#dayDetail', '#inkMonth', '#inkYear', '#backupReview', '#backupExport', '#dangerReview', '#monthCal', '#yearReport', '#yearCompare', '#yearCard', '#finishCard', '#quoteCard', '#quoteSheet', '#annNote', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
   let modalWasOpen = false;
   function findOpenModal() {
     for (let i = 0; i < MODAL_SELS.length; i++) {
@@ -12248,20 +12465,24 @@ MJ.sources.register({
       case 'backup-overwrite-cancel': answerBackupReview(false); break;
       case 'backup-receipt-done': finishBackupReceipt(); break;
       case 'backup-export-done': closeBackupExport(); break;
+      case 'danger-go': answerDanger(true); break;
+      case 'danger-cancel': answerDanger(false); break;
       case 'clean-covers': {
         /* 只掉图片，保留每本书选过的底纹 / 配色 / 印章，封面还会按原风格重新生成，
            不至于一键清成全白。 */
         const ids = Object.keys(state.covers || {}).filter((x) => state.covers[x] && state.covers[x].image);
         if (!ids.length) { toast('没有可清理的封面图'); break; }
-        if (!confirm('清理 ' + ids.length + ' 张自定义封面图？\n\n封面的底纹、配色与印章会保留，只是不再显示照片；此操作不可撤销。')) break;
-        ids.forEach((x) => { delete state.covers[x].image; });
-        markCoversDirty();
-        const okSave = save();
-        if (okSave) ui.storageFull = false;
-        /* 这一行在墨斋页中部，直接 render() 会把页面滚回页首（按钮刚点完就被甩走）。
-           rerender() 会带上当前 scrollY，清完还留在原地，能接着看占用降了多少。 */
-        rerender();
-        toast(okSave ? '已清理 ' + ids.length + ' 张封面图' : '封面图已清理，但空间仍然不够，建议导出备份后清理已导入的卷');
+        askDanger(dangerCoverSpec(ids)).then((yes) => {
+          if (!yes) return;
+          ids.forEach((x) => { delete state.covers[x].image; });
+          markCoversDirty();
+          const okSave = save();
+          if (okSave) ui.storageFull = false;
+          /* 这一行在墨斋页中部，直接 render() 会把页面滚回页首（按钮刚点完就被甩走）。
+             rerender() 会带上当前 scrollY，清完还留在原地，能接着看占用降了多少。 */
+          rerender();
+          toast(okSave ? '已清理 ' + ids.length + ' 张封面图' : '封面图已清理，但空间仍然不够，建议导出备份后清理已导入的卷');
+        });
         break;
       }
       case 'import-backup': {
@@ -12414,9 +12635,12 @@ MJ.sources.register({
       }
       case 'list-del': {
         const l = (state.lists || []).find((x) => x.id === id);
-        if (!l || !confirm('删除书单《' + l.name + '》？书本身不会删除。')) break;
-        state.lists = state.lists.filter((x) => x.id !== id);
-        save(); rerender(); toast('书单已删除');
+        if (!l) break;
+        askDanger(dangerListSpec(l)).then((yes) => {
+          if (!yes) return;
+          state.lists = state.lists.filter((x) => x.id !== id);
+          save(); rerender(); toast('书单已删除');
+        });
         break;
       }
       case 'switch-source': openSwitchSource(id); break;
@@ -12861,11 +13085,13 @@ MJ.sources.register({
       case 'batch-delete': {
         const ids = Array.from(ui.selected).filter((x) => (getBook(x) || {}).local);
         if (!ids.length) { toast('选中的都不是本地卷'); break; }
-        if (!confirm('彻底删除选中的 ' + ids.length + ' 卷本地卷？正文和读墨进度都会移除，不可撤销。')) break;
-        closeShelfActions();
-        removeLocalBooks(ids).then(() => {
-          ui.editMode = false; ui.selected.clear();
-          renderNav(ui.nav); toast('已彻底删除 ' + ids.length + ' 卷本地卷'); rerender();
+        askDanger(dangerBookSpec(ids, true)).then((yes) => {
+          if (!yes) return;
+          closeShelfActions();
+          removeLocalBooks(ids).then(() => {
+            ui.editMode = false; ui.selected.clear();
+            renderNav(ui.nav); toast('已彻底删除 ' + ids.length + ' 卷本地卷'); rerender();
+          });
         });
         break;
       }
@@ -13154,7 +13380,8 @@ MJ.sources.register({
         break;
       }
       case 'reset-data':
-        if (confirm('确定清空藏卷、进度、设置和已导入的本地卷吗？此操作不可撤销。')) {
+        askDanger(dangerResetSpec()).then((yes) => {
+          if (!yes) return;
           const ids = state.localBooks.map((b) => b.id);
           /* 所有 mojuan.* 键一起清：自定义书源、停用的源、在线音色 key、目录缓存
              原来都会残留，用户以为「清空」了其实还留着配置和大块缓存。 */
@@ -13173,7 +13400,7 @@ MJ.sources.register({
           /* 听书音频缓存是另一个 IndexedDB，不清会白占几十 MB */
           try { indexedDB.deleteDatabase(AUDIO_DB); } catch (e) {}
           applyTheme(); go('shelf'); toast('已恢复初始状态');
-        }
+        });
         break;
       /* 阅读器 */
       case 'reader-back':
@@ -13993,6 +14220,8 @@ MJ.sources.register({
       }
       /* 导出回执只是交代一声：Esc / 遮罩 / 关闭都收起，不碰任何数据 */
       if ($('#backupExport')) { closeBackupExport(); return; }
+      /* 高危操作对账：Esc 与「先不删」同路，一律零副作用 */
+      if ($('#dangerReview')) { answerDanger(false); return; }
       if ($('#monthCal')) { closeMonthCal(); return; }
       if ($('#yearCard')) { closeYearCard(); return; }
       if ($('#annNote')) { closeAnnNote(); return; }

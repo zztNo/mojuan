@@ -962,12 +962,33 @@ body[data-theme="night"] .bk-ok b { color: color-mix(in srgb, var(--jade) 78%, #
 body[data-theme="night"] .bk-priv { background: color-mix(in srgb, var(--paper-3) 78%, transparent); }
 body[data-theme="night"] .bk-row.is-jade b { color: color-mix(in srgb, var(--jade) 78%, #fff); }
 body[data-theme="night"] .bk-row.is-cinnabar b { color: color-mix(in srgb, var(--cinnabar) 85%, #fff); }
+/* ---------- 高危操作对账：会删什么、点名到卷 ---------- */
+#dangerReview { position: fixed; inset: 0; z-index: 300; display: flex; align-items: center; justify-content: center; }
+.sh-card.bk-card.is-danger { box-shadow: 0 0 0 1px color-mix(in srgb, var(--cinnabar) 34%, transparent), 0 18px 60px rgba(0, 0, 0, .18); }
+/* 清单里的数字一律是会少掉的：朱砂打底，听墨那几行仍按全书口径留青竹 */
+.sh-card.bk-card.is-danger .bk-row b { color: var(--cinnabar); }
+.sh-card.bk-card.is-danger .bk-row.is-jade b { color: var(--jade); }
+.dk-names { display: flex; flex-wrap: wrap; gap: 5px; }
+.dk-names span {
+  max-width: 100%; padding: 3px 8px; border-radius: 999px;
+  background: color-mix(in srgb, var(--cinnabar) 9%, var(--paper-3));
+  border: 1px solid color-mix(in srgb, var(--cinnabar) 22%, transparent);
+  font-size: 11px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#dangerReview .icon-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--cinnabar) 65%, transparent); }
+body[data-theme="night"] .sh-card.bk-card.is-danger .bk-row b { color: color-mix(in srgb, var(--cinnabar) 85%, #fff); }
+body[data-theme="night"] .sh-card.bk-card.is-danger .bk-row.is-jade b { color: color-mix(in srgb, var(--jade) 78%, #fff); }
+body[data-theme="night"] .dk-names span {
+  background: color-mix(in srgb, var(--cinnabar) 16%, var(--paper-3));
+  border-color: color-mix(in srgb, var(--cinnabar) 38%, transparent);
+}
 @media (max-width: 420px) {
   .bk-grid { grid-template-columns: 1fr; gap: 4px; }
   .bk-head { padding: 12px 14px; }
   .bk-body { padding: 10px 14px 12px; }
   .bk-acts { padding: 10px 14px 12px; }
   .bk-acts .btn { min-width: 0; flex: 1 1 auto; }
+  .dk-names span { max-width: calc(100vw - 64px); }
 }
 /* 有记录的日子做成一枚可按的墨块：按下才展开当天明细 */
 button.hm-cell { position: relative; z-index: 1; border: 0; padding: 0; font: inherit; cursor: pointer; transition: transform .14s ease, box-shadow .14s ease; }

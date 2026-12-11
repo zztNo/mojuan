@@ -201,6 +201,9 @@ const overwriteGo = async (p) => {
     await p.goto(FILE + '#/me');
     await p.waitForSelector('[data-action="reset-data"]', { timeout: 8000 });
     await p.click('[data-action="reset-data"]');
+    /* 清空现在先摆一张「会删什么」对账单，点「仍要清空」才真的动数据 */
+    await p.waitForSelector('#dangerReview .bk-acts [data-action="danger-go"]', { timeout: 8000 });
+    await p.click('#dangerReview .bk-acts [data-action="danger-go"]');
     await p.waitForTimeout(500);
     const keys = await p.evaluate(() => Object.keys(localStorage).filter((k) => k.indexOf('mojuan.') === 0));
     ok('重置后只剩重建的 state', keys.length === 1 && keys[0] === 'mojuan.state.v1', JSON.stringify(keys));

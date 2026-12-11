@@ -18,6 +18,11 @@ let pass = 0, fail = 0;
 const ok = (name, cond, extra) => {
   if (cond) pass++; else { fail++; console.log('  ✗ ' + name + (extra ? ' :: ' + extra : '')); }
 };
+/* 删除类操作现在先摆一张「会删什么」对账单，点确认才落笔（不再有原生 confirm） */
+const confirmDanger = async (p) => {
+  await p.waitForSelector('#dangerReview .bk-acts [data-action="danger-go"]', { timeout: 8000 });
+  await p.click('#dangerReview .bk-acts [data-action="danger-go"]');
+};
 const seed = (extra) => {
   if (sessionStorage.getItem('mj-seed')) return;
   sessionStorage.setItem('mj-seed', '1');
@@ -92,8 +97,8 @@ const TTS_MOCK = () => {
     const allGold = await p.evaluate(() => Object.values(JSON.parse(localStorage.getItem('mojuan.state.v1')).annotations)
       .flat().every((a) => a.color === 'gold'));
     ok('批量改色落盘', allGold);
-    p.on('dialog', (d) => d.accept());
     await p.click('[data-action="note-bulk-del"]');
+    await confirmDanger(p);
     await p.waitForTimeout(250);
     ok('批量删除并退出整理', (await p.locator('.note-multi-bar').count()) === 0
       && (await p.locator('[data-note-item]').count()) === 0);
@@ -1082,7 +1087,6 @@ const TTS_MOCK = () => {
         ]
       }
     }, errs);
-    p.on('dialog', (d) => d.accept());
     await p.goto(FILE + '#/me');
     await p.waitForSelector('[data-note-item]', { timeout: 8000 });
     await p.click('[data-action="toggle-note-multi"]');
@@ -1096,6 +1100,7 @@ const TTS_MOCK = () => {
     const picked = await p.evaluate(() => (document.getElementById('notePickCount') || {}).textContent || '');
     ok('筛选后勾选集合收敛到可见项', /1 条/.test(picked), picked);
     await p.click('[data-action="note-bulk-del"]');
+    await confirmDanger(p);
     await p.waitForTimeout(320);
     const left = await p.evaluate(() => {
       const st = JSON.parse(localStorage.getItem('mojuan.state.v1') || '{}');
