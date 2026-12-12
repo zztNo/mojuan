@@ -517,6 +517,32 @@
   const loadContent = (id) => idb('get', id);
   const deleteContent = (id) => idb('delete', id);
 
+  /* 导入专用：要能说清「这卷正文落在哪一层」。idb() 的 catch 会静默退回
+     localStorage，调用方接不到任何信号；而退回 localStorage 若又因配额抛错，
+     旧流程仍把这一卷算成导入成功，书架摆出一卷点开是空的。这里等事务
+     oncomplete 才算写稳、onabort 单独收口，返回 idb / ls / none 三态；
+     其它正文读写仍走 idb()，一个数不动。 */
+  function saveContentTracked(id, content) {
+    return openDB().then((db) => new Promise((res) => {
+      let settled = false;
+      const done = (v) => {
+        if (settled) return; settled = true;
+        try { db.close(); } catch (e) { /* 已关 */ }
+        res(v);
+      };
+      const tx = db.transaction('books', 'readwrite');
+      tx.objectStore('books').put(content, id);
+      tx.oncomplete = () => done('idb');
+      tx.onerror = () => done('ls');
+      tx.onabort = () => done('ls');
+    })).catch(() => 'ls').then((v) => {
+      if (v === 'idb') return 'idb';
+      /* 单文件版 / 正文库异常：明确退回本机存储，让回执说清后果 */
+      try { idbFallback('put', id, content); return 'ls'; }
+      catch (e) { return 'none'; }
+    });
+  }
+
   /* 本地卷去重指纹：只用元数据，老备份里没有 fingerprint 的卷也能按同样规则重算。
      正文不进指纹——同一个文件重导字数一致，不同版本字数/章名通常不同。 */
   function localFingerprint(title, author, words, chapterTitles) {
@@ -527,10 +553,17 @@
   /* 导入本地 TXT / EPUB / HTML */
   async function importFiles(fileList) {
     if (importing) { toast('正在导入，请稍候'); return; }
-    const files = Array.from(fileList || []).filter((f) => f && f.size > 0 && f.size <= 30 * 1024 * 1024);
-    if (!files.length) { toast('请选择 TXT / EPUB / HTML 文件（单卷不超过 30MB）'); return; }
+    const all = Array.from(fileList || []);
+    const files = all.filter((f) => f && f.size > 0 && f.size <= 30 * 1024 * 1024);
+    /* 0 字节 / 超 30MB 原先被 filter 静默丢掉：选了三个文件只进来两个，
+       一句提示都没有。收进回执逐一点名，不猜、不编。 */
+    const dropped = all.filter((f) => !f || f.size === 0 || f.size > 30 * 1024 * 1024)
+      .map((f) => ({ name: (f && f.name) || '未命名文件',
+        why: (!f || f.size === 0) ? '空文件（0 字节）' : '超过单卷 30MB 上限' }));
+    if (!files.length && !dropped.length) { toast('请选择 TXT / EPUB / HTML 文件（单卷不超过 30MB）'); return; }
     importing = true;
-    let lastId = null, ok = 0, weakSave = 0, duplicate = 0;
+    const report = { ok: [], failed: [], weak: [], dropped, duplicate: 0, saveOK: true };
+    let lastId = null, ok = 0, duplicate = 0;
     for (let fi = 0; fi < files.length; fi++) {
       const f = files[fi];
       const short = f.name.replace(/\.[^.]+$/, '').slice(0, 12);
@@ -578,7 +611,12 @@
           desc: '由本地文件导入，共 ' + chapters.length + ' 章。' + (first ? first + '…' : ''),
           chapters: chapters.map((c) => c.title), addedAt: now
         };
-        try { await saveContent(id, { id, chapters }); } catch (e) { weakSave += 1; }
+        const via = await saveContentTracked(id, { id, chapters });
+        if (via === 'none') {
+          /* 正文两层都写不下：绝不再塞一卷点开是空的壳子进藏卷 */
+          report.failed.push({ name: f.name, why: '本机存不下这卷正文，这卷没有导入' });
+          continue;
+        }
         contentCache[id] = { id, chapters };
         cacheTouch(id);
         if (r.cover) { state.covers[id] = { image: r.cover }; markCoversDirty(); }
@@ -586,19 +624,99 @@
         if (!state.shelf.includes(id)) state.shelf.unshift(id);
         state.progress[id] = { ch: 1, pct: 0, updated: now };
         lastId = id; ok += 1;
+        report.ok.push({ name: bookTitle, chs: chapters.length });
+        if (via === 'ls') report.weak.push({ name: bookTitle, chs: chapters.length });
       } catch (err) {
-        toast('《' + short + '》导入失败：' + (err && err.message ? err.message : '格式不支持'));
+        const why = (err && err.message) ? err.message : '格式不支持';
+        report.failed.push({ name: f.name, why });
+        toast('《' + short + '》导入失败：' + why);
       }
     }
     importing = false;
-    save();
+    report.duplicate = duplicate;
+    report.saveOK = save();
     if (ok) {
       renderNav(ui.nav);
       toast('已导入 ' + ok + ' 卷 · 藏卷现共 ' + state.shelf.length + ' 卷' +
-        (duplicate ? ' · 跳过 ' + duplicate + ' 本重复' : '') +
-        (weakSave ? '（' + weakSave + ' 卷当前环境无法长期保存）' : ''));
+        (duplicate ? ' · 跳过 ' + duplicate + ' 本重复' : ''));
       go('book/' + lastId);
     }
+    /* 有损失才拦一道：正常导入、只是跳过重复，仍是原来那句 toast，不打断日常操作。 */
+    if (importNeedsReport(report)) showImportReport(report);
+  }
+
+  /* ---------- 导入回执：有损失才摆，逐卷点名 ----------
+     导出那边必摆一张回执，导入是天天要用的动作，不能每次都拦一道。
+     只有「有卷没进来 / 正文没存稳 / 名册没存下」才摆；全部顺利（含只是
+     跳过重复）仍是原来那句 toast。清单逐项从这一趟 importFiles 的真实
+     结果现算，不另估一套。 */
+  function importNeedsReport(r) {
+    return !!(r.failed.length || r.weak.length || r.dropped.length || !r.saveOK);
+  }
+  function importReportRows(r) {
+    const bad = r.failed.concat(r.dropped);
+    let html = '';
+    if (bad.length) {
+      html += '<div class="bk-group"><h4>没能进来的</h4><div class="ir-list">'
+        + bad.map((x) => `<div class="ir-row"><b>《${esc(x.name)}》</b><span>${esc(x.why)}</span></div>`).join('')
+        + '</div></div>';
+    }
+    if (r.weak.length) {
+      html += '<div class="bk-group"><h4>正文只落在本机存储的</h4><div class="dk-names is-jade">'
+        + r.weak.map((x) => `<span>《${esc(x.name)}》 · ${x.chs} 章</span>`).join('')
+        + '</div></div>';
+    }
+    if (r.ok.length) {
+      html += '<div class="bk-group"><h4>这一趟导入成的</h4><div class="bk-grid">'
+        + r.ok.map((x) => `<div class="bk-row"><span>《${esc(x.name)}》</span><b>${x.chs} 章</b></div>`).join('')
+        + '</div></div>';
+    }
+    return html || '<div class="bk-empty">这一趟没有一卷进到藏卷里。</div>';
+  }
+  function paintImportReport() {
+    const r = ui.importReport, root = $('#importReport');
+    if (!r || !root) return;
+    const total = r.ok.length + r.failed.length + r.dropped.length + r.duplicate;
+    const badN = r.failed.length + r.dropped.length;
+    const warn = [];
+    if (badN) warn.push(`<div><b>有 ${badN} 个文件没能进来</b>：${r.ok.length
+      ? `别把「已导入 ${r.ok.length} 卷」当成选的都成了。` : '这一趟一卷都没进来。'}下面点名到文件与原因，改好再导一次。</div>`);
+    if (r.weak.length) warn.push(`<div><b>另有 ${r.weak.length} 卷正文只落在本机存储</b>：这台设备没用上浏览器正文库，正文挤在只有几 MB 的本机存储里。这卷现在能读、导出备份也带得上，但空间一满就存不下别的卷；建议换到能正常用正文库的环境再导一次。</div>`);
+    if (!r.saveOK) warn.push('<div><b>本机存储满了</b>：这趟的名册与进度没能存下，关掉页面可能就丢了，先去「墨斋 · 卷档管理」清出空间。</div>');
+    root.innerHTML = `<div class="sh-backdrop" data-action="import-done"></div>
+      <div class="sh-card bk-card is-import" role="dialog" aria-modal="true" aria-label="导入结果回执">
+        <div class="sh-head bk-head">
+          <div class="bk-title"><b>导入结果 · 有话要说</b><em class="is-danger">先看一眼</em></div>
+          <button class="icon-btn" data-action="import-done" aria-label="关闭">${icon('close', 'ic-sm')}</button>
+        </div>
+        <div class="sh-body bk-body">
+          <div class="bk-meta">选了 <b>${total}</b> 个文件 · 导入 <b>${r.ok.length}</b> 卷 · 跳过重复 <b>${r.duplicate}</b> 本 · 藏卷现共 <b>${(state.shelf || []).length}</b> 卷</div>
+          ${warn.length ? `<div class="bk-warn">${warn.join('')}</div>` : ''}
+          <div class="bk-note">
+            <div><b>失败的不留空壳</b>：正文两层都写不下的卷不会塞进藏卷，不会摆出一卷点开是空的。</div>
+            <div><b>跳过重复不算损失</b>：同一份文件已在藏卷里，只跳过、不摆进这张单子；只有真出事才拦你一道。</div>
+            <div class="bk-swipe">清单看不全时，可上下滑动。</div>
+          </div>
+          ${importReportRows(r)}
+        </div>
+        <div class="bk-acts"><button class="btn btn-primary" data-action="import-done">知道了</button></div>
+      </div>`;
+  }
+  function showImportReport(r) {
+    let root = $('#importReport');
+    if (!root) { root = document.createElement('div'); root.id = 'importReport'; document.body.appendChild(root); }
+    mjExitCancel(root);
+    ui.importReport = r;
+    paintImportReport();
+    syncModalInert();
+    const done = root.querySelector('.bk-acts [data-action="import-done"]');
+    if (done) done.focus({ preventScroll: true });
+  }
+  function closeImportReport() {
+    if (!ui.importReport) return;
+    ui.importReport = null;
+    const root = $('#importReport');
+    if (root) mjExitDo(root, 'mj-fade-out', () => root.remove());
   }
 
   async function removeLocalBooks(ids) {
@@ -2353,6 +2471,9 @@ MJ.sources.register({
       const res = await fetch(w.url, { method: 'GET', headers: webdavAuth() });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const text = await res.text();
+      /* 拿到备份先收掉配置表单：恢复那边会摆对账浮层，两层叠着看不清也关不干净
+         （上传成功那条路 v214 已经收了，下载这头补齐） */
+      if ($('#wdUrl')) closeSourceEditor();
       await restoreBackup(text, mode);
     } catch (e) {
       toast('下载失败：' + ((e && e.message) || '网络或跨域受限') + '（需服务允许 CORS）');
@@ -11521,7 +11642,7 @@ MJ.sources.register({
      键盘 Tab 几下就跑到后面的书卡上了，读屏也会把整页再念一遍。
      这里按「有没有弹窗」统一给主干设 inert，弹窗一关就还回去。
      弹窗是 append / remove 的，用 body 的 childList 观察最省事，不必每处开关都改。 */
-  const MODAL_SELS = ['#shortcutHelp', '#dayDetail', '#inkMonth', '#inkYear', '#backupReview', '#backupExport', '#dangerReview', '#monthCal', '#yearReport', '#yearCompare', '#yearCard', '#finishCard', '#quoteCard', '#quoteSheet', '#annNote', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
+  const MODAL_SELS = ['#shortcutHelp', '#dayDetail', '#inkMonth', '#inkYear', '#backupReview', '#backupExport', '#importReport', '#dangerReview', '#monthCal', '#yearReport', '#yearCompare', '#yearCard', '#finishCard', '#quoteCard', '#quoteSheet', '#annNote', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
   let modalWasOpen = false;
   function findOpenModal() {
     for (let i = 0; i < MODAL_SELS.length; i++) {
@@ -12465,6 +12586,7 @@ MJ.sources.register({
       case 'backup-overwrite-cancel': answerBackupReview(false); break;
       case 'backup-receipt-done': finishBackupReceipt(); break;
       case 'backup-export-done': closeBackupExport(); break;
+      case 'import-done': closeImportReport(); break;
       case 'danger-go': answerDanger(true); break;
       case 'danger-cancel': answerDanger(false); break;
       case 'clean-covers': {
@@ -14220,6 +14342,8 @@ MJ.sources.register({
       }
       /* 导出回执只是交代一声：Esc / 遮罩 / 关闭都收起，不碰任何数据 */
       if ($('#backupExport')) { closeBackupExport(); return; }
+      /* 导入回执同理：账早已落盘，这里只是交代哪几卷没进来 */
+      if ($('#importReport')) { closeImportReport(); return; }
       /* 高危操作对账：Esc 与「先不删」同路，一律零副作用 */
       if ($('#dangerReview')) { answerDanger(false); return; }
       if ($('#monthCal')) { closeMonthCal(); return; }

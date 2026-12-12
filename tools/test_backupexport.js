@@ -305,6 +305,42 @@ const rowsOf = (p) => p.evaluate(() => Array.from(document.querySelectorAll('#ba
     ok('F6 上传失败无页面报错', errs.length === 0, errs.join(' | '));
     await ctx.close();
   }
+  {
+    const { ctx, p, errs } = await scene(browser, {
+      init: () => {
+        const raw = window.fetch;
+        window.fetch = function (url, opts) {
+          if (String(url).indexOf('dav.example.com') >= 0 && (!opts || opts.method === 'GET')) {
+            return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(window.__wdBackup) });
+          }
+          return raw.apply(this, arguments);
+        };
+      }
+    });
+    await p.evaluate(() => {
+      window.__wdBackup = JSON.stringify({
+        app: 'mojuan', version: 2, exportedAt: '2026-11-20T10:00:00.000Z',
+        state: JSON.parse(localStorage.getItem('mojuan.state.v1')), contents: {}, extras: {}
+      });
+    });
+    await p.click('[data-action="webdav-config"]');
+    await p.fill('#wdUrl', 'https://dav.example.com/mojuan/backup-2026.json');
+    await p.click('[data-action="wd-download"]');
+    await p.waitForSelector('#backupReview [data-action="backup-overwrite-go"]', { timeout: 8000 });
+    ok('F7 WebDAV 覆盖恢复照样先摆对账单',
+      await p.evaluate(() => !!document.getElementById('backupReview')));
+    ok('F8 配置表单收掉，不跟对账浮层叠两层',
+      await p.evaluate(() => !document.getElementById('sourceModal')));
+    ok('F9 取消覆盖零写入，主干不被两层 inert 卡住', await (async () => {
+      await p.click('#backupReview .bk-acts [data-action="backup-overwrite-cancel"]');
+      await p.waitForTimeout(260);
+      return p.evaluate(() => !document.getElementById('backupReview')
+        && !document.getElementById('sourceModal')
+        && !document.getElementById('view').hasAttribute('inert'));
+    })());
+    ok('F10 WebDAV 下载无页面报错', errs.length === 0, errs.join(' | '));
+    await ctx.close();
+  }
 
   console.log('\n[七] 版式：360 窄屏 / 夜墨 / 恢复浮层不受影响');
   {

@@ -982,8 +982,31 @@ body[data-theme="night"] .dk-names span {
   background: color-mix(in srgb, var(--cinnabar) 16%, var(--paper-3));
   border-color: color-mix(in srgb, var(--cinnabar) 38%, transparent);
 }
+/* ---------- 导入回执：有损失才摆，逐卷点名原因 ---------- */
+#importReport { position: fixed; inset: 0; z-index: 300; display: flex; align-items: center; justify-content: center; }
+.sh-card.bk-card.is-import { box-shadow: 0 0 0 1px color-mix(in srgb, var(--cinnabar) 30%, transparent), 0 18px 60px rgba(0, 0, 0, .18); }
+.bk-warn div + div { margin-top: 5px; }
+.ir-list { display: grid; gap: 5px; }
+.ir-row { display: flex; align-items: baseline; gap: 8px; min-width: 0;
+  padding: 6px 9px; border-radius: 6px; background: var(--paper-3); font-size: 11.5px; }
+.ir-row b { flex: none; max-width: 46%; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; font-weight: 600; color: var(--cinnabar); }
+.ir-row span { min-width: 0; color: var(--ink-3); line-height: 1.6; }
+.dk-names.is-jade span {
+  background: color-mix(in srgb, var(--jade) 9%, var(--paper-3));
+  border-color: color-mix(in srgb, var(--jade) 26%, transparent);
+}
+#importReport .icon-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--cinnabar) 65%, transparent); }
+body[data-theme="night"] .ir-row { background: color-mix(in srgb, var(--paper-3) 78%, transparent); }
+body[data-theme="night"] .ir-row b { color: color-mix(in srgb, var(--cinnabar) 85%, #fff); }
+body[data-theme="night"] .dk-names.is-jade span {
+  background: color-mix(in srgb, var(--jade) 15%, var(--paper-3));
+  border-color: color-mix(in srgb, var(--jade) 42%, transparent);
+}
 @media (max-width: 420px) {
   .bk-grid { grid-template-columns: 1fr; gap: 4px; }
+  .ir-row { flex-direction: column; gap: 1px; }
+  .ir-row b { max-width: 100%; }
   .bk-head { padding: 12px 14px; }
   .bk-body { padding: 10px 14px 12px; }
   .bk-acts { padding: 10px 14px 12px; }
