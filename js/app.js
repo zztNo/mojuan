@@ -1374,7 +1374,7 @@
     catRegex: false,
     bmNote: -1, panelFrom: null, searchFrom: null, modalFrom: null,
     tocLoading: false, tocFailed: false, tocOffline: false, storageFull: false,
-    srcHealth: {}, srcChecking: false, comicPer: 1,
+    srcHealth: {}, srcChecking: false, srcSaveWarn: '', comicPer: 1,
     shelfFt: false, ftQ: '', ftBusy: false, pendingHit: null,
     /* 翻页模式开卷按「第几个字」落位时，先把折出来的段号存这儿，
        等这一页真的铺进 DOM 再标那道青竹痕（标完就清，翻页不再重复标） */
@@ -2147,9 +2147,16 @@ MJ.sources.register({
   function customSources() {
     try { return JSON.parse(localStorage.getItem(CUSTOM_SRC_KEY) || '[]'); } catch (e) { return []; }
   }
+  /* v220：书源配置落盘也要说真话。旧实现 catch 里一句「忽略」，四个调用方
+     一律当成保存成功：配额满时表单关掉、toast 说「书源已接入」，注册表里却
+     留着一个只在当前页面活着的幽灵源，重启就退回旧版。返回是否真写进磁盘，
+     由调用方决定要不要回滚与报错；正常路径一个数不动。 */
   function saveCustomSources(list) {
-    try { localStorage.setItem(CUSTOM_SRC_KEY, JSON.stringify(list)); } catch (e) { /* 忽略 */ }
+    try { localStorage.setItem(CUSTOM_SRC_KEY, JSON.stringify(list)); return true; }
+    catch (e) { return false; }
   }
+  const SRC_SAVE_WARN = '本机空间不足，这次没能存进本机（重启会丢）';
+  function warnSourceSave(what) { toast(what + '：' + SRC_SAVE_WARN); }
 
   async function importSourceJson(file) {
     let cfgs;
@@ -2158,6 +2165,7 @@ MJ.sources.register({
       cfgs = parseSourceImport(txt);
     } catch (e) { toast('书源导入失败：' + (e.message || '格式不对')); return; }
     let nBook = 0, nSub = 0, bad = 0;
+    const srcBefore = SRC.list().slice();
     const codes = customSources();
     for (const c of cfgs) {
       /* 订阅源配置：有 url + ruleArticles，没有 listUrl */
@@ -2187,12 +2195,22 @@ MJ.sources.register({
       if (at >= 0) codes[at] = code; else codes.push(code);
       nBook += 1;
     }
-    saveCustomSources(codes);
-    save();
+    const savedSrc = saveCustomSources(codes);
+    const savedState = save();
+    if (!savedSrc) rollbackSources(srcBefore);
     await SRC.refresh();
     renderNav(ui.nav); rerender();
-    toast('书源导入完成：' + nBook + ' 个书源' + (nSub ? ' · ' + nSub + ' 个订阅' : '')
-      + (bad ? ' · ' + bad + ' 个跳过（缺字段）' : ''));
+    /* 两段配置分开落盘：书源代码在独立键、订阅在 state。哪一段没存下就点哪一段，
+       不拿「导入完成」盖住半个失败，也说清没存下的那部分只在当前页面有效。 */
+    const tail = (bad ? ' · ' + bad + ' 个跳过（缺字段）' : '');
+    if (savedSrc && savedState) {
+      toast('书源导入完成：' + nBook + ' 个书源' + (nSub ? ' · ' + nSub + ' 个订阅' : '') + tail);
+    } else {
+      const why = [];
+      if (!savedSrc) why.push('书源配置没存下' + (nBook ? '（' + nBook + ' 个源只在当前页面有效）' : ''));
+      if (!savedState) why.push('本机名册没能存下' + (nSub ? '（' + nSub + ' 个订阅只在当前页面有效）' : ''));
+      toast('本机空间不足：' + why.join('；') + tail);
+    }
   }
   /* 记住被关掉的书源，下次打开还是关着的 */
   const OFF_SRC_KEY = 'mojuan.sources.off';
@@ -2202,7 +2220,8 @@ MJ.sources.register({
   function markSource(id, off) {
     const list = disabledSources().filter((x) => x !== id);
     if (off) list.push(id);
-    try { localStorage.setItem(OFF_SRC_KEY, JSON.stringify(list)); } catch (e) { /* 忽略 */ }
+    try { localStorage.setItem(OFF_SRC_KEY, JSON.stringify(list)); return true; }
+    catch (e) { return false; }
   }
   function runSourceCode(code) {
     const fn = new Function('MJ', 'window', '"use strict";\n' + code);
@@ -2212,14 +2231,19 @@ MJ.sources.register({
      已经改了全局注册表（带 metasSync 还会顺带污染 index）。原先只在调用处
      catch 一句 toast，幽灵源就留在会话里、磁盘上却什么都没有。这里把
      「执行 + 出错回滚」包成事务，保存与启动恢复走同一条路径。 */
+  /* 注册表回滚：执行失败与「代码执行成功但配置没存下」共用一条路，
+     否则后者会在会话里留下一个磁盘上没有的幽灵源。 */
+  function rollbackSources(before) {
+    const keep = new Set(before.map((s) => s.id));
+    SRC.list().forEach((s) => { if (!keep.has(s.id)) SRC.unregister(s.id); });
+    /* 覆盖过的旧 id 换回原来的对象；register 对已存在 id 只 set，不改 order */
+    before.forEach((s) => SRC.register(s));
+  }
   function runSourceCodeSafe(code) {
     const before = SRC.list().slice();
     try { runSourceCode(code); }
     catch (e) {
-      const keep = new Set(before.map((s) => s.id));
-      SRC.list().forEach((s) => { if (!keep.has(s.id)) SRC.unregister(s.id); });
-      /* 覆盖过的旧 id 换回原来的对象；register 对已存在 id 只 set，不改 order */
-      before.forEach((s) => SRC.register(s));
+      rollbackSources(before);
       return { err: e, before, after: null };
     }
     return { err: null, before, after: SRC.list() };
@@ -2234,7 +2258,12 @@ MJ.sources.register({
       else good.push(code);
     });
     /* 坏代码一次载入失败就会次次失败，直接从列表剔掉，别每次启动都重演一遍 */
-    if (good.length !== all.length) saveCustomSources(good);
+    if (good.length !== all.length && !saveCustomSources(good)) {
+      /* 清理坏代码也写不下：下次启动还会重演一遍，用户得知道这不是「已经修好了」 */
+      console.warn('[sources] 坏书源代码没能清掉', all.length - good.length);
+      ui.srcSaveWarn = '有 ' + (all.length - good.length)
+        + ' 段书源代码载入失败，本机空间不足没能清掉，下次打开还会再试一次';
+    }
     disabledSources().forEach((id) => { if (SRC.get(id)) SRC.setEnabled(id, false); });
     await SRC.refresh();
   }
@@ -7050,7 +7079,7 @@ MJ.sources.register({
         <div class="setting-row" data-action="add-source-js">${icon('brush')}<div class="st">添加书源（JS 插件）<small>高级用法：自己写 MJ.sources.register 代码，完全自定义取书逻辑</small></div>${icon('right', 'ic-sm')}</div>
         <div class="setting-row" data-action="import-source-json">${icon('book')}<div class="st">导入书源 / 订阅 JSON<small>选一个 .json 文件批量导入书源与订阅配置</small></div>${icon('right', 'ic-sm')}</div>
         <div class="setting-row" data-action="export-sources">${icon('brush')}<div class="st">导出书源<small>把自定义书源存成 JSON，方便备份或换机</small></div>${icon('right', 'ic-sm')}</div>
-      </div></div>`;
+      </div>${ui.srcSaveWarn ? `<div class="muted src-warn" id="srcSaveWarn">${esc(ui.srcSaveWarn)}</div>` : ''}</div>`;
     html += `<div class="section">${sectionHead('其他', '', '')}
       <div class="setting-list">
         <div class="setting-row" data-action="import-books">${icon('plus')}<div class="st">导入本地卷<small>TXT / EPUB / MD / HTML / 墨卷包（.mjz），支持多选</small></div>${icon('right', 'ic-sm')}</div>
@@ -12971,11 +13000,19 @@ MJ.sources.register({
       case 'open-book': go('book/' + id); break;
       case 'toggle-source': {
         const s = SRC.get(id); if (!s) break;
-        SRC.setEnabled(id, s.enabled === false);
-        markSource(id, s.enabled === false);
+        /* 旧写法靠 setEnabled 改同一个对象后再读 s.enabled 来定 markSource 的 off，
+           顺序一换就错。这里先把「想停用还是想启用」算清楚，再落盘。 */
+        const wantOff = s.enabled !== false;
+        SRC.setEnabled(id, !wantOff);
+        if (!markSource(id, wantOff)) {
+          /* 停用名单没存下：会话里的开关也拨回去，别留一个重启就变样的状态 */
+          SRC.setEnabled(id, wantOff);
+          toast('本机空间不足，这次' + (wantOff ? '停用' : '启用') + '没能记住（重启会恢复）');
+          break;
+        }
         save();
         (async () => { await SRC.refresh(); rerender(); })();
-        toast((s.enabled === false ? '已停用 ' : '已启用 ') + s.name);
+        toast((wantOff ? '已停用 ' : '已启用 ') + s.name);
         break;
       }
       case 'webdav-config': openWebdavForm(); break;
@@ -13116,7 +13153,13 @@ MJ.sources.register({
         const changed = r.after.length !== r.before.length || r.after.some((s, i) => s !== r.before[i]);
         if (!changed) { toast('书源没有生效'); break; }
         const mark = '/* mj-visual:' + built.cfg.id + ' */';
-        saveCustomSources([...customSources().filter((c) => c.indexOf(mark) < 0), built.code]);
+        if (!saveCustomSources([...customSources().filter((c) => c.indexOf(mark) < 0), built.code])) {
+          /* 配置没存下：把刚注册的源从会话里撤掉，表单留着好让用户重试 */
+          rollbackSources(r.before);
+          (async () => { await SRC.refresh(); rerender(); })();
+          warnSourceSave('书源没能接入');
+          break;
+        }
         closeSourceEditor();
         (async () => { await SRC.refresh(); renderNav(ui.nav); rerender(); })();
         toast('书源已接入：' + built.cfg.name);
@@ -13142,7 +13185,12 @@ MJ.sources.register({
         if (!changed) { toast('这段代码没有注册任何书源（需要调用 MJ.sources.register）'); break; }
         const list = customSources();
         list.push(code);
-        saveCustomSources(list);
+        if (!saveCustomSources(list)) {
+          rollbackSources(r.before);
+          (async () => { await SRC.refresh(); rerender(); })();
+          warnSourceSave('书源没能接入');
+          break;
+        }
         closeSourceEditor();
         (async () => { await SRC.refresh(); renderNav(ui.nav); rerender(); })();
         toast('书源已接入');

@@ -3320,3 +3320,6 @@ body[data-theme="night"] .ip-flags i { color: color-mix(in srgb, var(--cinnabar)
   .ip-check { width: 18px; height: 18px; }
   .ip-main span { white-space: normal; overflow-wrap: anywhere; }
 }
+/* 书源配置没存下时墨斋书源区的一行朱砂小字；夜墨下提亮一档才读得清 */
+.src-warn { margin-top: 8px; font-size: 11.5px; line-height: 1.8; color: var(--cinnabar); }
+body[data-theme="night"] .src-warn { color: color-mix(in srgb, var(--cinnabar) 82%, #fff); }
