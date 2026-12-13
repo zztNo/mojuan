@@ -386,9 +386,18 @@
     const store = Array.isArray(prevRec.chapters) ? prevRec.chapters.slice() : [];
     for (let i = 0; i < total; i++) if (!store[i]) store[i] = { title: '', paras: null };
     paintCacheBar(job);
+    /* v219：落盘也走三态。缓存是边取边写的活儿，中途每 8 章落一次，真正
+       决定「磁盘上现在有哪几章」的是最后一次落盘；中途几次只记次数，别拿
+       一次半路的降级去替最后结果说话。旧流程用 saveContent()，idb() 静默
+       退回本机存储、写不下也只回 false，最后照样说「已全部存到本机，
+       N 章断网也能读」—— 谎报断网可读。 */
+    let weakFlushes = 0, deadFlushes = 0, flushCount = 0;
     const flush = async () => {
-      try { await saveContent(id, { id, chapters: store, kind: prevRec.kind }); return true; }
-      catch (e) { return false; }
+      const v = await saveContentTracked(id, { id, chapters: store, kind: prevRec.kind });
+      flushCount += 1;
+      if (v === 'ls') weakFlushes += 1;
+      else if (v === 'none') deadFlushes += 1;
+      return v;
     };
     let cursor = 1;
     const worker = async () => {
@@ -409,14 +418,22 @@
       }
     };
     await Promise.all(Array.from({ length: Math.min(3, total) }, worker));
-    const saved = await flush();
+    const via = await flush();
     dropCacheBar();
     cacheJob = null;
     state.offline = state.offline || {};
-    state.offline[id] = { done: job.done, failed: job.failed, total, at: Date.now() };
-    save();
+    if (via === 'none') {
+      /* 两层都写不下：这次没有一份能确认的落盘结果，旧的离线标记不能再挂着 */
+      delete state.offline[id];
+    } else {
+      state.offline[id] = { done: job.done, failed: job.failed, total, at: Date.now() };
+    }
+    const saveOK = save();
     const head = '《' + b.title + '》';
-    if (job.cancel) {
+    if (via === 'none') {
+      toast(head + '这次没存进本机（空间不足），' + job.done + '/' + total
+        + ' 章只是这会儿能读，别当成断网也读得到');
+    } else if (job.cancel) {
       toast('已停下：' + job.done + '/' + total + ' 章存在本机，已取回的部分可以离线读');
     } else if (job.failed) {
       toast(head + '存下 ' + job.done + '/' + total + ' 章 · ' + job.failed
@@ -424,8 +441,68 @@
     } else {
       toast(head + '已全部存到本机，' + total + ' 章断网也能读');
     }
-    if (!saved) toast('本机空间不足，缓存结果可能没能长期保存');
+    if (via === 'ls') toast(head + '正文只落在本机存储，空间一满就存不下别的卷');
+    if (!saveOK) toast('名册没能存下：离线标记关掉页面可能就丢了');
+    /* 只有真出事才拦一道：章没取回是网络抖动，toast 已说清并提示可补齐，
+       不摆浮层；正文降级 / 两层写不下 / 名册没存下才摆这张回执。 */
+    if (via !== 'idb' || !saveOK) {
+      showCacheReport({
+        title: b.title, total, done: job.done, missed: job.failed, cancel: !!job.cancel,
+        via, saveOK, flushCount, weakFlushes, deadFlushes
+      });
+    }
     return job.done;
+  }
+
+  /* ---------- 缓存结果回执：有损失才摆，只按最后一次落盘的那份算 ----------
+     复用 #importReport 的容器、关闭键与 Esc / inert 登记，不新造浮层。清单里的
+     章数、落盘去向、名册结果全从这一趟 cacheWholeBook 的真实结果现算；会话态
+     里的一张单子，不进 state、不改备份格式。 */
+  function paintCacheReport(root, r) {
+    /* 清单是双列窄格：标签与值都收短，430 / 360 下不把「最后落盘去向」挤成省略号；
+       「只有几 MB」这类解释放在上面的警示框里说，不占清单的格子。 */
+    const where = { idb: '浏览器正文库', ls: '本机存储', none: '没写进本机' }[r.via] || '没写进本机';
+    const warn = [];
+    if (r.via === 'none') warn.push('<div><b>这一趟正文没写进本机</b>：正文库打不开，退回本机存储又写不下。'
+      + '页面里这会儿能翻到的章只是内存里的，离线标记已经清掉；别按「已存 ' + r.done + ' 章」去断网读。</div>');
+    if (r.via === 'ls') warn.push('<div><b>正文只落在本机存储</b>：这台设备没用上浏览器正文库，'
+      + '整本挤在只有几 MB 的本机存储里。现在能读，但空间一满就存不下别的卷；换到能正常用正文库的环境再缓存一次更稳妥。</div>');
+    if (!r.saveOK) warn.push('<div><b>名册没能存下</b>：离线标记关掉页面可能就丢了，先去「墨斋 · 卷档管理」清出空间。</div>');
+    root.innerHTML = `<div class="sh-backdrop" data-action="import-done"></div>
+      <div class="sh-card bk-card is-import" role="dialog" aria-modal="true" aria-label="缓存结果回执">
+        <div class="sh-head bk-head">
+          <div class="bk-title"><b>缓存结果 · 有话要说</b><em class="is-danger">先看一眼</em></div>
+          <button class="icon-btn" data-action="import-done" aria-label="关闭">${icon('close', 'ic-sm')}</button>
+        </div>
+        <div class="sh-body bk-body">
+          <div class="bk-meta">《${esc(r.title)}》 · 取回 <b>${r.done}</b>/${r.total} 章 · 没取回 <b>${r.missed}</b> 章 · 中途落盘 <b>${r.flushCount}</b> 次</div>
+          ${warn.length ? `<div class="bk-warn">${warn.join('')}</div>` : ''}
+          <div class="bk-note">
+            <div><b>只按最后一次落盘算</b>：缓存边取边写，磁盘上真有哪几章由最后一次落盘定；中途那几次只记次数，不拿半路的降级替结果说话。</div>
+            <div><b>没取回的章不算写失败</b>：那是联网取章的事，toast 里已说清可以再点一次补齐，只有正文没存稳才摆这张单子。</div>
+            <div class="bk-swipe">清单看不全时，可上下滑动。</div>
+          </div>
+          <div class="bk-group"><h4>这一趟缓存的账</h4><div class="bk-grid">
+            <div class="bk-row"><span>取回并写进</span><b>${r.done} 章</b></div>
+            <div class="bk-row"><span>没取回</span><b>${r.missed} 章</b></div>
+            <div class="bk-row"><span>最后落盘去向</span><b>${where}</b></div>
+            <div class="bk-row"><span>降级 / 没写进</span><b>${r.weakFlushes} / ${r.deadFlushes} 次</b></div>
+            <div class="bk-row"><span>名册与标记</span><b>${r.saveOK ? '已存下' : '没存下'}</b></div>
+            <div class="bk-row"><span>中途停下</span><b>${r.cancel ? '是' : '否'}</b></div>
+          </div></div>
+        </div>
+        <div class="bk-acts"><button class="btn btn-primary" data-action="import-done">知道了</button></div>
+      </div>`;
+  }
+  function showCacheReport(r) {
+    let root = $('#importReport');
+    if (!root) { root = document.createElement('div'); root.id = 'importReport'; document.body.appendChild(root); }
+    mjExitCancel(root);
+    ui.importReport = Object.assign({ kind: 'cache' }, r);
+    paintImportReport();
+    syncModalInert();
+    const done = root.querySelector('.bk-acts [data-action="import-done"]');
+    if (done) done.focus({ preventScroll: true });
   }
 
   /* 打开在线书前先把本机存过的正文回读一次（每卷一次），
@@ -793,6 +870,8 @@
   function paintImportReport() {
     const r = ui.importReport, root = $('#importReport');
     if (!r || !root) return;
+    /* 缓存回执共用这个容器：抬头与清单换一套说法，关闭键、Esc、inert 全不动 */
+    if (r.kind === 'cache') { paintCacheReport(root, r); return; }
     const total = r.ok.length + r.failed.length + r.dropped.length + r.duplicate;
     const badN = r.failed.length + r.dropped.length;
     const warn = [];
@@ -1589,8 +1668,12 @@
     } catch (e) { t.err = e.message || '规则不可用'; t.preview = null; renderRechapter(); return; }
     const n = next.length;
     const rec2 = Object.assign({}, rec, { chapters: next });
-    try { await saveContent(t.id, rec2); } catch (e) {
-      toast('保存失败：浏览器存储可能已满，先删掉几卷再试');
+    /* v219：与导入同一条三态链路。旧流程用 saveContent()，退回本机存储不吭声；
+       两层都写不下时抛错才算数，可那时元数据可能已经被改了一半。这里先写稳再
+       动内存与名册，写不下就整趟取消，原来的分章一章不动。 */
+    const via = await saveContentTracked(t.id, rec2);
+    if (via === 'none') {
+      toast('本机存不下重切后的正文，已取消 · 原来的分章没动');
       return;
     }
     contentCache[t.id] = rec2;
@@ -1620,10 +1703,11 @@
     }
     if (state.listenPos) delete state.listenPos[t.id];
     pageCache.clear();
-    save();
+    const okSave = save();
     closeRechapter();
     const extra = [dropBm ? '清理 ' + dropBm + ' 条越界卷签' : '', dropAn ? '清理 ' + dropAn + ' 条越界批注' : '',
-      moved ? '进度已移到末章' : ''].filter(Boolean).join('，');
+      moved ? '进度已移到末章' : '', via === 'ls' ? '正文只落在本机存储' : '',
+      okSave ? '' : '名册没能存下'].filter(Boolean).join('，');
     toast('已重切为 ' + n + ' 章' + (extra ? ' · ' + extra : ''));
     rerender();
   }
@@ -1682,17 +1766,34 @@ MJ.sources.register({
         seal: title.charAt(0), desc: '由 ' + r.count + ' 张本地图片组成，内容只存在这台设备上。',
         chapters: chapters.map((c) => c.title), addedAt: now
       };
-      await saveContent(id, { id, kind: 'comic', chapters, images: r.images });
-      contentCache[id] = { id, kind: 'comic', chapters, images: r.images };
+      /* v219：漫画图也是正文，走与 TXT / .mjz 同一条三态链路。图片比文字大得多，
+         退回本机存储（只有几 MB）尤其容易写不下；旧流程静默降级，两层都写不下时
+         只在 catch 里说「图片导入失败」，还说不清是哪儿没存下。 */
+      const rec = { id, kind: 'comic', chapters, images: r.images };
+      const via = await saveContentTracked(id, rec);
+      const report = { ok: [], failed: [], weak: [], dropped: [], duplicate: 0, saveOK: true };
+      if (via === 'none') {
+        report.failed.push({ name: title, why: '本机存不下这 ' + r.count + ' 张图片，这一卷没有导入' });
+        showVolumeReport(report);
+        return;
+      }
+      contentCache[id] = rec;
       state.localBooks = state.localBooks || [];
       state.localBooks.unshift(meta);
       if (!state.shelf.includes(id)) state.shelf.unshift(id);
       state.progress[id] = { ch: 1, pct: 0, updated: now };
       /* 第一张当封面，压缩过的 dataURL 已经是小图 */
       state.covers[id] = { image: r.images[0] }; markCoversDirty();
-      save(); renderNav(ui.nav);
-      toast('已导入《' + title + '》· ' + r.count + ' 张图片');
+      report.saveOK = save();
+      report.ok.push({ name: title, chs: r.count, unit: '图' });
+      if (via === 'ls') report.weak.push({ name: title, chs: r.count, unit: '图' });
+      renderNav(ui.nav);
+      toast('已导入《' + title + '》· ' + r.count + ' 张图片'
+        + (via === 'ls' ? ' · 正文只落在本机存储' : '')
+        + (report.saveOK ? '' : ' · 名册没能存下'));
       go('book/' + id);
+      /* 与 .mjz / TXT 同一张回执：只有降级、写不下、名册没存下才摆一道 */
+      if (importNeedsReport(report)) showVolumeReport(report);
     } catch (e) {
       toast('图片导入失败：' + (e && e.message ? e.message : '未知错误'));
     } finally { importing = false; }
@@ -1822,7 +1923,8 @@ MJ.sources.register({
   /* 一次选好几份墨卷包时，回执要累计而不是后一张盖掉前一张 */
   function showVolumeReport(r) {
     const cur = ui.importReport;
-    if (!cur) { showImportReport(r); return; }
+    /* 缓存回执与导入回执不是一张账，别把卷名 concat 到缓存清单上 */
+    if (!cur || (cur.kind || 'import') !== (r.kind || 'import')) { showImportReport(r); return; }
     ['ok', 'failed', 'weak', 'dropped'].forEach((k) => { cur[k] = cur[k].concat(r[k]); });
     cur.duplicate += r.duplicate;
     cur.saveOK = cur.saveOK && r.saveOK;
