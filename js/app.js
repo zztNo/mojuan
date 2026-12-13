@@ -780,12 +780,12 @@
     }
     if (r.weak.length) {
       html += '<div class="bk-group"><h4>正文只落在本机存储的</h4><div class="dk-names is-jade">'
-        + r.weak.map((x) => `<span>《${esc(x.name)}》 · ${x.chs} 章</span>`).join('')
+        + r.weak.map((x) => `<span>《${esc(x.name)}》 · ${x.chs} ${esc(x.unit || '章')}</span>`).join('')
         + '</div></div>';
     }
     if (r.ok.length) {
       html += '<div class="bk-group"><h4>这一趟导入成的</h4><div class="bk-grid">'
-        + r.ok.map((x) => `<div class="bk-row"><span>《${esc(x.name)}》</span><b>${x.chs} 章</b></div>`).join('')
+        + r.ok.map((x) => `<div class="bk-row"><span>《${esc(x.name)}》</span><b>${x.chs} ${esc(x.unit || '章')}</b></div>`).join('')
         + '</div></div>';
     }
     return html || '<div class="bk-empty">这一趟没有一卷进到藏卷里。</div>';
@@ -1737,10 +1737,17 @@ MJ.sources.register({
     catch (e) { toast('打包失败：这一卷内容过大'); return; }
     /* 图片卷动辄几十兆：先量再写，别让浏览器在 stringify 之后就卡死 */
     if (json.length > VOLUME_MAX) { toast('这一卷超过 80MB，请改用完整备份'); return; }
+    /* 漫画卷的图片只在正文库里：图片读不出来还照常发包，导回来就是 N 章
+       「（漫画页）」占位文字，一本图都没有却看着像正常卷。当场拦下说清。 */
+    if (comic && !payload.images.length) {
+      toast('这一卷是漫画卷，但本机没读到图片，导出的包会只剩占位章，已取消');
+      return;
+    }
     const ok = downloadText(volumeFileName(b.title), [json]);
     const noteN = payload.notes.annotations.length + payload.notes.bookmarks.length;
     toast(ok
-      ? '已导出《' + b.title + '》' + (noteN ? ' · 含 ' + noteN + ' 条笔记与卷签' : '')
+      ? '已导出《' + b.title + '》 · ' + (comic ? payload.images.length + ' 图' : payload.chapters.length + ' 章')
+        + (noteN ? ' · 含 ' + noteN + ' 条笔记与卷签' : '')
       : '导出失败，请检查下载权限');
   }
 
@@ -1812,7 +1819,16 @@ MJ.sources.register({
     return { book, chapters, images, notes: (data.notes && typeof data.notes === 'object') ? data.notes : {} };
   }
 
-  async function importVolumePack(data) {
+  /* 一次选好几份墨卷包时，回执要累计而不是后一张盖掉前一张 */
+  function showVolumeReport(r) {
+    const cur = ui.importReport;
+    if (!cur) { showImportReport(r); return; }
+    ['ok', 'failed', 'weak', 'dropped'].forEach((k) => { cur[k] = cur[k].concat(r[k]); });
+    cur.duplicate += r.duplicate;
+    cur.saveOK = cur.saveOK && r.saveOK;
+    paintImportReport();
+  }
+  async function importVolumePack(data, name) {
     const pack = parseVolumePack(data);
     if (!pack) return false;
     const { book, chapters, images, notes } = pack;
@@ -1828,12 +1844,23 @@ MJ.sources.register({
     const dup = (state.localBooks || []).find((old) => old.local
       && (old.fingerprint || localFingerprint(old.title, old.author, old.words, old.chapters || [])) === dupKey);
     if (dup) { toast('《' + title + '》已在藏卷里，这次跳过了'); return true; }
+    /* 与 TXT / EPUB 导入同一条正文写入链路：等事务 oncomplete，退回本机存储
+       与两层都写不下都能接到信号。旧流程用 saveContent()，idb() 静默退回
+       localStorage，退回又写不下时照样把这一卷塞进藏卷 —— 点开是空的。 */
+    const report = { ok: [], failed: [], weak: [], dropped: [], duplicate: 0, saveOK: true };
+    const unit = images.length ? '图' : '章';
+    const count = images.length || chapters.length;
     const now = Date.now();
     const id = 'local-' + now.toString(36) + '-' + Math.random().toString(36).slice(2, 7);
     const pal = LOCAL_COLORS[(state.localBooks || []).length % LOCAL_COLORS.length];
     const rec = { id, chapters };
     if (images.length) { rec.kind = 'comic'; rec.images = images; }
-    await saveContent(id, rec);
+    const via = await saveContentTracked(id, rec);
+    if (via === 'none') {
+      report.failed.push({ name: name || '未命名墨卷包', why: '本机存不下这卷正文，这一卷没有导入' });
+      showVolumeReport(report);
+      return true;
+    }
     contentCache[id] = rec; cacheTouch(id);
     const meta = {
       fingerprint: dupKey, id, local: true, title, author,
@@ -1870,11 +1897,17 @@ MJ.sources.register({
       }));
     }
     if (notes.bookNote) state.bookNotes[id] = String(notes.bookNote).slice(0, 4000);
-    save(); renderNav(ui.nav);
+    report.saveOK = save();
+    report.ok.push({ name: title, chs: count, unit });
+    if (via === 'ls') report.weak.push({ name: title, chs: count, unit });
+    renderNav(ui.nav);
     const noteN = (anns.length + bms.length);
-    toast('已导入《' + title + '》' + (images.length ? ' · ' + images.length + ' 图' : ' · ' + chapters.length + ' 章')
+    toast('已导入《' + title + '》' + ' · ' + count + ' ' + unit
       + (noteN ? ' · 附 ' + noteN + ' 条笔记' : ''));
     go('book/' + id);
+    /* 与 TXT / EPUB 同一张回执：只有「正文没存稳 / 名册没存下」才拦一道，
+       正常导入仍是一句 toast。清单与这一趟真正写进去的那一份同源。 */
+    if (importNeedsReport(report)) showVolumeReport(report);
     return true;
   }
 
@@ -1888,7 +1921,7 @@ MJ.sources.register({
       try {
         let data = null;
         try { data = JSON.parse(await f.text()); } catch (e) { data = null; }
-        if (data && data.app === VOLUME_APP) { await importVolumePack(data); continue; }
+        if (data && data.app === VOLUME_APP) { await importVolumePack(data, f.name); continue; }
         toast('《' + f.name + '》不是墨卷包');
       } catch (err) {
         toast('《' + f.name + '》读取失败：' + (err && err.message ? err.message : '格式不对'));
