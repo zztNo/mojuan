@@ -550,9 +550,125 @@
       String((chapterTitles || [])[0] || '')].join('\u0001');
   }
 
+  /* ---------- 导入前卷单：先扫一眼，只有可疑才拦 ----------
+     v216 的回执是「写完之后交代」，可有三类事等写完才发现就晚了：编码猜错
+     整卷乱码、没认出章名把整本塞成一章、与藏卷里已有的卷撞了名。这里在
+     落笔前把解析结果摆成一张卷单，逐卷可勾；解析只做一次，结果缓存给
+     importFiles 复用。正常导入一个数不动、一次也不拦。 */
+  const IMPORT_ENC_NAME = {
+    'utf-8': 'UTF-8', 'utf-16le': 'UTF-16 LE', 'utf-16be': 'UTF-16 BE',
+    'gb18030': 'GB18030 / GBK', 'big5': 'Big5'
+  };
+  function importProbeFlags(it) {
+    const flags = [];
+    if (it.enc && it.enc !== 'utf-8') {
+      flags.push('按 ' + (IMPORT_ENC_NAME[it.enc] || it.enc) + ' 解出来的，先扫一眼有没有乱码');
+    }
+    /* parseTxt 认不出章名时会按 2600 字均分成「第一节 / 第 N 节」。
+       这种卷导进来章目看着像真的，其实不是原书的章，最该在落笔前说清。 */
+    const autoCut = it.chapters.length > 1
+      && it.chapters.every((c) => /^第[0-9０-９一二三四五六七八九十]+节$/.test(c.title));
+    if (autoCut) {
+      flags.push('没认出章名，替你按 ' + it.chapters.length + ' 节均分了；导进来后可用「重分章」改回来');
+    } else if (it.chapters.length === 1 && it.chars >= 20000) {
+      flags.push('没认出章名，整卷会并成一章');
+    }
+    if (it.chapters.length > 200) flags.push('分出 ' + it.chapters.length + ' 章，章名可能切碎了');
+    const titles = it.chapters.map((c) => c.title);
+    const key = localFingerprint(it.title, it.author, it.words, titles);
+    const fpOf = (b) => b.fingerprint || localFingerprint(b.title, b.author, b.words, b.chapters || []);
+    /* 同一个文件重拖进来是「跳过重复」，不算撞名；同名却是另一本才提醒 */
+    const same = (state.localBooks || []).find((b) => b && b.local && b.title === it.title
+      && fpOf(b) !== key
+      && !(Array.isArray(b.altFingerprints) && b.altFingerprints.indexOf(key) >= 0));
+    if (same) flags.push('藏卷里已有一卷同名《' + it.title + '》，这次会另立一卷');
+    return flags;
+  }
+  async function probeImportFiles(files) {
+    const items = [];
+    const cleanMeta = (v) => String(v || '').replace(/[<>&]/g,
+      (c) => ({ '<': '〈', '>': '〉', '&': '＆' }[c]));
+    for (const f of files) {
+      try {
+        const r = await IMP.parseFile(f);
+        const chapters = r.chapters.filter((c) => c.paras && c.paras.length);
+        /* 解析失败 / 空卷交给 v216 的回执逐一点名，卷单不插手 */
+        if (!chapters.length) continue;
+        const chars = chapters.reduce((a, c) => a + c.paras.join('').length, 0);
+        const it = {
+          i: items.length, file: f, r, chapters, chars,
+          title: cleanMeta(r.title || f.name.replace(/\.[^.]+$/, '')),
+          author: cleanMeta(r.author || '本地导入'),
+          words: chars >= 10000 ? (chars / 10000).toFixed(1) + '万' : chars + '字',
+          wordsText: chars >= 10000 ? (chars / 10000).toFixed(1) + '万字' : chars + '字',
+          enc: r.encoding || '', flags: []
+        };
+        it.flags = importProbeFlags(it);
+        items.push(it);
+      } catch (e) { /* 坏文件留给导入回执：那里有文件名与真实原因 */ }
+    }
+    return items;
+  }
+  function paintImportPreview() {
+    const p = ui.importPreview, root = $('#importPreview');
+    if (!p || !root) return;
+    const onN = p.items.filter((x) => p.picked.has(x.i)).length;
+    const warnN = p.items.filter((x) => x.flags.length && p.picked.has(x.i)).length;
+    root.innerHTML = `<div class="sh-backdrop" data-action="import-preview-cancel"></div>
+      <div class="sh-card bk-card is-preview" role="dialog" aria-modal="true" aria-label="导入前卷单">
+        <div class="sh-head bk-head">
+          <div class="bk-title"><b>导入前 · 先看一眼</b><em>还没写进去</em></div>
+          <button class="icon-btn" data-action="import-preview-cancel" aria-label="关闭">${icon('close', 'ic-sm')}</button>
+        </div>
+        <div class="sh-body bk-body">
+          <div class="bk-meta">选了 <b>${p.all.length}</b> 个文件 · 能读出 <b>${p.items.length}</b> 卷 · 其中 <b>${warnN}</b> 卷有点可疑 · 藏卷现共 <b>${(state.shelf || []).length}</b> 卷</div>
+          <div class="bk-note">
+            <div><b>还没写进本机</b>：点「导入选中的」才落笔；「先不导入」/ Esc / 遮罩三条路一个字不动。</div>
+            <div><b>可疑只是提醒，不是判错</b>：卷名、章数与编码就是这一眼读出来的样子，看清楚照样能导；不想导哪一卷，取消它前面的勾。</div>
+            <div class="bk-swipe">清单看不全时，可上下滑动。</div>
+          </div>
+          <div class="ip-list">${p.items.map((x) => `<div class="ip-row${x.flags.length ? ' is-warn' : ''}${p.picked.has(x.i) ? '' : ' is-off'}">
+            <button class="ip-check${p.picked.has(x.i) ? ' on' : ''}" data-action="import-preview-toggle" data-idx="${x.i}"
+              aria-pressed="${p.picked.has(x.i)}" aria-label="${p.picked.has(x.i) ? '不导入' : '导入'}《${esc(x.title)}》">${p.picked.has(x.i) ? '✓' : ''}</button>
+            <div class="ip-main"><b>《${esc(x.title)}》</b><span>${esc(x.author)} · ${esc(IMPORT_ENC_NAME[x.enc] || x.enc || '编码未记下')} · ${x.chapters.length} 章 · ${esc(x.wordsText)}</span>
+              <small>${esc(x.file.name)}</small></div>
+            ${x.flags.length ? `<div class="ip-flags">${x.flags.map((s) => `<i>${esc(s)}</i>`).join('')}</div>` : ''}
+          </div>`).join('')}</div>
+        </div>
+        <div class="bk-acts"><button class="btn btn-ghost" data-action="import-preview-cancel">先不导入</button>
+          <button class="btn btn-primary" data-action="import-preview-go"${onN ? '' : ' disabled'}>导入选中的 ${onN} 卷</button></div>
+      </div>`;
+  }
+  function showImportPreview(p) {
+    let root = $('#importPreview');
+    if (!root) { root = document.createElement('div'); root.id = 'importPreview'; document.body.appendChild(root); }
+    mjExitCancel(root);
+    ui.importPreview = p;
+    paintImportPreview();
+    syncModalInert();
+    const go = root.querySelector('.bk-acts [data-action="import-preview-go"]');
+    if (go && !go.disabled) go.focus({ preventScroll: true });
+  }
+  function answerImportPreview(go) {
+    const p = ui.importPreview;
+    if (!p) return;
+    ui.importPreview = null;
+    const root = $('#importPreview');
+    /* 立刻收掉而不是等淡出：底下主干还压着 inert，导入动作要能马上接着走 */
+    if (root) root.remove();
+    syncModalInert();
+    if (!go) { ui.importProbe = null; return; }
+    const keep = new Set(p.items.filter((x) => p.picked.has(x.i)).map((x) => x.file));
+    /* 没能通过 filter 的文件照样带下去，v216 的回执要给它们逐一点名 */
+    const next = p.all.filter((f) => keep.has(f) || p.good.indexOf(f) < 0);
+    if (next.length) importFiles(next);
+    else ui.importProbe = null;
+  }
+
   /* 导入本地 TXT / EPUB / HTML */
   async function importFiles(fileList) {
     if (importing) { toast('正在导入，请稍候'); return; }
+    const probe = ui.importProbe; ui.importProbe = null;
     const all = Array.from(fileList || []);
     const files = all.filter((f) => f && f.size > 0 && f.size <= 30 * 1024 * 1024);
     /* 0 字节 / 超 30MB 原先被 filter 静默丢掉：选了三个文件只进来两个，
@@ -570,7 +686,8 @@
       try {
         /* 一次拖进好几卷时，只说「正在解析《x》」看不出还剩几卷，加个序号 */
         toast('正在解析《' + short + '》…' + (files.length > 1 ? '（' + (fi + 1) + ' / ' + files.length + '）' : ''));
-        const r = await IMP.parseFile(f);
+        /* 导入前卷单已把这几个文件解析过一遍，直接复用，不重读、不重解码 */
+        const r = (probe && probe.get(f)) || await IMP.parseFile(f);
         const chapters = r.chapters.filter((c) => c.paras && c.paras.length);
         if (!chapters.length) throw new Error('文件里没有可读内容');
         const chars = chapters.reduce((a, c) => a + c.paras.join('').length, 0);
@@ -1777,7 +1894,18 @@ MJ.sources.register({
         toast('《' + f.name + '》读取失败：' + (err && err.message ? err.message : '格式不对'));
       }
     }
-    if (others.length) importFiles(others);
+    if (!others.length) return;
+    /* 落笔前先探一遍：解析结果缓存进 ui.importProbe，importFiles 直接复用，
+       只有「编码可疑 / 没认出章名 / 撞名」才把卷单摆出来让人勾一遍。 */
+    const all = Array.from(others);
+    const good = all.filter((f) => f && f.size > 0 && f.size <= 30 * 1024 * 1024);
+    const items = await probeImportFiles(good);
+    ui.importProbe = new Map(items.map((x) => [x.file, x.r]));
+    if (items.some((x) => x.flags.length)) {
+      showImportPreview({ items, all, good, picked: new Set(items.map((x) => x.i)) });
+      return;
+    }
+    importFiles(all);
   }
 
   /* A2 配套：把当前所有自定义书源导出成 JSON，便于备份 / 分享 / 换机迁移。 */
@@ -11642,7 +11770,7 @@ MJ.sources.register({
      键盘 Tab 几下就跑到后面的书卡上了，读屏也会把整页再念一遍。
      这里按「有没有弹窗」统一给主干设 inert，弹窗一关就还回去。
      弹窗是 append / remove 的，用 body 的 childList 观察最省事，不必每处开关都改。 */
-  const MODAL_SELS = ['#shortcutHelp', '#dayDetail', '#inkMonth', '#inkYear', '#backupReview', '#backupExport', '#importReport', '#dangerReview', '#monthCal', '#yearReport', '#yearCompare', '#yearCard', '#finishCard', '#quoteCard', '#quoteSheet', '#annNote', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
+  const MODAL_SELS = ['#shortcutHelp', '#dayDetail', '#inkMonth', '#inkYear', '#backupReview', '#backupExport', '#importPreview', '#importReport', '#dangerReview', '#monthCal', '#yearReport', '#yearCompare', '#yearCard', '#finishCard', '#quoteCard', '#quoteSheet', '#annNote', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
   let modalWasOpen = false;
   function findOpenModal() {
     for (let i = 0; i < MODAL_SELS.length; i++) {
@@ -12587,6 +12715,19 @@ MJ.sources.register({
       case 'backup-receipt-done': finishBackupReceipt(); break;
       case 'backup-export-done': closeBackupExport(); break;
       case 'import-done': closeImportReport(); break;
+      case 'import-preview-go': answerImportPreview(true); break;
+      case 'import-preview-cancel': answerImportPreview(false); break;
+      case 'import-preview-toggle': {
+        const p = ui.importPreview;
+        if (!p) break;
+        const i = Number(el.dataset.idx);
+        if (p.picked.has(i)) p.picked.delete(i); else p.picked.add(i);
+        const at = i;
+        paintImportPreview();
+        const again = $(`#importPreview [data-action="import-preview-toggle"][data-idx="${at}"]`);
+        if (again) again.focus({ preventScroll: true });
+        break;
+      }
       case 'danger-go': answerDanger(true); break;
       case 'danger-cancel': answerDanger(false); break;
       case 'clean-covers': {
@@ -14342,6 +14483,8 @@ MJ.sources.register({
       }
       /* 导出回执只是交代一声：Esc / 遮罩 / 关闭都收起，不碰任何数据 */
       if ($('#backupExport')) { closeBackupExport(); return; }
+      /* 导入前卷单：Esc = 先不导入，零写入，解析缓存也一并丢掉 */
+      if ($('#importPreview')) { answerImportPreview(false); return; }
       /* 导入回执同理：账早已落盘，这里只是交代哪几卷没进来 */
       if ($('#importReport')) { closeImportReport(); return; }
       /* 高危操作对账：Esc 与「先不删」同路，一律零副作用 */

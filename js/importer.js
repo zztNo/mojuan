@@ -55,7 +55,9 @@
     return buf.slice(pre, Math.min(buf.byteLength, pre + 131072));
   }
 
-  function decode(buf) {
+  /* 返回「解出来的字」与「真正用了哪种编码」：导入前的卷单靠 enc 提醒
+     乱码风险，正文解析本身一个数不动（decode() 仍只取 text）。 */
+  function decodeInfo(buf) {
     const u8 = new Uint8Array(buf);
     /* 1) 有 BOM 就按 BOM 来，不用猜 */
     let enc = null;
@@ -81,9 +83,12 @@
       }
       enc = best ? best.enc : 'utf-8';
     }
-    try { return new TextDecoder(enc).decode(buf); }
-    catch (e) { return new TextDecoder('utf-8').decode(buf); }
+    let text, used = enc;
+    try { text = new TextDecoder(enc).decode(buf); }
+    catch (e) { used = 'utf-8'; text = new TextDecoder('utf-8').decode(buf); }
+    return { text, enc: used };
   }
+  const decode = (buf) => decodeInfo(buf).text;
 
   /* 超长段落切成适合阅读的短段 */
   function splitLong(line, max) {
@@ -334,13 +339,14 @@
     const baseName = clean(name.replace(/\.[^.]+$/, '')) || '本地书';
     if (ext === 'epub') {
       const r = await parseEpub(file);
-      return { ext, title: r.title === '未命名' ? baseName : r.title, author: r.author, chapters: r.chapters, cover: r.cover };
+      return { ext, title: r.title === '未命名' ? baseName : r.title, author: r.author, chapters: r.chapters, cover: r.cover, encoding: 'utf-8' };
     }
     /* text/html 原先被 file.type.startsWith('text/') 兜底成纯 TXT，标签经 clean()
        换成全角后成了可见正文，章名也丢。这里单独剥一层，TXT / EPUB 路径不动。 */
     const isHtml = ext === 'html' || ext === 'htm' || file.type === 'text/html';
     if (isHtml || ['txt', 'md', 'text', 'log'].includes(ext) || file.type.startsWith('text/') || !ext) {
-      const raw = decode(await file.arrayBuffer());
+      const di = decodeInfo(await file.arrayBuffer());
+      const raw = di.text;
       const text = isHtml ? htmlToText(raw) : raw;
       const chapters = parseTxt(text);
       let title = baseName, author = '本地导入';
@@ -350,7 +356,7 @@
         title = mm[1].trim(); author = mm[2].trim();
       }
       title = clean(title.replace(/[_\-]+/g, ' ').replace(/\s+/g, ' ')) || baseName;
-      return { ext: isHtml ? (ext || 'html') : ext, title, author, chapters };
+      return { ext: isHtml ? (ext || 'html') : ext, title, author, chapters, encoding: di.enc };
     }
     throw new Error('暂不支持 .' + ext + ' 格式，请导入 TXT、EPUB 或 HTML');
   }

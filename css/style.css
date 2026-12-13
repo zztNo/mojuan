@@ -3270,3 +3270,53 @@ body[data-theme="night"] .lbb-track i { background: color-mix(in srgb, var(--jad
   .quick-add { width: 32px; height: 32px; right: 5px; bottom: 5px; }
   .quick-add .ic { width: 15px; height: 15px; }
 }
+
+/* ---------- 导入前卷单：可疑才拦，逐卷可勾 ----------
+   与导入回执共用 .bk-* 骨架，抬头小签仍走青竹（不是朱砂的「已经出事」）。
+   .ip-row 用两列 grid：勾选框一列、卷情一列，可疑原因整行折到下方。
+   430 下若把原因摆在右侧列，那句「作者 · 编码 · 章数 · 字数」会被挤断，
+   所以折排不分宽度一律生效 —— 360 那套反倒比横排看得清。 */
+#importPreview { position: fixed; inset: 0; z-index: 300; display: flex; align-items: center; justify-content: center; }
+.sh-card.bk-card.is-preview { box-shadow: 0 0 0 1px color-mix(in srgb, var(--jade) 26%, transparent), 0 18px 60px rgba(0, 0, 0, .18); }
+#importPreview .icon-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--jade) 65%, transparent); }
+.ip-list { display: grid; gap: 6px; margin-top: 2px; }
+.ip-row {
+  display: grid; grid-template-columns: 20px minmax(0, 1fr); align-items: start; gap: 4px 9px;
+  min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px;
+  background: var(--paper-3); transition: opacity .14s ease;
+}
+.ip-row.is-warn { border-color: color-mix(in srgb, var(--cinnabar) 30%, transparent); }
+.ip-row.is-off { opacity: .45; }
+.ip-check {
+  grid-column: 1; grid-row: 1; width: 20px; height: 20px; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  border: 1px solid var(--line); border-radius: 5px; background: var(--paper-2);
+  font-size: 12px; line-height: 1; color: var(--paper-2); cursor: pointer;
+}
+.ip-check.on { background: var(--jade); border-color: var(--jade); }
+.ip-check:focus-visible { outline: 2px solid color-mix(in srgb, var(--jade) 65%, transparent); outline-offset: 1px; }
+.ip-main { grid-column: 2; grid-row: 1; min-width: 0; display: grid; gap: 2px; }
+.ip-main b { min-width: 0; font-size: 12.5px; font-weight: 600; color: var(--ink);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ip-main span { min-width: 0; font-size: 11px; line-height: 1.6; color: var(--ink-3); }
+.ip-main small { min-width: 0; font-size: 10.5px; color: var(--ink-3);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ip-flags { grid-column: 2; grid-row: 2; display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.ip-flags i {
+  max-width: 100%; padding: 2px 7px; border-radius: 999px; font-style: normal;
+  font-size: 10.5px; line-height: 1.6; color: var(--cinnabar);
+  background: color-mix(in srgb, var(--cinnabar) 9%, var(--paper-2));
+  border: 1px solid color-mix(in srgb, var(--cinnabar) 24%, transparent);
+}
+body[data-theme="night"] .ip-row { background: color-mix(in srgb, var(--paper-3) 78%, transparent); }
+body[data-theme="night"] .ip-row.is-warn { border-color: color-mix(in srgb, var(--cinnabar) 48%, transparent); }
+body[data-theme="night"] .ip-check { background: color-mix(in srgb, var(--paper-2) 82%, transparent); }
+body[data-theme="night"] .ip-check.on { background: color-mix(in srgb, var(--jade) 78%, #fff); border-color: color-mix(in srgb, var(--jade) 78%, #fff); }
+body[data-theme="night"] .ip-flags i { color: color-mix(in srgb, var(--cinnabar) 85%, #fff);
+  background: color-mix(in srgb, var(--cinnabar) 16%, var(--paper-2));
+  border-color: color-mix(in srgb, var(--cinnabar) 42%, transparent); }
+@media (max-width: 420px) {
+  .ip-row { grid-template-columns: 18px minmax(0, 1fr); gap: 4px 7px; padding: 7px 8px; }
+  .ip-check { width: 18px; height: 18px; }
+  .ip-main span { white-space: normal; overflow-wrap: anywhere; }
+}
