@@ -3323,3 +3323,12 @@ body[data-theme="night"] .ip-flags i { color: color-mix(in srgb, var(--cinnabar)
 /* 书源配置没存下时墨斋书源区的一行朱砂小字；夜墨下提亮一档才读得清 */
 .src-warn { margin-top: 8px; font-size: 11.5px; line-height: 1.8; color: var(--cinnabar); }
 body[data-theme="night"] .src-warn { color: color-mix(in srgb, var(--cinnabar) 82%, #fff); }
+/* v221：本机配置读坏时，墨斋常驻一行重开回执的入口；关掉回执也能回来下载原始内容 */
+.boot-warn-row .st { color: var(--cinnabar); }
+.boot-warn-row .st small { color: inherit; opacity: .82; }
+body[data-theme="night"] .boot-warn-row .st { color: color-mix(in srgb, var(--cinnabar) 82%, #fff); }
+/* 夜墨下这张回执的正文与次要按钮压得太暗，单独提亮一档，不动别的弹层 */
+body[data-theme="night"] .sh-card.is-boot .bk-warn { color: color-mix(in srgb, var(--ink-2) 45%, #fff); }
+body[data-theme="night"] .sh-card.is-boot .bk-acts .btn-ghost {
+  color: color-mix(in srgb, var(--ink-2) 42%, #fff);
+  border-color: color-mix(in srgb, var(--line) 55%, #fff); }

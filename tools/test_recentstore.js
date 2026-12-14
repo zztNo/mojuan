@@ -20,8 +20,11 @@ function seed(arg) {
   if (localStorage.getItem('mojuan.state.v1')) return;
   const o = arg || {};
   const now = Date.now(), D = 86400000;
+  /* 「今天这卷」用当天零点后一刻，不用 now - 1h：午夜后跑测试时，一小时前
+     已经落在昨天，产品按日历日报「昨天读完」是对的，是旧断言跨不过零点。 */
+  const todayAt = new Date(); todayAt.setHours(0, 0, 1, 0);
   const fin = {
-    q1: { at: now - 3600000, ch: 12 },
+    q1: { at: todayAt.getTime(), ch: 12 },
     q2: { at: now - D, ch: 9 },
     q3: { at: now - 6 * D, ch: 7 },
     q4: { at: now - 40 * D, ch: 5 },
@@ -118,7 +121,7 @@ const snap = (p) => p.evaluate(() => {
     a.cards.every((c) => c.cover && c.mark === '竟'), JSON.stringify(a.cards.map((c) => c.mark)));
 
   console.log('\n[二] 相对时间：说「有多近」，不说「哪一天」');
-  ok('B1 一小时前读完的写「今天读完」', a.cards[0].ago === '今天读完', a.cards[0].ago);
+  ok('B1 当天读完的写「今天读完」', a.cards[0].ago === '今天读完', a.cards[0].ago);
   ok('B2 前一天写「昨天读完」', a.cards[1].ago === '昨天读完', a.cards[1].ago);
   ok('B3 六天前写「6 天前读完」', a.cards[2].ago === '6 天前读完', a.cards[2].ago);
   ok('B4 四十天前收成「1 个月前读完」', a.cards[3].ago === '1 个月前读完', a.cards[3].ago);

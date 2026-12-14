@@ -458,6 +458,72 @@
      复用 #importReport 的容器、关闭键与 Esc / inert 登记，不新造浮层。清单里的
      章数、落盘去向、名册结果全从这一趟 cacheWholeBook 的真实结果现算；会话态
      里的一张单子，不进 state、不改备份格式。 */
+  /* v221：读坏本机配置的启动回执。复用 #importReport 容器，关闭键、Esc、
+     inert 与 CSS 全不动，跟 v219 的缓存回执同一套路；只在真出事时摆一次。 */
+  function paintBootReport(root, r) {
+    const keptN = r.items.filter((x) => x.kept).length;
+    const warn = [
+      '<div><b>这次打开用的是空名册</b>：本机有 ' + r.items.length
+        + ' 处配置读不出来，墨卷没去猜内容。书架、进度与设置这会儿看着是空的；'
+        + '启动这一次没有写回原处，原来的内容还在这台机器上，一处没删；先别急着改动设置。</div>',
+      '<div><b>先留一份底再动手</b>：'
+        + (keptN === r.items.length
+          ? '已在本机另存了副本（原键加 .broken），导出的完整备份也会带上；之后你一改设置，存档就会写回原处，副本还在。'
+          : '有的副本没能另存（本机空间不足或内容太大）。墨卷暂时不写回这几个键，'
+            + '请先点「下载原始内容」收好，确认存好之后才允许存档。')
+        + '</div>'
+    ];
+    root.innerHTML = `<div class="sh-backdrop" data-action="import-done"></div>
+      <div class="sh-card bk-card is-import is-boot" role="dialog" aria-modal="true" aria-label="本机数据读取回执">
+        <div class="sh-head bk-head">
+          <div class="bk-title"><b>本机数据读不出来</b><em class="is-danger">先看一眼</em></div>
+          <button class="icon-btn" data-action="import-done" aria-label="关闭">${icon('close', 'ic-sm')}</button>
+        </div>
+        <div class="sh-body bk-body">
+          <div class="bk-meta">读不出来 <b>${r.items.length}</b> 处 · 本机副本 <b>${keptN}</b> 处 · 启动时 <b>没写回</b></div>
+          <div class="bk-warn">${warn.join('')}</div>
+          <div class="bk-note">
+            <div><b>不替你猜</b>：坏掉的 JSON 可能是写一半被截断，也可能是别的脚本改过；墨卷不自动修、不自动删，留着原样给你或备份文件去认。</div>
+            <div><b>想找回来</b>：去「墨斋 · 卷档管理」用之前的完整备份恢复；恢复会另走对账清单，不会悄悄盖掉现在这份。</div>
+            <div>读不出来的键：${r.items.map((x) => esc(x.key)).join('、')}</div>
+            <div class="bk-swipe">清单看不全时，可上下滑动。</div>
+          </div>
+          <div class="bk-group"><h4>读不出来的几处</h4><div class="bk-grid">
+            ${r.items.map((x) => `<div class="bk-row" data-key="${esc(x.key)}"><span>${esc(x.label)}</span><b>${x.len} 字 · ${x.kept ? '有副本' : '没副本'}</b></div>`).join('')}
+          </div></div>
+        </div>
+        <div class="bk-acts">
+          <button class="btn btn-ghost" data-action="boot-download">下载原始内容</button>
+          <button class="btn btn-primary" data-action="import-done">知道了</button>
+        </div>
+      </div>`;
+  }
+  function showBootReport() {
+    if (!bootBroken.length) return;
+    let root = $('#importReport');
+    if (!root) { root = document.createElement('div'); root.id = 'importReport'; document.body.appendChild(root); }
+    mjExitCancel(root);
+    ui.importReport = {
+      kind: 'boot',
+      items: bootBroken.map((x) => ({ key: x.key, label: x.label, len: x.len, kept: x.kept }))
+    };
+    paintImportReport();
+    syncModalInert();
+    const done = root.querySelector('.bk-acts [data-action="import-done"]');
+    if (done) done.focus({ preventScroll: true });
+  }
+  function downloadBootRaw() {
+    const d = new Date(), p2 = (n) => String(n).padStart(2, '0');
+    const name = '墨卷-读坏的本机数据-' + d.getFullYear() + p2(d.getMonth() + 1) + p2(d.getDate())
+      + '-' + p2(d.getHours()) + p2(d.getMinutes()) + '.json';
+    const payload = JSON.stringify({
+      app: 'mojuan', kind: 'broken-config', at: d.toISOString(),
+      files: bootBroken.map((x) => ({ key: x.key, label: x.label, chars: x.len, text: x.raw }))
+    }, null, 2);
+    if (!downloadText(name, [payload])) { toast('下载没能开始：浏览器拦住了文件保存'); return; }
+    bootRawSaved = true;
+    toast('原始内容已交给下载，确认文件存好后，墨卷就不再拦着存档了');
+  }
   function paintCacheReport(root, r) {
     /* 清单是双列窄格：标签与值都收短，430 / 360 下不把「最后落盘去向」挤成省略号；
        「只有几 MB」这类解释放在上面的警示框里说，不占清单的格子。 */
@@ -870,8 +936,9 @@
   function paintImportReport() {
     const r = ui.importReport, root = $('#importReport');
     if (!r || !root) return;
-    /* 缓存回执共用这个容器：抬头与清单换一套说法，关闭键、Esc、inert 全不动 */
+    /* 缓存回执 / 启动读坏回执共用这个容器：抬头与清单换一套说法，关闭键、Esc、inert 全不动 */
     if (r.kind === 'cache') { paintCacheReport(root, r); return; }
+    if (r.kind === 'boot') { paintBootReport(root, r); return; }
     const total = r.ok.length + r.failed.length + r.dropped.length + r.duplicate;
     const badN = r.failed.length + r.dropped.length;
     const warn = [];
@@ -951,6 +1018,49 @@
     { key: 'shelf', label: '藏卷', icon: 'shelf' },
     { key: 'me', label: '墨斋', icon: 'user' }
   ];
+  /* v221：本机配置读坏时先留底。旧写法 catch 里一句「忽略」就按空库启动，
+     界面看着像数据全没了，用户随手一翻页，save() 又把 {} 写回原键 —— 原始
+     内容（哪怕只是被截断的半份）连人工抢救的机会都没了。这里只登记会话态、
+     不改原键、不进 state、不动备份格式；能不能另存副本也如实说。 */
+  const bootBroken = [];
+  const BROKEN_COPY_LIMIT = 1000000;
+  let bootRawSaved = false;
+  /* 启动期：只要这个键读坏过，就一次都不许写回原处（哪怕副本已经留成）。
+     运行期：只有「副本没留成、用户也还没下载收好」才锁写入，避免把唯一一份
+     原始内容覆盖掉；正常用户一个数都不会碰到。 */
+  function bootKeyBroken(key) { return bootBroken.some((x) => x.key === key); }
+  function bootKeyLocked(key) {
+    return !bootRawSaved && bootBroken.some((x) => x.key === key && !x.kept);
+  }
+  function bootLockWarn() {
+    /* 走 warnSave 的冷却：翻页高频触发时别把同一句提示刷满屏 */
+    warnSave('读坏的本机数据还没留底：先在回执里点「下载原始内容」，收好之后才能写回原处');
+  }
+  function readLSConfig(key, fallback, label, wantArray) {
+    let raw;
+    try { raw = localStorage.getItem(key); }
+    catch (e) { return fallback; } /* 存储整体不可用：走旧路径，不谎报成「内容坏了」 */
+    if (raw == null || raw === '') return fallback;
+    let val;
+    try {
+      val = JSON.parse(raw);
+      const shapeOK = wantArray ? Array.isArray(val)
+        : !!val && typeof val === 'object' && !Array.isArray(val);
+      if (!shapeOK) throw new Error('shape');
+    } catch (e) {
+      if (!bootBroken.some((x) => x.key === key)) {
+        let kept = false;
+        /* 副本只写新键、不删原键；内容太大就别拿它去顶爆本来就紧的配额 */
+        if (raw.length <= BROKEN_COPY_LIMIT) {
+          try { localStorage.setItem(key + '.broken', raw); kept = true; }
+          catch (_) { /* 副本也写不下：回执里据实说，请用户先下载 */ }
+        }
+        bootBroken.push({ key, label, raw, len: raw.length, kept });
+      }
+      return fallback;
+    }
+    return val;
+  }
   /* ---------- 状态 ---------- */
   const KEY = 'mojuan.state.v1';
   /* 封面图是几十 KB 一张的 base64，单独存一个键；理由见 save() */
@@ -1057,9 +1167,13 @@
      * （此处 save() 还没初始化完，直接写 localStorage；封面走自己的键） */
     try {
       const light = Object.assign({}, state); delete light.covers;
-      localStorage.setItem(KEY, JSON.stringify(light));
+      /* v221：读坏过的键启动时不写回。以前这一下会把截断的原始内容直接盖成空名册，
+         用户连「读不出来」和「数据没了」都分不清，更没法拿备份或原文去救。 */
+      if (!bootKeyBroken(KEY)) localStorage.setItem(KEY, JSON.stringify(light));
       const cs = state.covers || {};
-      if (Object.keys(cs).length) localStorage.setItem(COVERS_KEY, JSON.stringify(cs));
+      if (Object.keys(cs).length && !bootKeyBroken(COVERS_KEY)) {
+        localStorage.setItem(COVERS_KEY, JSON.stringify(cs));
+      }
     } catch (e) { /* 配额满就下次再说，迁移本身幂等 */ }
   })();
   function normalizeState(raw) {
@@ -1265,9 +1379,8 @@
     } catch (e) { return structuredClone(DEFAULTS); }
   }
   function load() {
-    let raw = {}, covers = {};
-    try { raw = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { raw = {}; }
-    try { covers = JSON.parse(localStorage.getItem(COVERS_KEY) || '{}') || {}; } catch (e) { covers = {}; }
+    let raw = readLSConfig(KEY, {}, '本机名册');
+    let covers = readLSConfig(COVERS_KEY, {}, '封面');
     /* 存量用户的封面还压在主键里：先搬出来，再把主键瘦身写回。
        顺序不能反 —— 先写封面键的话，新旧两份大字符串会同时占着存储，
        本来刚好够用的配额会被这一下顶爆，迁移反而失败。 */
@@ -1275,8 +1388,9 @@
       covers = Object.assign({}, raw.covers, covers);
       delete raw.covers;
       try {
-        localStorage.setItem(KEY, JSON.stringify(raw));
-        localStorage.setItem(COVERS_KEY, JSON.stringify(covers));
+        /* 读坏过的键不写回：原样留在磁盘上，等用户下载或拿备份来认 */
+        if (!bootKeyBroken(KEY)) localStorage.setItem(KEY, JSON.stringify(raw));
+        if (!bootKeyBroken(COVERS_KEY)) localStorage.setItem(COVERS_KEY, JSON.stringify(covers));
       } catch (e) { /* 写不进去就留到下次，内存里封面是全的，这次照样能用 */ }
     }
     try {
@@ -1328,18 +1442,24 @@
     const light = Object.assign({}, state);
     delete light.covers;
     let mainOK = true, coverOK = true;
-    try { localStorage.setItem(KEY, JSON.stringify(light)); }
-    catch (e) {
-      mainOK = false; ui.storageFull = true;
-      warnSave('本地存储已满，这次改动没能保存；可到「墨斋 · 卷档管理」导出备份并清理封面图');
+    if (bootKeyLocked(KEY)) { mainOK = false; bootLockWarn(); }
+    else {
+      try { localStorage.setItem(KEY, JSON.stringify(light)); }
+      catch (e) {
+        mainOK = false; ui.storageFull = true;
+        warnSave('本地存储已满，这次改动没能保存；可到「墨斋 · 卷档管理」导出备份并清理封面图');
+      }
     }
     if (coversDirty && Date.now() >= coverRetryAt) {
-      try {
-        localStorage.setItem(COVERS_KEY, JSON.stringify(state.covers || {}));
-        coversDirty = false;
-      } catch (e) {
-        coverOK = false; coverRetryAt = Date.now() + 30000;
-        warnSave('封面图没能存下（本机空间不足），进度、笔记与设置不受影响');
+      if (bootKeyLocked(COVERS_KEY)) { coverOK = false; bootLockWarn(); }
+      else {
+        try {
+          localStorage.setItem(COVERS_KEY, JSON.stringify(state.covers || {}));
+          coversDirty = false;
+        } catch (e) {
+          coverOK = false; coverRetryAt = Date.now() + 30000;
+          warnSave('封面图没能存下（本机空间不足），进度、笔记与设置不受影响');
+        }
       }
       /* 失败必须留着标记：靠 coverRetryAt 节流，冷却过后的下一次存档自动补写。
          早先无条件清掉，结果内存里是新封面、磁盘上永远旧值，重启就丢。 */
@@ -2145,18 +2265,22 @@ MJ.sources.register({
   }
 
   function customSources() {
-    try { return JSON.parse(localStorage.getItem(CUSTOM_SRC_KEY) || '[]'); } catch (e) { return []; }
+    return readLSConfig(CUSTOM_SRC_KEY, [], '书源代码', true);
   }
   /* v220：书源配置落盘也要说真话。旧实现 catch 里一句「忽略」，四个调用方
      一律当成保存成功：配额满时表单关掉、toast 说「书源已接入」，注册表里却
      留着一个只在当前页面活着的幽灵源，重启就退回旧版。返回是否真写进磁盘，
      由调用方决定要不要回滚与报错；正常路径一个数不动。 */
   function saveCustomSources(list) {
+    if (bootKeyLocked(CUSTOM_SRC_KEY)) return false;
     try { localStorage.setItem(CUSTOM_SRC_KEY, JSON.stringify(list)); return true; }
     catch (e) { return false; }
   }
   const SRC_SAVE_WARN = '本机空间不足，这次没能存进本机（重启会丢）';
-  function warnSourceSave(what) { toast(what + '：' + SRC_SAVE_WARN); }
+  function warnSourceSave(what) {
+    if (bootKeyLocked(CUSTOM_SRC_KEY)) { bootLockWarn(); return; }
+    toast(what + '：' + SRC_SAVE_WARN);
+  }
 
   async function importSourceJson(file) {
     let cfgs;
@@ -2207,7 +2331,9 @@ MJ.sources.register({
       toast('书源导入完成：' + nBook + ' 个书源' + (nSub ? ' · ' + nSub + ' 个订阅' : '') + tail);
     } else {
       const why = [];
-      if (!savedSrc) why.push('书源配置没存下' + (nBook ? '（' + nBook + ' 个源只在当前页面有效）' : ''));
+      if (!savedSrc) why.push(bootKeyLocked(CUSTOM_SRC_KEY)
+        ? '书源代码读坏了还没留底（先下载原始内容）'
+        : '书源配置没存下' + (nBook ? '（' + nBook + ' 个源只在当前页面有效）' : ''));
       if (!savedState) why.push('本机名册没能存下' + (nSub ? '（' + nSub + ' 个订阅只在当前页面有效）' : ''));
       toast('本机空间不足：' + why.join('；') + tail);
     }
@@ -2215,9 +2341,10 @@ MJ.sources.register({
   /* 记住被关掉的书源，下次打开还是关着的 */
   const OFF_SRC_KEY = 'mojuan.sources.off';
   function disabledSources() {
-    try { return JSON.parse(localStorage.getItem(OFF_SRC_KEY) || '[]'); } catch (e) { return []; }
+    return readLSConfig(OFF_SRC_KEY, [], '停用名单', true);
   }
   function markSource(id, off) {
+    if (bootKeyLocked(OFF_SRC_KEY)) return false;
     const list = disabledSources().filter((x) => x !== id);
     if (off) list.push(id);
     try { localStorage.setItem(OFF_SRC_KEY, JSON.stringify(list)); return true; }
@@ -7082,6 +7209,7 @@ MJ.sources.register({
       </div>${ui.srcSaveWarn ? `<div class="muted src-warn" id="srcSaveWarn">${esc(ui.srcSaveWarn)}</div>` : ''}</div>`;
     html += `<div class="section">${sectionHead('其他', '', '')}
       <div class="setting-list">
+        ${bootBroken.length ? `<div class="setting-row boot-warn-row" data-action="boot-report">${icon('book')}<div class="st">本机数据读不出来<small>有 ${bootBroken.length} 处配置没读出来 · 点开看清单、下载原始内容</small></div>${icon('right', 'ic-sm')}</div>` : ''}
         <div class="setting-row" data-action="import-books">${icon('plus')}<div class="st">导入本地卷<small>TXT / EPUB / MD / HTML / 墨卷包（.mjz），支持多选</small></div>${icon('right', 'ic-sm')}</div>
         <div class="setting-row" data-action="import-comic">${icon('grid')}<div class="st">导入图片成漫画卷<small>选自己电脑里的 JPG / PNG / WebP，按顺序合成一卷；内容只存本机</small></div>${icon('right', 'ic-sm')}</div>
         ${state.localBooks.length ? `<div class="setting-row" data-action="go-local-list">${icon('trash')}<div class="st">整理 / 删除已导入的卷<small>已导入 ${state.localBooks.length} 本，可单本删除；藏卷里长按卷册可批量理卷</small></div>${icon('right', 'ic-sm')}</div>` : ''}
@@ -12879,6 +13007,8 @@ MJ.sources.register({
       case 'backup-receipt-done': finishBackupReceipt(); break;
       case 'backup-export-done': closeBackupExport(); break;
       case 'import-done': closeImportReport(); break;
+      case 'boot-download': downloadBootRaw(); break;
+      case 'boot-report': showBootReport(); break;
       case 'import-preview-go': answerImportPreview(true); break;
       case 'import-preview-cancel': answerImportPreview(false); break;
       case 'import-preview-toggle': {
@@ -13007,7 +13137,8 @@ MJ.sources.register({
         if (!markSource(id, wantOff)) {
           /* 停用名单没存下：会话里的开关也拨回去，别留一个重启就变样的状态 */
           SRC.setEnabled(id, wantOff);
-          toast('本机空间不足，这次' + (wantOff ? '停用' : '启用') + '没能记住（重启会恢复）');
+          if (bootKeyLocked(OFF_SRC_KEY)) bootLockWarn();
+          else toast('本机空间不足，这次' + (wantOff ? '停用' : '启用') + '没能记住（重启会恢复）');
           break;
         }
         save();
@@ -15031,6 +15162,11 @@ MJ.sources.register({
   /* 弹窗是 append/remove 的，盯着 body 的子节点变化来同步 inert 与焦点归还 */
   watchModals();
   render();
+  /* v221：再主动读一次书源两键（异步恢复可能延后），把读坏的四处凑齐后摆一次回执。
+     读坏已经由 load() / customSources() / disabledSources() 登记并留过副本，这里只补登记。 */
+  readLSConfig(CUSTOM_SRC_KEY, [], '书源代码', true);
+  readLSConfig(OFF_SRC_KEY, [], '停用名单', true);
+  if (bootBroken.length) showBootReport();
   sourcesReady.then(() => {
     renderNav(ui.nav);
     if (!$('#reader')) render();
