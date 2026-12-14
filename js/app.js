@@ -460,7 +460,51 @@
      里的一张单子，不进 state、不改备份格式。 */
   /* v221：读坏本机配置的启动回执。复用 #importReport 容器，关闭键、Esc、
      inert 与 CSS 全不动，跟 v219 的缓存回执同一套路；只在真出事时摆一次。 */
+  function paintMixedReport(root, r) {
+    const keptN = r.items.filter((x) => x.kept).length;
+    const cfg = r.items.filter((x) => x.scope !== 'content');
+    const cnt = r.items.filter((x) => x.scope === 'content');
+    const warn = [];
+    if (cnt.length) warn.push('<div><b>有 ' + cnt.length + ' 卷正文读不出来</b>：不是内容丢了，是本机存的那份解不开。'
+      + '页面这会儿翻不到字，<b>原文还在磁盘上，一处没删</b>；别按「请重新导入」去盖掉它。</div>');
+    if (cfg.length) warn.push('<div><b>这次打开用的是空名册</b>：另有 ' + cfg.length
+      + ' 处配置读不出来，墨卷没去猜内容；启动这一次没有写回原处，先别急着改动设置。</div>');
+    warn.push('<div><b>先留一份底再动手</b>：'
+      + (keptN === r.items.length
+        ? '已在本机另存了副本（原键加 .broken），导出的完整备份也会带上；收好之后再导入或缓存才稳妥。'
+        : '有的副本没能另存（本机空间不足或内容太大）。墨卷暂时不写回这几个键，'
+          + '请先点「下载原始内容」收好，确认存好之后才允许写回。') + '</div>');
+    const group = (title, list) => list.length
+      ? '<div class="bk-group"><h4>' + title + '</h4><div class="bk-grid">'
+        + list.map((x) => '<div class="bk-row" data-key="' + esc(x.key) + '"><span>' + esc(x.label)
+          + '</span><b>' + x.len + ' 字 · ' + (x.kept ? '有副本' : '没副本') + '</b></div>').join('')
+        + '</div></div>' : '';
+    root.innerHTML = `<div class="sh-backdrop" data-action="import-done"></div>
+      <div class="sh-card bk-card is-import is-boot" role="dialog" aria-modal="true" aria-label="本机数据读取回执">
+        <div class="sh-head bk-head">
+          <div class="bk-title"><b>本机数据读不出来</b><em class="is-danger">先看一眼</em></div>
+          <button class="icon-btn" data-action="import-done" aria-label="关闭">${icon('close', 'ic-sm')}</button>
+        </div>
+        <div class="sh-body bk-body">
+          <div class="bk-meta">读不出来 <b>${r.items.length}</b> 处 · 本机副本 <b>${keptN}</b> 处 · 原键 <b>一处没动</b></div>
+          <div class="bk-warn">${warn.join('')}</div>
+          <div class="bk-note">
+            <div><b>不替你猜</b>：坏掉的记录可能是写一半被截断，也可能是别的脚本改过；墨卷不自动修、不自动删。</div>
+            <div><b>想找回来</b>：先在下面下载原始内容收好，再用「墨斋 · 卷档管理」的备份恢复。</div>
+            <div>读不出来的键：${r.items.map((x) => esc(x.key)).join('、')}</div>
+            <div class="bk-swipe">清单看不全时，可上下滑动。</div>
+          </div>
+          ${group('读不出来的正文', cnt)}${group('读不出来的配置', cfg)}
+        </div>
+        <div class="bk-acts">
+          <button class="btn btn-ghost" data-action="boot-download">下载原始内容</button>
+          <button class="btn btn-primary" data-action="import-done">知道了</button>
+        </div>
+      </div>`;
+  }
   function paintBootReport(root, r) {
+    /* 含正文读坏时换一组说法：纯配置场景逐字沿用 v221，已有断言照旧 */
+    if (r.items.some((x) => x.scope === 'content')) { paintMixedReport(root, r); return; }
     const keptN = r.items.filter((x) => x.kept).length;
     const warn = [
       '<div><b>这次打开用的是空名册</b>：本机有 ' + r.items.length
@@ -498,6 +542,18 @@
         </div>
       </div>`;
   }
+  /* 正文读坏发生在开卷的 await 里：排到微任务里再摆，别和 go('shelf') 抢 DOM。
+     只要还有别的回执开着就不抢，墨斋常驻入口一直亮着，随时能点开。 */
+  let brokenReportPending = false;
+  function scheduleBrokenReport() {
+    if (brokenReportPending) return;
+    brokenReportPending = true;
+    Promise.resolve().then(() => {
+      brokenReportPending = false;
+      if (ui.importReport) return;
+      showBootReport();
+    });
+  }
   function showBootReport() {
     if (!bootBroken.length) return;
     let root = $('#importReport');
@@ -505,7 +561,7 @@
     mjExitCancel(root);
     ui.importReport = {
       kind: 'boot',
-      items: bootBroken.map((x) => ({ key: x.key, label: x.label, len: x.len, kept: x.kept }))
+      items: bootBroken.map((x) => ({ key: x.key, label: x.label, len: x.len, kept: x.kept, scope: x.scope || 'config' }))
     };
     paintImportReport();
     syncModalInert();
@@ -518,7 +574,7 @@
       + '-' + p2(d.getHours()) + p2(d.getMinutes()) + '.json';
     const payload = JSON.stringify({
       app: 'mojuan', kind: 'broken-config', at: d.toISOString(),
-      files: bootBroken.map((x) => ({ key: x.key, label: x.label, chars: x.len, text: x.raw }))
+      files: bootBroken.map((x) => ({ key: x.key, label: x.label, scope: x.scope || 'config', chars: x.len, text: x.raw }))
     }, null, 2);
     if (!downloadText(name, [payload])) { toast('下载没能开始：浏览器拦住了文件保存'); return; }
     bootRawSaved = true;
@@ -634,13 +690,33 @@
   }
   /* file:// 单文件版没有 IndexedDB，降级到 localStorage */
   const LS_PREFIX = 'mojuan.content.';
+  /* 正文库打不开时（单文件离线版就是这条路）退回本机存储读整卷正文。
+     旧写法 JSON.parse 没接住：坏串一路抛到各调用点的静默 catch 里，界面说
+     「内容已丢失，请重新导入」，而原文其实还在磁盘上 —— 用户照着提示重导
+     一次就把唯一一份盖掉了。这里只校验 JSON 与「是个对象」，不挑内部字段：
+     老记录、只有 paras 的简版记录都算能读，字段完整性由上层自己判断。 */
+  function readLSContent(key, id) {
+    let raw;
+    try { raw = localStorage.getItem(key); }
+    catch (e) { return undefined; }
+    if (raw == null || raw === '') return undefined;
+    let val;
+    try {
+      val = JSON.parse(raw);
+      const shapeOK = !!val && typeof val === 'object' && !Array.isArray(val);
+      if (!shapeOK) throw new Error('shape');
+    } catch (e) {
+      noteBroken(key, contentLabel(id), raw, 'content');
+      return undefined;
+    }
+    return val;
+  }
   function idbFallback(method, id, value) {
     const key = LS_PREFIX + id;
+    if (method === 'get') return readLSContent(key, id);
+    /* 副本没留成、用户也还没下载收好：put / delete 都会盖掉唯一一份原文 */
+    if (bootKeyLocked(key)) { bootLockWarn(); return false; }
     if (method === 'put') { localStorage.setItem(key, JSON.stringify(value)); return true; }
-    if (method === 'get') {
-      const raw = localStorage.getItem(key);
-      return raw ? JSON.parse(raw) : undefined;
-    }
     localStorage.removeItem(key); return true;
   }
   function idb(method, id, value) {
@@ -681,7 +757,7 @@
     })).catch(() => 'ls').then((v) => {
       if (v === 'idb') return 'idb';
       /* 单文件版 / 正文库异常：明确退回本机存储，让回执说清后果 */
-      try { idbFallback('put', id, content); return 'ls'; }
+      try { return idbFallback('put', id, content) ? 'ls' : 'none'; }
       catch (e) { return 'none'; }
     });
   }
@@ -1025,6 +1101,42 @@
   const bootBroken = [];
   const BROKEN_COPY_LIMIT = 1000000;
   let bootRawSaved = false;
+  /* v222：正文库降级读出来的坏记录也记进同一本账。scope 只用来把清单分成
+     「配置 / 正文」两组，留副本、锁写回、下载、常驻入口全共用 v221 那一套。 */
+  /* 只认账上登记且副本真留成的那几个键；不能拿「以 .broken 结尾」去猜，
+     否则本来就叫 xxx.broken 的普通正文键会被误当成留底、跳过损坏统计。 */
+  function brokenCopyKey(k) {
+    return bootBroken.some((x) => x.kept && x.key + '.broken' === k);
+  }
+  function contentKey(id) { return LS_PREFIX + id; }
+  function contentBroken(id) {
+    const k = contentKey(id);
+    return bootBroken.some((x) => x.scope === 'content' && x.key === k);
+  }
+  function contentLabel(id) {
+    let title = String(id).slice(0, 14);
+    try {
+      const b = (state.localBooks || []).find((x) => x && String(x.id) === String(id));
+      if (b && b.title) title = String(b.title).slice(0, 14);
+    } catch (e) { /* 启动早期拿不到 state 就用 id，不影响留底 */ }
+    return '《' + title + '》正文';
+  }
+  function noContentHint(id) {
+    return contentBroken(id)
+      ? '这卷本机存着一份读不出来的正文，先按回执收好原文，别重新导入盖掉它'
+      : '这一卷的正文不在本机，无法导出';
+  }
+  function noteBroken(key, label, raw, scope) {
+    if (bootBroken.some((x) => x.key === key)) return;
+    let kept = false;
+    /* 副本只写新键、不删原键；内容太大就别拿它去顶爆本来就紧的配额 */
+    if (raw.length <= BROKEN_COPY_LIMIT) {
+      try { localStorage.setItem(key + '.broken', raw); kept = true; }
+      catch (_) { /* 副本也写不下：回执里据实说，请用户先下载 */ }
+    }
+    bootBroken.push({ key, label, raw, len: raw.length, kept, scope });
+    if (scope === 'content') scheduleBrokenReport();
+  }
   /* 启动期：只要这个键读坏过，就一次都不许写回原处（哪怕副本已经留成）。
      运行期：只有「副本没留成、用户也还没下载收好」才锁写入，避免把唯一一份
      原始内容覆盖掉；正常用户一个数都不会碰到。 */
@@ -1048,15 +1160,7 @@
         : !!val && typeof val === 'object' && !Array.isArray(val);
       if (!shapeOK) throw new Error('shape');
     } catch (e) {
-      if (!bootBroken.some((x) => x.key === key)) {
-        let kept = false;
-        /* 副本只写新键、不删原键；内容太大就别拿它去顶爆本来就紧的配额 */
-        if (raw.length <= BROKEN_COPY_LIMIT) {
-          try { localStorage.setItem(key + '.broken', raw); kept = true; }
-          catch (_) { /* 副本也写不下：回执里据实说，请用户先下载 */ }
-        }
-        bootBroken.push({ key, label, raw, len: raw.length, kept });
-      }
+      noteBroken(key, label, raw, 'config');
       return fallback;
     }
     return val;
@@ -1936,7 +2040,7 @@ MJ.sources.register({
     if (!b || !b.local) { toast('只有本地导入的卷能导出成墨卷包'); return; }
     let rec = contentCache[id];
     if (!rec || !rec.chapters) rec = await loadContent(id);
-    if (!rec || !rec.chapters || !rec.chapters.length) { toast('这一卷的正文不在本机，无法导出'); return; }
+    if (!rec || !rec.chapters || !rec.chapters.length) { toast(noContentHint(id)); return; }
     const comic = b.kind === 'comic' || rec.kind === 'comic';
     const payload = {
       app: VOLUME_APP, version: VOLUME_VER, exportedAt: new Date().toISOString(),
@@ -1985,7 +2089,7 @@ MJ.sources.register({
       try { rec = await loadContent(id); } catch (e) { rec = null; }
     }
     if (b.local && (!rec || !rec.chapters || !rec.chapters.length)) {
-      toast('这一卷的正文不在本机，无法导出'); return;
+      toast(noContentHint(id)); return;
     }
     const titles = chapterList(b);
     const chapters = [];
@@ -2677,7 +2781,7 @@ MJ.sources.register({
       try {
         for (let i = 0; i < localStorage.length; i++) {
           const k = localStorage.key(i);
-          if (k && k.indexOf(LS_PREFIX) === 0) {
+          if (k && k.indexOf(LS_PREFIX) === 0 && !brokenCopyKey(k)) {
             const id = k.slice(LS_PREFIX.length);
             try {
               const v = JSON.parse(localStorage.getItem(k));
@@ -2719,6 +2823,17 @@ MJ.sources.register({
     const { contents, broken, storageOK, dbOK } = await collectContents();
     const extras = {};
     let extrasOK = true;
+    /* v222：读坏时另存的 .broken 留底也随备份带走；只写进文件，恢复不回写原键。
+       v221 的回执已经这么说了，这里才真正接上。 */
+    const brokenCopies = {};
+    bootBroken.forEach((x) => {
+      if (!x.kept) return;
+      try {
+        const k = x.key + '.broken';
+        const v = localStorage.getItem(k);
+        if (v != null) brokenCopies[k] = v;
+      } catch (e) { extrasOK = false; }
+    });
     EXTRA_KEYS.forEach((k) => {
       try { const v = localStorage.getItem(k); if (v != null) extras[k] = v; }
       catch (e) { extrasOK = false; }
@@ -2734,7 +2849,12 @@ MJ.sources.register({
       const sep = first ? '' : ','; first = false;
       parts.push(new Blob([sep, JSON.stringify(k), ':', JSON.stringify(contents[k])]));
     });
-    parts.push('},"extras":', JSON.stringify(extras), '}');
+    parts.push('},"extras":', JSON.stringify(extras));
+    /* 正常导出一个数不多：只有真有留底时才往后拼这一段 */
+    if (Object.keys(brokenCopies).length) {
+      parts.push(',"brokenCopies":', JSON.stringify(brokenCopies));
+    }
+    parts.push('}');
     /* 自检报告与真正拼进文件的那份 contents / extras 同源：回执里报的卷数，
        就是下载下来的 JSON 里能数出来的卷数，不另估一套。 */
     const localIds = new Set((state.localBooks || []).map((b) => b && b.id).filter(Boolean));
@@ -2747,6 +2867,7 @@ MJ.sources.register({
     } catch (e) { /* 配置读不出来时不猜 */ }
     const report = {
       n: keys.length, extrasN: Object.keys(extras).length,
+      brokenCopiesN: Object.keys(brokenCopies).length,
       expected: localIds.size, missing: missing.length, broken: broken.length,
       storageOK, dbOK, extrasOK,
       complete: storageOK && dbOK && extrasOK && broken.length === 0,
@@ -2825,6 +2946,7 @@ MJ.sources.register({
           <div class="bk-note">
             <div><b>只带本机有的</b>：目录缓存这类能重建的东西不进备份，恢复时会自动重算。</div>
             <div><b>核对同名文件</b>：文件名带导出日期与时刻，同一天导出几份也不会混。</div>
+            ${report.brokenCopiesN ? `<div><b>另带走 ${report.brokenCopiesN} 份读坏留底</b>：只作为原文收在文件里，恢复时不会写回原键。</div>` : ''}
             <div class="bk-swipe">清单看不全时，可上下滑动。</div>
           </div>
           ${privacy}
@@ -7209,7 +7331,7 @@ MJ.sources.register({
       </div>${ui.srcSaveWarn ? `<div class="muted src-warn" id="srcSaveWarn">${esc(ui.srcSaveWarn)}</div>` : ''}</div>`;
     html += `<div class="section">${sectionHead('其他', '', '')}
       <div class="setting-list">
-        ${bootBroken.length ? `<div class="setting-row boot-warn-row" data-action="boot-report">${icon('book')}<div class="st">本机数据读不出来<small>有 ${bootBroken.length} 处配置没读出来 · 点开看清单、下载原始内容</small></div>${icon('right', 'ic-sm')}</div>` : ''}
+        ${bootBroken.length ? `<div class="setting-row boot-warn-row" data-action="boot-report">${icon('book')}<div class="st">本机数据读不出来<small>有 ${bootBroken.length} 处本机数据没读出来 · 点开看清单、下载原始内容</small></div>${icon('right', 'ic-sm')}</div>` : ''}
         <div class="setting-row" data-action="import-books">${icon('plus')}<div class="st">导入本地卷<small>TXT / EPUB / MD / HTML / 墨卷包（.mjz），支持多选</small></div>${icon('right', 'ic-sm')}</div>
         <div class="setting-row" data-action="import-comic">${icon('grid')}<div class="st">导入图片成漫画卷<small>选自己电脑里的 JPG / PNG / WebP，按顺序合成一卷；内容只存本机</small></div>${icon('right', 'ic-sm')}</div>
         ${state.localBooks.length ? `<div class="setting-row" data-action="go-local-list">${icon('trash')}<div class="st">整理 / 删除已导入的卷<small>已导入 ${state.localBooks.length} 本，可单本删除；藏卷里长按卷册可批量理卷</small></div>${icon('right', 'ic-sm')}</div>` : ''}
@@ -11930,7 +12052,9 @@ MJ.sources.register({
         contentCache[id] = rec;
         cacheTouch(id);
       } catch (e) {
-        toast('本地卷内容读取失败，请重新导入');
+        toast(contentBroken(id)
+          ? '这卷本机存着一份读不出来的正文，原文没删；先按回执收好，别重新导入盖掉它'
+          : '本地卷内容读取失败，请重新导入');
         go('shelf'); return;
       }
     }
