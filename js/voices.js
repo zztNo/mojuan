@@ -35,26 +35,54 @@
   ];
 
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  /* v223：这一键里可能放着 API key。旧写法读坏就悄悄回默认（null / 数组还会直接抛错），
+     写不下也当成功，宿主照说「已切到 Azure · 晓晓」，重启却回到旧配置。
+     宿主 app.js 注入 v221/v222 那套「留底 / 锁 / 提示」；这里只负责报与拒写。 */
+  const VOICE_LABEL = '音色配置';
+  let host = null, pendingBroken = null;
+  function setHost(h) {
+    host = h || null;
+    if (host && pendingBroken != null) {
+      const raw = pendingBroken; pendingBroken = null;
+      try { host.onBroken(VKEY, VOICE_LABEL, raw, 'voice'); } catch (e) { /* 宿主异常不挡读配置 */ }
+    }
+  }
+  function reportBroken(raw) {
+    if (!host) { if (pendingBroken == null) pendingBroken = raw; return; }
+    try { host.onBroken(VKEY, VOICE_LABEL, raw, 'voice'); } catch (e) { /* 同上 */ }
+  }
   function read() {
-    let raw = {};
-    try { raw = JSON.parse(localStorage.getItem(VKEY) || '{}'); } catch (e) { raw = {}; }
     const cfg = clone(DEF);
-    if (raw.provider) cfg.provider = raw.provider;
-    if (raw.azure) Object.assign(cfg.azure, raw.azure);
-    if (raw.openai) Object.assign(cfg.openai, raw.openai);
+    let raw;
+    try { raw = localStorage.getItem(VKEY); }
+    catch (e) { return cfg; } /* 存储整体不可用：走旧路径，不谎报成「内容坏了」 */
+    if (raw == null || raw === '') return cfg;
+    let val;
+    try {
+      val = JSON.parse(raw);
+      if (!val || typeof val !== 'object' || Array.isArray(val)) throw new Error('shape');
+    } catch (e) { reportBroken(raw); return cfg; }
+    if (val.provider) cfg.provider = val.provider;
+    if (val.azure && typeof val.azure === 'object') Object.assign(cfg.azure, val.azure);
+    if (val.openai && typeof val.openai === 'object') Object.assign(cfg.openai, val.openai);
     return cfg;
   }
+  function hostLocked() { return !!(host && host.locked && host.locked(VKEY)); }
+  function hostLockWarn() { if (host && host.lockWarn) { try { host.lockWarn(); } catch (e) {} } }
   function write(cfg) {
+    /* 副本没留成、原文也没下载收好时，写回原键会盖掉唯一一份 */
+    if (hostLocked()) { hostLockWarn(); return false; }
     try { localStorage.setItem(VKEY, JSON.stringify(cfg)); return true; } catch (e) { return false; }
   }
   function getConfig() { return read(); }
+  /* 返回 { cfg, saved, locked }：调用方必须接住，不能把「没存下」说成「已切到」 */
   function setConfig(patch) {
     const cfg = read();
     if (patch.provider) cfg.provider = patch.provider;
     if (patch.azure) Object.assign(cfg.azure, patch.azure);
     if (patch.openai) Object.assign(cfg.openai, patch.openai);
-    write(cfg);
-    return cfg;
+    const saved = write(cfg);
+    return { cfg, saved, locked: hostLocked() };
   }
 
   /* 真正可用的在线后端：配了 key 且选中的才算 */
@@ -156,5 +184,5 @@
   }
 
   window.MJ = window.MJ || {};
-  window.MJ.voice = { getConfig, setConfig, active, activeLabel, synth, labelOf, voicePair, AZURE_VOICES, OPENAI_VOICES };
+  window.MJ.voice = { getConfig, setConfig, setHost, active, activeLabel, synth, labelOf, voicePair, AZURE_VOICES, OPENAI_VOICES };
 })();

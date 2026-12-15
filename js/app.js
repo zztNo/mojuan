@@ -467,8 +467,15 @@
     const warn = [];
     if (cnt.length) warn.push('<div><b>有 ' + cnt.length + ' 卷正文读不出来</b>：不是内容丢了，是本机存的那份解不开。'
       + '页面这会儿翻不到字，<b>原文还在磁盘上，一处没删</b>；别按「请重新导入」去盖掉它。</div>');
-    if (cfg.length) warn.push('<div><b>这次打开用的是空名册</b>：另有 ' + cfg.length
-      + ' 处配置读不出来，墨卷没去猜内容；启动这一次没有写回原处，先别急着改动设置。</div>');
+    if (cfg.length) {
+      /* 只坏了音色这类单项配置：名册好好开着，别照搬「空名册」那句 */
+      warn.push(cfg.every((x) => x.scope === 'voice')
+        ? '<div><b>有 ' + cfg.length + ' 项配置读不出来</b>：先按默认值用了（'
+          + cfg.map((x) => esc(x.label)).join('、')
+          + '），没写回原处，原文还在这台机器上，一处没删；这项里可能存着密钥，先别急着改设置。</div>'
+        : '<div><b>这次打开用的是空名册</b>：另有 ' + cfg.length
+          + ' 处配置读不出来，墨卷没去猜内容；启动这一次没有写回原处，先别急着改动设置。</div>');
+    }
     warn.push('<div><b>先留一份底再动手</b>：'
       + (keptN === r.items.length
         ? '已在本机另存了副本（原键加 .broken），导出的完整备份也会带上；收好之后再导入或缓存才稳妥。'
@@ -503,8 +510,8 @@
       </div>`;
   }
   function paintBootReport(root, r) {
-    /* 含正文读坏时换一组说法：纯配置场景逐字沿用 v221，已有断言照旧 */
-    if (r.items.some((x) => x.scope === 'content')) { paintMixedReport(root, r); return; }
+    /* 含正文或音色读坏时换一组说法：纯配置场景逐字沿用 v221，已有断言照旧 */
+    if (r.items.some((x) => x.scope === 'content' || x.scope === 'voice')) { paintMixedReport(root, r); return; }
     const keptN = r.items.filter((x) => x.kept).length;
     const warn = [
       '<div><b>这次打开用的是空名册</b>：本机有 ' + r.items.length
@@ -1135,7 +1142,7 @@
       catch (_) { /* 副本也写不下：回执里据实说，请用户先下载 */ }
     }
     bootBroken.push({ key, label, raw, len: raw.length, kept, scope });
-    if (scope === 'content') scheduleBrokenReport();
+    if (scope === 'content' || scope === 'voice') scheduleBrokenReport();
   }
   /* 启动期：只要这个键读坏过，就一次都不许写回原处（哪怕副本已经留成）。
      运行期：只有「副本没留成、用户也还没下载收好」才锁写入，避免把唯一一份
@@ -9738,6 +9745,13 @@ MJ.sources.register({
   let remoteAudio = null, remoteUrl = null, remoteWarned = false;
   const audioCache = new Map();
   const VOICE = () => (window.MJ && window.MJ.voice) || null;
+  /* v223：在线音色配置（含 API key）也用 v221/v222 那本读坏账与写回锁 */
+  function bindVoiceHost() {
+    const v = VOICE();
+    if (!v || !v.setHost) return;
+    v.setHost({ onBroken: noteBroken, locked: bootKeyLocked, lockWarn: bootLockWarn });
+    try { v.getConfig(); } catch (e) { /* 启动主动读一次，好把读坏的音色凑进清单 */ }
+  }
   const SILENT_WAV = 'data:audio/wav;base64,UklGRmQGAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YUAGAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA';
 
   const speechOK = () => 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
@@ -11528,9 +11542,21 @@ MJ.sources.register({
     const root = $('#voiceModal'); if (root) root.remove();
     document.body.style.overflow = (listen.active || $('#reader')) ? 'hidden' : '';
   }
+  /* 老模块 / 测试桩的 setConfig 直接返回 cfg，按成功处理；新模块返回 {saved, locked} */
+  function voiceSaveResult(r) {
+    if (!r) return { saved: false, locked: false };
+    if (typeof r.saved === 'boolean') return { saved: r.saved, locked: !!r.locked };
+    return { saved: true, locked: false };
+  }
+  function voiceSaveWarn(locked, form) {
+    toast(locked
+      ? '在线音色读坏的内容还没留底：先在回执里点「下载原始内容」，收好之后才能改音色'
+      : '音色没能存进本机：本机空间不足，这次改动重启会丢；'
+        + (form === false ? '腾出空间后再试一次' : '表单留着，可以再试一次'));
+  }
   /* 只把表单里当前这一家的值写回去，切服务商时不丢已填的 key */
   function voiceSaveForm() {
-    const v = VOICE(); if (!v) return;
+    const v = VOICE(); if (!v) return null;
     const c = v.getConfig();
     const g = (id) => { const el = document.getElementById(id); return el ? String(el.value || '').trim() : ''; };
     const patch = { provider: c.provider };
@@ -11541,13 +11567,15 @@ MJ.sources.register({
       const main = g('vfVoice') || 'alloy';
       patch.openai = { base: g('vfBase') || 'https://api.openai.com/v1', key: g('vfKey'), model: g('vfModel') || 'tts-1', voice: main, voice2: g('vfVoice2') };
     }
-    v.setConfig(patch);
+    const res = voiceSaveResult(v.setConfig(patch));
+    if (!res.saved) return res; /* 没存下就别再拿旧值说话，免得把失败提示盖掉 */
     /* 对话音色与旁白撞成同一个，等于没分角色：说一声，别让用户以为坏了 */
     const now = v.getConfig();
     const cfg = now.provider === 'azure' ? now.azure : now.openai;
     if (cfg.voice2 && cfg.voice2 === cfg.voice) {
       toast('对话音色与旁白相同，仍按一个音色念');
     }
+    return res;
   }
   /* 「听到哪儿」面板里那一行说明：每秒跟着走，别让「还剩 14:31」定在那儿不动 */
   function listenTimerLeftText() {
@@ -14353,7 +14381,8 @@ MJ.sources.register({
         if (!vv) { toast('语音模块没加载'); break; }
         const cfg = vv.getConfig();
         if (val === 'off') {
-          vv.setConfig(cfg.provider === 'azure' ? { azure: { voice2: '' } } : { openai: { voice2: '' } });
+          const rr = voiceSaveResult(vv.setConfig(cfg.provider === 'azure' ? { azure: { voice2: '' } } : { openai: { voice2: '' } }));
+          if (!rr.saved) { voiceSaveWarn(rr.locked, false); break; }
           toast('已改回一个音色念全篇');
           listenPanel('voice');
           break;
@@ -14382,16 +14411,20 @@ MJ.sources.register({
       case 'voice-config': openVoiceConfig(); break;
       case 'close-voice-config': closeVoiceConfig(); break;
       case 'voice-provider': {
-        voiceSaveForm();
+        const first = voiceSaveForm();
         const v = VOICE();
-        if (v) v.setConfig({ provider: val });
+        const second = v ? voiceSaveResult(v.setConfig({ provider: val })) : { saved: true, locked: false };
+        /* 失败就不重绘：重绘按落盘的旧值来，会把刚填的密钥冲掉 */
+        if ((first && !first.saved) || !second.saved) { voiceSaveWarn((first && first.locked) || second.locked); break; }
         renderVoiceModal();
         voiceCacheInfo();
         break;
       }
       case 'voice-save': {
-        voiceSaveForm();
+        const res = voiceSaveForm();
         const v = VOICE();
+        /* 写不下就别关表单：留着能直接重试，也不说「已切到」 */
+        if (res && !res.saved) { voiceSaveWarn(res.locked); break; }
         closeVoiceConfig();
         const on = v && v.active();
         toast(on ? '已切到 ' + v.activeLabel() : '已用系统语音');
@@ -15283,6 +15316,7 @@ MJ.sources.register({
   });
   /* 书源：内置源在脚本载入时已同步进索引（首屏即有书）；这里再聚合在线源与自定义源 */
   sourcesReady = restoreCustomSources();
+  bindVoiceHost();
   /* 弹窗是 append/remove 的，盯着 body 的子节点变化来同步 inert 与焦点归还 */
   watchModals();
   render();
