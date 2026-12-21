@@ -1544,7 +1544,9 @@
       try { toast(text); } catch (_) { /* 忽略 */ }
     }
   }
-  function save() {
+  /* v224：恢复备份要看清「哪一项没存下」；save() 的布尔返回值给日常调用方照旧，
+     这里多带两个 locked 标记，好把「读坏还没留底」与「本机空间不足」分开说。 */
+  function saveDetailed() {
     if (globalThis.MJ && MJ.sourceKit) MJ.sourceKit.setProxy(state.proxyUrl);
     /* 封面图跟进度、笔记挤在同一个键里有两个坏处：
        ① 每翻一页存档都要把几 MB 的 base64 重新 stringify 一遍；
@@ -1552,8 +1554,8 @@
           丢的是全部改动。拆成两个键，主体始终只有几 KB，互不影响。 */
     const light = Object.assign({}, state);
     delete light.covers;
-    let mainOK = true, coverOK = true;
-    if (bootKeyLocked(KEY)) { mainOK = false; bootLockWarn(); }
+    let mainOK = true, coverOK = true, mainLocked = false, coverLocked = false;
+    if (bootKeyLocked(KEY)) { mainOK = false; mainLocked = true; bootLockWarn(); }
     else {
       try { localStorage.setItem(KEY, JSON.stringify(light)); }
       catch (e) {
@@ -1562,7 +1564,7 @@
       }
     }
     if (coversDirty && Date.now() >= coverRetryAt) {
-      if (bootKeyLocked(COVERS_KEY)) { coverOK = false; bootLockWarn(); }
+      if (bootKeyLocked(COVERS_KEY)) { coverOK = false; coverLocked = true; bootLockWarn(); }
       else {
         try {
           localStorage.setItem(COVERS_KEY, JSON.stringify(state.covers || {}));
@@ -1575,7 +1577,11 @@
       /* 失败必须留着标记：靠 coverRetryAt 节流，冷却过后的下一次存档自动补写。
          早先无条件清掉，结果内存里是新封面、磁盘上永远旧值，重启就丢。 */
     }
-    return mainOK && coverOK;
+    return { mainOK, coverOK, mainLocked, coverLocked };
+  }
+  function save() {
+    const r = saveDetailed();
+    return r.mainOK && r.coverOK;
   }
   /* 翻页/滚动会高频触发存档，但 state 含封面等大字段，整份 JSON.stringify 很重。
      合并成 500ms 内的最后一次落盘，避免每翻一页都卡一下主线程。
@@ -2779,6 +2785,30 @@ MJ.sources.register({
      在线音色（含各家 API key）。这些丢了没法重建，必须一起进备份，
      恢复时回写、重置时清掉。目录缓存属于可重建缓存，不进备份但重置会清。 */
   const EXTRA_KEYS = ['mojuan.sources.custom', 'mojuan.sources.off', 'mojuan.voice.v1'];
+  /* v224：恢复回执点名用，键名不直接摆给用户看 */
+  const EXTRA_LABEL = {
+    'mojuan.sources.custom': '自定义书源代码',
+    'mojuan.sources.off': '停用的官方源名单',
+    'mojuan.voice.v1': '在线音色配置（可能含密钥）'
+  };
+  function extraLabel(k) { return EXTRA_LABEL[k] || k; }
+  /* 恢复完成不等于「都存稳了」：正文可能退回本机存储、主名册 / 封面可能写不下、
+     独立配置可能单项失败。逐项从这一趟真实的落盘结果现算，只在真出事时摆。 */
+  function landingProblems(l) {
+    if (!l) return [];
+    const out = [];
+    if (!l.mainOK) out.push(l.mainLocked
+      ? '<div><b>名册没能存下</b>：本机有读坏的数据还没留底，墨卷暂时不写回原处。先按「本机数据读不出来」那张回执下载原始内容收好，再恢复一次。</div>'
+      : '<div><b>名册没能存下</b>：本机空间不足。这会儿页面里看到的是备份那套书架，点「完成」重载后可能仍是原来的数据；别当成已经换好，先清出空间再恢复一次。</div>');
+    if (!l.coverOK) out.push(l.coverLocked
+      ? '<div><b>封面图没能长期保存</b>：本机有读坏的封面数据还没留底，墨卷暂时不写回；进度、笔记与设置不受影响。</div>'
+      : '<div><b>封面图没能长期保存</b>：本机空间不足，重载后可能退回旧封面；进度、笔记与设置已存下。</div>');
+    if (l.content === 'ls') out.push('<div><b>正文只落在本机存储</b>：浏览器正文库打不开，这次退回只有几 MB 的本机存储。现在能读，但空间一满就存不下别的卷。</div>');
+    if (l.extrasFailed && l.extrasFailed.length) out.push('<div><b>有 ' + l.extrasFailed.length
+      + ' 项独立配置没带回</b>：' + esc(l.extrasFailed.map(extraLabel).join('、'))
+      + ' 还留着这台设备原来的值；主体与正文已存下，可以再去墨斋手动设置。</div>');
+    return out;
+  }
   /* 收集正文时把「哪一步没读到」一起带回来：以前 IDB 打不开、事务出错、
      坏记录被跳过都静默吞掉，用户拿到一份悄悄少了正文的备份也毫无察觉。 */
   function collectContents() {
@@ -3286,7 +3316,8 @@ MJ.sources.register({
     const r = ui.backupReview, root = $('#backupReview');
     if (!r || !root) return;
     const receipt = r.phase === 'receipt', busy = r.phase === 'busy', merge = r.mode === 'merge';
-    const { obj, incoming, diff, n, localN, restored } = r;
+    const { obj, incoming, diff, n, localN } = r;
+    const problems = receipt ? landingProblems(r.landing) : [];
     const t = new Date(obj.exportedAt || '');
     const when = isNaN(t.getTime()) ? '导出时间未记下'
       : t.getFullYear() + ' 年 ' + (t.getMonth() + 1) + ' 月 ' + t.getDate() + ' 日';
@@ -3294,13 +3325,17 @@ MJ.sources.register({
     const cancelAct = merge ? 'backup-merge-cancel' : 'backup-overwrite-cancel';
     const goAct = merge ? 'backup-merge-go' : 'backup-overwrite-go';
     const closeAct = receipt ? 'backup-receipt-done' : cancelAct;
-    const title = receipt ? (merge ? '合并完成' : '覆盖完成')
+    const title = problems.length ? '恢复没全存下 · 有话要说'
+      : receipt ? (merge ? '合并完成' : '覆盖完成')
       : busy ? (merge ? '正在合并' : '正在覆盖恢复')
       : (merge ? '合并备份 · 先看一眼' : '覆盖恢复 · 先看一眼');
-    const em = receipt ? '回执' : busy ? '请稍候' : (merge ? '只补不删' : '会整份换掉');
-    const sum = receipt
+    const em = problems.length ? '有话要说' : receipt ? '回执' : busy ? '请稍候' : (merge ? '只补不删' : '会整份换掉');
+    const sum = problems.length
+      ? (merge
+        ? '备份里本机缺的内容已经并进这台设备，但下面几项没存稳；先看清再点「完成」，别当成全都存好了。'
+        : '这一趟没能整份换好：备份的内容已经进到页面里，但下面几项没存稳；先看清再点「完成」，别当成已经换好。')
+      : receipt
       ? (merge ? '下面这些已经写进这台设备' : '这台设备现在的数据已由这份备份整份替换，下面这些已经退场或换好')
-        + (restored === false ? '（本机空间不足，部分封面可能没能长期保存）' : '')
       : busy ? (merge ? '正在把备份里的内容并进本机…' : '正在用这份备份替换本机数据…')
       : (merge ? '确认后，下面这些会补进这台设备' : '确认后，本机现在的数据会被整份换掉，下面这些不再有。');
     const note = merge ? `
@@ -3314,13 +3349,14 @@ MJ.sources.register({
     root.innerHTML = `<div class="sh-backdrop" data-action="${closeAct}"></div>
       <div class="sh-card bk-card${merge ? '' : ' is-overwrite'}" role="dialog" aria-modal="true" aria-label="${receipt ? '恢复回执' : (merge ? '合并备份对账' : '覆盖恢复对账')}">
         <div class="sh-head bk-head">
-          <div class="bk-title"><b>${title}</b><em${merge ? '' : ' class="is-danger"'}>${em}</em></div>
+          <div class="bk-title"><b>${title}</b><em${(merge && !problems.length) ? '' : ' class="is-danger"'}>${em}</em></div>
           <button class="icon-btn" data-action="${closeAct}" aria-label="关闭">${icon('close', 'ic-sm')}</button>
         </div>
         <div class="sh-body bk-body">
           <div class="bk-meta">这份备份 <b>${esc(when)}</b> 导出 · 藏卷 <b>${shelfN}</b> 卷 · 本地卷正文 <b>${n}</b> 卷${merge ? '' : ` · 本机现有 <b>${localN}</b> 卷`}</div>
           ${merge ? '' : '<div class="bk-warn"><b>覆盖不是合并</b>：备份里没有的，本机有也一并清掉；这一步不能撤销。先核对上面的导出日期与卷数，选错文件就找不回来了。</div>'}
           <div class="bk-sum">${sum}</div>
+          ${problems.length ? '<div class="bk-warn" data-kind="landing">' + problems.join('') + '</div>' : ''}
           <div class="bk-note">${note}
             <div class="bk-swipe">清单看不全时，可上下滑动。</div>
           </div>
@@ -3363,11 +3399,11 @@ MJ.sources.register({
     }
     if (r.resolve) r.resolve(yes);
   }
-  function showBackupReceipt(obj, incoming, diff, n, restored, mode, localN) {
+  function showBackupReceipt(obj, incoming, diff, n, restored, mode, localN, landing) {
     let root = $('#backupReview');
     if (!root) { root = document.createElement('div'); root.id = 'backupReview'; document.body.appendChild(root); }
     mjExitCancel(root);
-    ui.backupReview = { phase: 'receipt', mode, obj, incoming, diff, n, localN, restored };
+    ui.backupReview = { phase: 'receipt', mode, obj, incoming, diff, n, localN, restored, landing: landing || null };
     paintBackupReview();
     syncModalInert();
     const done = root.querySelector('[data-action="backup-receipt-done"]');
@@ -3693,7 +3729,9 @@ MJ.sources.register({
           const del = [];
           for (let i = 0; i < localStorage.length; i++) {
             const k = localStorage.key(i);
-            if (k && k.indexOf(LS_PREFIX) === 0 && !(k.slice(LS_PREFIX.length) in payload)) del.push(k);
+            /* 读坏时另存的 .broken 留底不是正文卷：恢复别顺手把唯一一份原文清掉 */
+            if (k && k.indexOf(LS_PREFIX) === 0 && !(k.slice(LS_PREFIX.length) in payload)
+              && !brokenCopyKey(k)) del.push(k);
           }
           del.forEach((k) => localStorage.removeItem(k));
         }
@@ -3734,19 +3772,22 @@ MJ.sources.register({
       /* 备份里的封面要写进自己的键；主体走 save() 的瘦身路径，
          免得一份几十 MB 的备份因为封面挤不进配额就把整个恢复判成失败。 */
       markCoversDirty();
-      const restored = save();
+      const landing = saveDetailed();
+      const restored = landing.mainOK && landing.coverOK;
+      landing.content = idbOK ? 'idb' : 'ls';
+      landing.extrasFailed = [];
       /* 合并模式不碰书源与音色：那是这台设备自己的配置，不是备份里那台设备的 */
       if (!merge) {
         EXTRA_KEYS.forEach((k) => {
           try {
             if (extras[k] != null) localStorage.setItem(k, extras[k]);
             else localStorage.removeItem(k);
-          } catch (e) { /* 单个配置失败不影响主体 */ }
+          } catch (e) { landing.extrasFailed.push(k); }
         });
       }
       /* 两条路都不再一闪而过地刷新：把同一份清单改成回执摆给用户，点「完成」再重载。
-         账已经落盘，浮层只是让人看清这一趟到底补了 / 丢了什么。 */
-      showBackupReceipt(obj, incoming, finalDiff, n, restored, merge ? 'merge' : 'overwrite', localN);
+         账已经落盘，浮层只是让人看清这一趟到底补了 / 丢了什么；没存稳的逐项点名。 */
+      showBackupReceipt(obj, incoming, finalDiff, n, restored, merge ? 'merge' : 'overwrite', localN, landing);
     } catch (e) {
       clearBackupReview();
       toast('恢复失败：' + (e && e.message ? e.message : '未知错误'));
