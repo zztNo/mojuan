@@ -462,19 +462,29 @@
      inert 与 CSS 全不动，跟 v219 的缓存回执同一套路；只在真出事时摆一次。 */
   function paintMixedReport(root, r) {
     const keptN = r.items.filter((x) => x.kept).length;
-    const cfg = r.items.filter((x) => x.scope !== 'content');
+    const cfg = r.items.filter((x) => x.scope !== 'content' && x.scope !== 'cache');
     const cnt = r.items.filter((x) => x.scope === 'content');
+    const cacheItems = r.items.filter((x) => x.scope === 'cache');
     const warn = [];
     if (cnt.length) warn.push('<div><b>有 ' + cnt.length + ' 卷正文读不出来</b>：不是内容丢了，是本机存的那份解不开。'
       + '页面这会儿翻不到字，<b>原文还在磁盘上，一处没删</b>；别按「请重新导入」去盖掉它。</div>');
     if (cfg.length) {
       /* 只坏了音色这类单项配置：名册好好开着，别照搬「空名册」那句 */
+      const bootEmpty = cfg.some((x) => x.key === KEY || x.key === COVERS_KEY);
       warn.push(cfg.every((x) => x.scope === 'voice')
         ? '<div><b>有 ' + cfg.length + ' 项配置读不出来</b>：先按默认值用了（'
           + cfg.map((x) => esc(x.label)).join('、')
           + '），没写回原处，原文还在这台机器上，一处没删；这项里可能存着密钥，先别急着改设置。</div>'
-        : '<div><b>这次打开用的是空名册</b>：另有 ' + cfg.length
-          + ' 处配置读不出来，墨卷没去猜内容；启动这一次没有写回原处，先别急着改动设置。</div>');
+        : bootEmpty
+          ? '<div><b>这次打开用的是空名册</b>：另有 ' + cfg.length
+            + ' 处配置读不出来，墨卷没去猜内容；启动这一次没有写回原处，先别急着改动设置。</div>'
+          : '<div><b>有 ' + cfg.length + ' 项配置读不出来</b>：先按默认值用了（'
+            + cfg.map((x) => esc(x.label)).join('、')
+            + '），没写回原处，原文还在这台机器上，一处没删；先别急着改设置。</div>');
+    }
+    if (cacheItems.length) {
+      warn.push('<div><b>有 ' + cacheItems.length + ' 项在线目录缓存读不出来</b>：'
+        + '只影响在线书库目录的加载速度，联网会重新取，<b>原文还在磁盘上，一处没删</b>；这不丢书，也不用重新导入整卷。</div>');
     }
     warn.push('<div><b>先留一份底再动手</b>：'
       + (keptN === r.items.length
@@ -486,6 +496,9 @@
         + list.map((x) => '<div class="bk-row" data-key="' + esc(x.key) + '"><span>' + esc(x.label)
           + '</span><b>' + x.len + ' 字 · ' + (x.kept ? '有副本' : '没副本') + '</b></div>').join('')
         + '</div></div>' : '';
+    const recoverHint = (cacheItems.length && !cnt.length && !cfg.length)
+      ? '<div><b>想找回来</b>：目录缓存联网会重新取，不用恢复备份；想留底也可以先点「下载原始内容」。</div>'
+      : '<div><b>想找回来</b>：先在下面下载原始内容收好，再用「墨斋 · 卷档管理」的备份恢复。</div>';
     root.innerHTML = `<div class="sh-backdrop" data-action="import-done"></div>
       <div class="sh-card bk-card is-import is-boot" role="dialog" aria-modal="true" aria-label="本机数据读取回执">
         <div class="sh-head bk-head">
@@ -497,11 +510,11 @@
           <div class="bk-warn">${warn.join('')}</div>
           <div class="bk-note">
             <div><b>不替你猜</b>：坏掉的记录可能是写一半被截断，也可能是别的脚本改过；墨卷不自动修、不自动删。</div>
-            <div><b>想找回来</b>：先在下面下载原始内容收好，再用「墨斋 · 卷档管理」的备份恢复。</div>
+            ${recoverHint}
             <div>读不出来的键：${r.items.map((x) => esc(x.key)).join('、')}</div>
             <div class="bk-swipe">清单看不全时，可上下滑动。</div>
           </div>
-          ${group('读不出来的正文', cnt)}${group('读不出来的配置', cfg)}
+          ${group('读不出来的正文', cnt)}${group('读不出来的配置', cfg)}${group('读不出来的目录缓存', cacheItems)}
         </div>
         <div class="bk-acts">
           <button class="btn btn-ghost" data-action="boot-download">下载原始内容</button>
@@ -510,8 +523,8 @@
       </div>`;
   }
   function paintBootReport(root, r) {
-    /* 含正文或音色读坏时换一组说法：纯配置场景逐字沿用 v221，已有断言照旧 */
-    if (r.items.some((x) => x.scope === 'content' || x.scope === 'voice')) { paintMixedReport(root, r); return; }
+    /* 含正文、音色或目录缓存读坏时换一组说法：纯配置场景逐字沿用 v221，已有断言照旧 */
+    if (r.items.some((x) => x.scope === 'content' || x.scope === 'voice' || x.scope === 'cache')) { paintMixedReport(root, r); return; }
     const keptN = r.items.filter((x) => x.kept).length;
     const warn = [
       '<div><b>这次打开用的是空名册</b>：本机有 ' + r.items.length
@@ -550,14 +563,32 @@
       </div>`;
   }
   /* 正文读坏发生在开卷的 await 里：排到微任务里再摆，别和 go('shelf') 抢 DOM。
-     只要还有别的回执开着就不抢，墨斋常驻入口一直亮着，随时能点开。 */
+     启动回执已经开着时，新读坏一处要当场补进同一张清单（保留滚动与焦点），
+     别让回执上的数字停在刚打开那一刻；别的回执（导入 / 缓存）照旧不抢。 */
   let brokenReportPending = false;
+  function refreshBootReport() {
+    const r = ui.importReport, root = $('#importReport');
+    if (!r || r.kind !== 'boot' || !root) return;
+    const act = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.action;
+    const body = root.querySelector('.bk-body');
+    const scrollTop = body ? body.scrollTop : 0;
+    r.items = bootBroken.map((x) => ({ key: x.key, label: x.label, len: x.len, kept: x.kept, scope: x.scope || 'config' }));
+    paintImportReport();
+    const nextBody = root.querySelector('.bk-body');
+    if (nextBody) nextBody.scrollTop = scrollTop;
+    if (act) {
+      const btn = Array.from(root.querySelectorAll('.bk-acts button')).find((b) => b.dataset.action === act);
+      if (btn) btn.focus({ preventScroll: true });
+    }
+  }
   function scheduleBrokenReport() {
     if (brokenReportPending) return;
     brokenReportPending = true;
     Promise.resolve().then(() => {
       brokenReportPending = false;
-      if (ui.importReport) return;
+      if (ui.importReport) { refreshBootReport(); return; }
+      /* 目录缓存可重新联网取，不单独为它拦一道；墨斋常驻入口仍能看到清单 */
+      if (bootBroken.every((x) => x.scope === 'cache')) return;
       showBootReport();
     });
   }
@@ -1142,7 +1173,7 @@
       catch (_) { /* 副本也写不下：回执里据实说，请用户先下载 */ }
     }
     bootBroken.push({ key, label, raw, len: raw.length, kept, scope });
-    if (scope === 'content' || scope === 'voice') scheduleBrokenReport();
+    if (scope === 'content' || scope === 'voice' || scope === 'cache') scheduleBrokenReport();
   }
   /* 启动期：只要这个键读坏过，就一次都不许写回原处（哪怕副本已经留成）。
      运行期：只有「副本没留成、用户也还没下载收好」才锁写入，避免把唯一一份
@@ -9793,6 +9824,13 @@ MJ.sources.register({
     v.setHost({ onBroken: noteBroken, locked: bootKeyLocked, lockWarn: bootLockWarn });
     try { v.getConfig(); } catch (e) { /* 启动主动读一次，好把读坏的音色凑进清单 */ }
   }
+  /* v225：维基文库目录缓存也接进同一本读坏账与写回锁 */
+  function bindTocHost() {
+    const w = window.MJ && window.MJ.wikisource;
+    if (!w || !w.setHost) return;
+    w.setHost({ onBroken: noteBroken, locked: bootKeyLocked, lockWarn: bootLockWarn });
+    try { w.read(); } catch (e) { /* 启动主动读一次，把读坏的目录缓存凑进清单 */ }
+  }
   const SILENT_WAV = 'data:audio/wav;base64,UklGRmQGAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YUAGAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA';
 
   const speechOK = () => 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
@@ -15358,6 +15396,7 @@ MJ.sources.register({
   /* 书源：内置源在脚本载入时已同步进索引（首屏即有书）；这里再聚合在线源与自定义源 */
   sourcesReady = restoreCustomSources();
   bindVoiceHost();
+  bindTocHost();
   /* 弹窗是 append/remove 的，盯着 body 的子节点变化来同步 inert 与焦点归还 */
   watchModals();
   render();
@@ -15365,7 +15404,8 @@ MJ.sources.register({
      读坏已经由 load() / customSources() / disabledSources() 登记并留过副本，这里只补登记。 */
   readLSConfig(CUSTOM_SRC_KEY, [], '书源代码', true);
   readLSConfig(OFF_SRC_KEY, [], '停用名单', true);
-  if (bootBroken.length) showBootReport();
+  /* 只有目录缓存读坏时不拦一道：可重建、不丢书，墨斋常驻入口仍能看到清单 */
+  if (bootBroken.length && !bootBroken.every((x) => x.scope === 'cache')) showBootReport();
   sourcesReady.then(() => {
     renderNav(ui.nav);
     if (!$('#reader')) render();

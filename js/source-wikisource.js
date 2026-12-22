@@ -538,8 +538,27 @@
   const TOC_KEY = 'mojuan.toc.v1';
   const TOC_TTL = 7 * 24 * 3600 * 1000;
   const TOC_MAX = 60;
+  /* v225：目录缓存读坏也先留底，不悄悄覆盖唯一一份原文。
+     宿主注入 onBroken / locked / lockWarn；没有宿主时保持旧行为。 */
+  let tocHost = null;
+  function setHost(h) { tocHost = h; }
+  const TOC_LABEL = '在线目录缓存';
+  function tocLocked() { return !!(tocHost && tocHost.locked && tocHost.locked(TOC_KEY)); }
+  function tocLockWarn() { if (tocHost && tocHost.lockWarn) tocHost.lockWarn(); }
   function tocStore() {
-    try { return JSON.parse(localStorage.getItem(TOC_KEY) || '{}') || {}; } catch (e) { return {}; }
+    let raw;
+    try { raw = localStorage.getItem(TOC_KEY); }
+    catch (e) { return {}; } /* 存储整体不可用：走旧路径，不谎报成「内容坏了」 */
+    if (raw == null || raw === '') return {};
+    let v;
+    try {
+      v = JSON.parse(raw);
+      if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('shape');
+    } catch (e) {
+      if (tocHost && tocHost.onBroken) tocHost.onBroken(TOC_KEY, TOC_LABEL, raw, 'cache');
+      return {};
+    }
+    return v;
   }
   /* 缓存里除标题外还存每章的 page（子页名）。否则刷新后 getChapter 拿不到章节定位，
      每次开卷都得重新联网取一遍目录（3–8 秒）。 */
@@ -561,13 +580,15 @@
   function touchToc(id, rec) {
     const now = Date.now();
     if (now - (Number(rec.t) || 0) < 3600 * 1000) return;
+    if (tocLocked()) { tocLockWarn(); return; }
     try {
       const all = tocStore();
       if (all[id]) { all[id].t = now; localStorage.setItem(TOC_KEY, JSON.stringify(all)); }
-    } catch (e) { /* 忽略 */ }
+    } catch (e) { /* 存不下就算了，下次再取 */ }
   }
   function saveToc(id, chapters) {
     if (!chapters || chapters.length < 2) return;
+    if (tocLocked()) { tocLockWarn(); return; }
     try {
       const all = tocStore();
       all[id] = {
@@ -676,6 +697,7 @@
   };
 
   global.MJ = global.MJ || {};
+  global.MJ.wikisource = { setHost, TOC_KEY, read: tocStore, save: saveToc };
   if (global.MJ.sources) global.MJ.sources.register(source);
 
   /* —— 想写自己的书源？照下面这个骨架返回一个对象即可 ——
