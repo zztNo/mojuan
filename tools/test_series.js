@@ -135,12 +135,15 @@ const jumpLastChapter = async (p) => {
         ? document.querySelector('#listenPlay').getAttribute('aria-label') : '',
       pos: (JSON.parse(localStorage.getItem('mojuan.state.v1')).listenPos || {}),
       spokeTail: (window.__tts.__spoke || []).slice(-3).join(' '),
+      spokeAll: (window.__tts.__spoke || []).join('\n'),
       progress: (JSON.parse(localStorage.getItem('mojuan.state.v1')).progress || {}).daodejing || null
     }));
     ok('C7 第一卷 ' + (n - 1) + ' 章念完自动接上《道德经》', moved === true, after.book);
     ok('C8 换卷后从第一章重新开始', /第一章|道可道/.test(after.ch) || after.ch.length > 0, after.ch);
     ok('C9 换卷后继续播放（不是停在暂停态）', after.speaking === '暂停', after.speaking);
-    ok('C10 新一卷念的确实是它的正文', /道可道|天下皆知|上善若水/.test(after.spokeTail), after.spokeTail);
+    ok('C10 新一卷念的确实是它的正文', /道可道/.test(after.spokeAll)
+      && /道可道|天下皆知|上善若水|此两者|玄之又玄|第二章/.test(after.spokeTail)
+      && !/关关雎鸠|窈窕淑女|殷武/.test(after.spokeTail), after.spokeTail);
     ok('C11 换卷不留下上一卷的续听位置', !after.pos.shijing || after.pos.shijing.sentIndex === undefined
       || after.pos.shijing.ch !== 1, JSON.stringify(after.pos));
 

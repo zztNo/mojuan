@@ -566,6 +566,7 @@
      启动回执已经开着时，新读坏一处要当场补进同一张清单（保留滚动与焦点），
      别让回执上的数字停在刚打开那一刻；别的回执（导入 / 缓存）照旧不抢。 */
   let brokenReportPending = false;
+  let brokenReportGen = 0;
   function refreshBootReport() {
     const r = ui.importReport, root = $('#importReport');
     if (!r || r.kind !== 'boot' || !root) return;
@@ -584,8 +585,10 @@
   function scheduleBrokenReport() {
     if (brokenReportPending) return;
     brokenReportPending = true;
+    const gen = brokenReportGen;
     Promise.resolve().then(() => {
       brokenReportPending = false;
+      if (gen !== brokenReportGen) return;
       if (ui.importReport) { refreshBootReport(); return; }
       /* 目录缓存可重新联网取，不单独为它拦一道；墨斋常驻入口仍能看到清单 */
       if (bootBroken.every((x) => x.scope === 'cache')) return;
@@ -3560,13 +3563,15 @@ MJ.sources.register({
   }
   function dangerResetSpec() {
     const s = state, rows = [];
-    let del = [], contentN = 0;
+    let del = [], contentN = 0, bkN = 0;
     try {
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
         if (k && (k === KEY || k.indexOf('mojuan.') === 0)) {
           del.push(k);
-          if (k.indexOf('mojuan.content.') === 0) contentN++;
+          /* 读坏时另存的 .broken 留底不是正文卷：别混进「本机存的正文」里 */
+          if (k.indexOf('mojuan.content.') === 0 && !brokenCopyKey(k)) contentN++;
+          if (brokenCopyKey(k)) bkN++;
         }
       }
     } catch (e) { /* 存储不可用：清单就按 state 里数得清的摆 */ }
@@ -3585,12 +3590,22 @@ MJ.sources.register({
     dRow(rows, '读墨与听墨的账', '按卷听时', dKeys(s.listenBooks), 'jade');
     dRow(rows, '读墨与听墨的账', '开卷打卡', ((s.checkin || {}).hist || []).length);
     dRow(rows, '独立配置与缓存', '要清掉的存储键', del.length);
+    dRow(rows, '独立配置与缓存', '读坏原文留底', bkN, 'cinnabar');
+    /* 这批留底是唯一一份读坏原文，清了就再没地方找，得在落笔前说清 */
+    let brokenWarn = '';
+    if (bootBroken.length && !bootRawSaved) {
+      brokenWarn = '<div><b>本机还有 ' + bootBroken.length + ' 处读坏的数据没下载收好</b>'
+        + (bkN ? '（其中 ' + bkN + ' 份原文留底）' : '（副本没能留在磁盘上）')
+        + '：清空会把坏原键与留底一并永久抹掉，之后既找不回也下载不了；'
+        + '先到「墨斋 · 其他」点「本机数据读不出来」下载原始内容收好，再清空。</div>';
+    }
     return {
       title: '清空全部数据 · 先看一眼',
       badge: '不可撤销',
       meta: '本机现有 <b>' + (s.shelf || []).length + '</b> 卷藏卷 · <b>' + (s.localBooks || []).length
         + '</b> 卷本地卷 · 共 <b>' + del.length + '</b> 个存储键',
-      warn: '<b>清空不是只重置设置</b>：藏卷、进度、笔记、封面、读墨与听墨的账，连同自定义书源、在线音色配置、WebDAV 配置与目录缓存一并清掉，不能撤销；想留底先导出一份备份。',
+      warn: '<b>清空不是只重置设置</b>：藏卷、进度、笔记、封面、读墨与听墨的账，连同自定义书源、在线音色配置、WebDAV 配置与目录缓存一并清掉，不能撤销；想留底先导出一份备份。'
+        + brokenWarn,
       note: [
         '<b>会清</b>：下面每一行都按这台设备此刻真有的记录数出来，包括 <b>mojuan.*</b> 下那些独立配置与缓存键。',
         '<b>不会动</b>：浏览器之外的文件、已经下载过的备份与导出过的图片，都不在这台设备的存储里。'
@@ -14191,6 +14206,7 @@ MJ.sources.register({
         askDanger(dangerResetSpec()).then((yes) => {
           if (!yes) return;
           const ids = state.localBooks.map((b) => b.id);
+          const hadBroken = bootBroken.length > 0;
           /* 所有 mojuan.* 键一起清：自定义书源、停用的源、在线音色 key、目录缓存
              原来都会残留，用户以为「清空」了其实还留着配置和大块缓存。 */
           try {
@@ -14201,13 +14217,25 @@ MJ.sources.register({
             }
             del.forEach((k) => localStorage.removeItem(k));
           } catch (e) { /* 存储不可用 */ }
+          /* 坏原键与 .broken 留底都抹掉了，会话账、回执与写回锁要一起收掉；
+             否则清单还说「本机副本 N 处、可下载」，没留底时还会一直拦着存档。 */
+          brokenReportGen++;
+          bootBroken.length = 0;
+          bootRawSaved = false;
+          if (ui.importReport && ui.importReport.kind === 'boot') {
+            const root = $('#importReport');
+            if (root) { mjExitCancel(root); root.remove(); }
+            ui.importReport = null;
+            syncModalInert();
+          }
           state = structuredClone(DEFAULTS); state.v = 5;
           coversDirty = false; /* 刚清空，别又写一个空的封面键回来 */
           save();
           ids.forEach((x) => { deleteContent(x).catch(() => {}); delete contentCache[x]; });
           /* 听书音频缓存是另一个 IndexedDB，不清会白占几十 MB */
           try { indexedDB.deleteDatabase(AUDIO_DB); } catch (e) {}
-          applyTheme(); go('shelf'); toast('已恢复初始状态');
+          applyTheme(); go('shelf');
+          toast('已恢复初始状态' + (hadBroken ? '；读坏的本机数据与留底也一并清掉' : ''));
         });
         break;
       /* 阅读器 */
