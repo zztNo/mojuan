@@ -911,6 +911,7 @@ body[data-theme="night"] .iy-sum b { color: color-mix(in srgb, var(--jade) 72%, 
 .bk-warn b { font-weight: 600; color: var(--cinnabar); }
 /* 导出回执：完整说青竹，含敏感配置另起一行，别与覆盖那张朱砂单子混了 */
 #backupExport { position: fixed; inset: 0; z-index: 300; display: flex; align-items: center; justify-content: center; }
+#backupCompare { position: fixed; inset: 0; z-index: 300; display: flex; align-items: center; justify-content: center; }
 .sh-card.bk-card.is-export { box-shadow: 0 0 0 1px color-mix(in srgb, var(--jade) 26%, transparent), 0 18px 60px rgba(0, 0, 0, .18); }
 .bk-ok { margin: 8px 0 2px; padding: 9px 10px; border-radius: 7px;
   border: 1px solid color-mix(in srgb, var(--jade) 38%, transparent);

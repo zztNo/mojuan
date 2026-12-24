@@ -3042,6 +3042,142 @@ MJ.sources.register({
     const root = $('#backupExport');
     if (root) mjExitDo(root, 'mj-fade-out', () => root.remove());
   }
+  /* ---------- 两份备份比对：只读，不写任何本机数据 ----------
+     攒了几份备份时，到底恢复哪一份只能靠文件名猜。这里把两份备份里的藏卷、
+     正文、笔记、账、配置与读坏留底按导出回执同一套口径数出来，只摆差别，
+     不提供恢复按钮、不碰 localStorage / state；想恢复回墨斋走原来的入口。 */
+  let backupCompare = null;
+  const cKeys = (o) => Object.keys(o || {}).length;
+  const cItems = (o) => Object.keys(o || {}).reduce((s, k) => s + (Array.isArray(o[k]) ? o[k].length : 0), 0);
+  const CMP_FIELDS = [
+    ['藏卷', (o, s) => (s.shelf || []).length],
+    ['本地卷', (o, s) => (s.localBooks || []).length],
+    ['本地卷正文', (o) => cKeys(o.contents)],
+    ['读墨进度', (o, s) => cKeys(s.progress)],
+    ['听书位置', (o, s) => cKeys(s.listenPos)],
+    ['读完标记', (o, s) => cKeys(s.finished)],
+    ['卷签', (o, s) => cItems(s.bookmarks)],
+    ['划线批注', (o, s) => cItems(s.annotations)],
+    ['整卷备注', (o, s) => cKeys(s.bookNotes)],
+    ['封面图', (o, s) => cKeys(s.covers)],
+    ['书单与订阅', (o, s) => (s.lists || []).length + (s.subscriptions || []).length],
+    ['读墨按日账', (o, s) => cKeys(s.readLog)],
+    ['听墨按日账', (o, s) => cKeys(s.listenLog)],
+    ['按卷听时', (o, s) => cKeys(s.listenBooks)],
+    ['开卷打卡', (o, s) => ((s.checkin || {}).hist || []).length],
+    ['独立配置', (o) => cKeys(o.extras)],
+    ['读坏原文留底', (o) => cKeys(o.brokenCopies)]
+  ];
+  function parseBackupForCompare(text, name, size) {
+    let obj;
+    try { obj = JSON.parse(String(text).replace(/^\uFEFF/, '')); }
+    catch (e) { throw new Error('不是有效的备份 JSON'); }
+    if (!obj || obj.app !== BACKUP_APP || !obj.state || typeof obj.state !== 'object') {
+      throw new Error('这不是墨卷备份文件');
+    }
+    if (Number(obj.version) > BACKUP_VER) throw new Error('这份备份来自更新版本的墨卷，请先升级后再比对');
+    const s = obj.state;
+    const d = new Date(obj.exportedAt || '');
+    const hasTime = !isNaN(d.getTime());
+    const p2 = (n) => String(n).padStart(2, '0');
+    const when = hasTime ? d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate())
+      + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes()) : '未标导出时间';
+    return {
+      name: name || '未命名文件', size: size || 0, when, ms: hasTime ? d.getTime() : -1,
+      stat: CMP_FIELDS.map(([label, fn]) => ({ label, n: Number(fn(obj, s)) || 0 }))
+    };
+  }
+  function paintBackupCompare() {
+    const root = $('#backupCompare');
+    if (!root || !backupCompare) return;
+    const a = backupCompare.a, b = backupCompare.b;
+    const sizeText = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+    const card = (tag, x) => `<div class="bk-group"><h4>${tag} · ${x ? esc(x.name) : '还没选'}</h4>`
+      + (x ? `<div class="bk-meta">${esc(x.when)} · ${sizeText(x.size)} · 藏卷 <b>${x.stat[0].n}</b> · 本地卷正文 <b>${x.stat[2].n}</b> · 独立配置 <b>${x.stat[15].n}</b></div>` : '')
+      + '</div>';
+    const rows = [];
+    let aMore = 0, bMore = 0;
+    if (a && b) {
+      a.stat.forEach((row, i) => {
+        const av = row.n, bv = b.stat[i].n;
+        if (av === bv) return;
+        if (av > bv) aMore++; else bMore++;
+        rows.push(`<div class="bk-row"><span>${esc(row.label)}</span><b>甲 ${av} · 乙 ${bv}</b></div>`);
+      });
+    }
+    let box = '';
+    if (a && b) {
+      const newer = a.ms < 0 || b.ms < 0 ? '有两份没标导出时间，按内容看：'
+        : a.ms === b.ms ? '两份导出时间相同：'
+          : (a.ms > b.ms ? '甲更新：按导出时间看，甲晚一些。' : '乙更新：按导出时间看，乙晚一些。');
+      const same = rows.length === 0;
+      const warn = same
+        ? '<div><b>这两份逐项看一样</b>：卷数、正文、笔记、账与配置都数得出同样的数。</div>'
+        : '<div><b>有 ' + rows.length + ' 项不一样</b>：甲多 ' + aMore + ' 项、乙多 ' + bMore + ' 项；下面只摆不一样的那几行。</div>';
+      const bk = [];
+      if (a.stat[a.stat.length - 1].n) bk.push('甲带 ' + a.stat[a.stat.length - 1].n + ' 份读坏原文留底');
+      if (b.stat[b.stat.length - 1].n) bk.push('乙带 ' + b.stat[b.stat.length - 1].n + ' 份读坏原文留底');
+      box = `<div class="bk-warn">${esc(newer)}${warn}${bk.length
+        ? '<div>' + esc(bk.join('；')) + '：只是原文留底，恢复时不会写回原键。</div>' : ''}</div>`;
+    } else {
+      box = '<div class="bk-note"><div><b>只读，不改动</b>：这两份文件只在当前页面里比一比，不会写进本机，也不会替你恢复。</div>'
+        + '<div><b>再看一眼</b>：' + (a || b ? '再选另一份就能看出差别。' : '依次选两份导出的 .json 备份。')
+        + '想恢复哪一份，回墨斋点「从备份恢复」或「合并备份」。</div></div>';
+    }
+    root.innerHTML = `<div class="sh-backdrop" data-action="backup-compare-close"></div>
+      <div class="sh-card bk-card is-compare" role="dialog" aria-modal="true" aria-label="比对两份备份">
+        <div class="sh-head bk-head">
+          <div class="bk-title"><b>比对两份备份</b><em>只看差别</em></div>
+          <button class="icon-btn" data-action="backup-compare-close" aria-label="关闭">${icon('close', 'ic-sm')}</button>
+        </div>
+        <div class="sh-body bk-body">
+          ${card('甲', a)}${card('乙', b)}
+          ${box}
+          ${a && b ? `<div class="bk-group"><h4>不一样的地方</h4><div class="bk-grid">${rows.join('') || '<div class="bk-empty">逐项都一样</div>'}</div></div>`
+            + '<div class="bk-note"><div><b>只比对，不改动</b>：想恢复哪一份，回墨斋点「从备份恢复」或「合并备份」；清单按两份文件里的真实字段数出来，不另估一套。</div></div>' : ''}
+        </div>
+        <div class="bk-acts">
+          <button class="btn btn-ghost" data-action="compare-pick-a">${a ? '换掉甲' : '选第一份'}</button>
+          <button class="btn btn-ghost" data-action="compare-pick-b">${b ? '换掉乙' : '选第二份'}</button>
+          <button class="btn btn-primary" data-action="backup-compare-close">知道了</button>
+        </div>
+      </div>`;
+  }
+  function showBackupCompare() {
+    let root = $('#backupCompare');
+    if (!root) { root = document.createElement('div'); root.id = 'backupCompare'; document.body.appendChild(root); }
+    mjExitCancel(root);
+    backupCompare = { a: null, b: null };
+    paintBackupCompare();
+    syncModalInert();
+    const first = root.querySelector('.bk-acts [data-action="compare-pick-a"]');
+    if (first) first.focus({ preventScroll: true });
+  }
+  function closeBackupCompare() {
+    if (!backupCompare) return;
+    backupCompare = null;
+    const root = $('#backupCompare');
+    if (root) mjExitDo(root, 'mj-fade-out', () => root.remove());
+  }
+  function pickBackupCompare(which) {
+    const inp = $('#backupFileInput');
+    if (inp) { inp.dataset.mode = 'compare-' + which; inp.click(); }
+  }
+  function readBackupCompare(which, f) {
+    if (!backupCompare || !f) return;
+    const fr = new FileReader();
+    fr.onload = () => {
+      if (!backupCompare) return;
+      try {
+        backupCompare[which] = parseBackupForCompare(fr.result, f.name, f.size);
+        paintBackupCompare();
+      } catch (e) {
+        toast('这份没能拿来比对：' + ((e && e.message) || '格式不对'));
+      }
+    };
+    fr.onerror = () => toast('备份文件读取失败');
+    fr.readAsText(f, 'utf-8');
+  }
   async function exportBackup() {
     toast('正在整理备份…');
     try {
@@ -7393,6 +7529,7 @@ MJ.sources.register({
         <div class="setting-row" data-action="export-backup">${icon('clock')}<div class="st">导出完整备份<small>藏卷、进度、笔记、封面、设置、自定义书源与在线音色、本地卷正文，存成一个 JSON 文件</small></div>${icon('right', 'ic-sm')}</div>
         <div class="setting-row" data-action="import-backup">${icon('book')}<div class="st">从备份恢复<small>选择之前导出的 .json，会覆盖当前所有数据</small></div>${icon('right', 'ic-sm')}</div>
         <div class="setting-row" data-action="merge-backup">${icon('book')}<div class="st">合并备份（只补不删）<small>换设备、多台同步时用：只补上本机没有的卷与更新的进度，已有的内容与设置不动</small></div>${icon('right', 'ic-sm')}</div>
+        <div class="setting-row" data-action="compare-backups">${icon('clock')}<div class="st">比对两份备份<small>选两份导出的 .json，只看哪份更新、哪份多带了什么；只读，不改动本机数据</small></div>${icon('right', 'ic-sm')}</div>
         <div class="setting-row" data-action="export-book-notes">${icon('brush')}<div class="st">导出书籍备注<small>把每本书的整书备注整理成一个 TXT</small></div>${icon('right', 'ic-sm')}</div>
         <div class="setting-row" data-action="webdav-config">${icon('store')}<div class="st">WebDAV 云备份<small>${state.webdav && state.webdav.url ? '已配置 · 可上传 / 恢复' : '填一个支持跨域的 WebDAV 地址，上传或恢复备份'}</small></div>${icon('right', 'ic-sm')}</div>
         <div class="setting-row" data-action="export-annotations">${icon('brush')}<div class="st">导出划线与批注<small>${noteFilterActive() ? '按「我的笔记」当前的搜索 / 按卷 / 颜色筛选导出' : '把所有卷的笔记整理成一个 TXT'}，方便留存或搬运</small></div>${icon('right', 'ic-sm')}</div>
@@ -12308,7 +12445,7 @@ MJ.sources.register({
      键盘 Tab 几下就跑到后面的书卡上了，读屏也会把整页再念一遍。
      这里按「有没有弹窗」统一给主干设 inert，弹窗一关就还回去。
      弹窗是 append / remove 的，用 body 的 childList 观察最省事，不必每处开关都改。 */
-  const MODAL_SELS = ['#shortcutHelp', '#dayDetail', '#inkMonth', '#inkYear', '#backupReview', '#backupExport', '#importPreview', '#importReport', '#dangerReview', '#monthCal', '#yearReport', '#yearCompare', '#yearCard', '#finishCard', '#quoteCard', '#quoteSheet', '#annNote', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
+  const MODAL_SELS = ['#shortcutHelp', '#dayDetail', '#inkMonth', '#inkYear', '#backupReview', '#backupExport', '#backupCompare', '#importPreview', '#importReport', '#dangerReview', '#monthCal', '#yearReport', '#yearCompare', '#yearCard', '#finishCard', '#quoteCard', '#quoteSheet', '#annNote', '#metaModal', '#sourceModal', '#coverModal', '#shelfMenu', '#shelfActions', '#voiceModal'];
   let modalWasOpen = false;
   function findOpenModal() {
     for (let i = 0; i < MODAL_SELS.length; i++) {
@@ -13246,6 +13383,10 @@ MJ.sources.register({
       }
       case 'check-sources': checkSources(); break;
       case 'export-backup': exportBackup(); break;
+      case 'compare-backups': showBackupCompare(); break;
+      case 'compare-pick-a': pickBackupCompare('a'); break;
+      case 'compare-pick-b': pickBackupCompare('b'); break;
+      case 'backup-compare-close': closeBackupCompare(); break;
       case 'backup-merge-go':
       case 'backup-overwrite-go': answerBackupReview(true); break;
       case 'backup-merge-cancel':
@@ -15061,6 +15202,8 @@ MJ.sources.register({
       }
       /* 导出回执只是交代一声：Esc / 遮罩 / 关闭都收起，不碰任何数据 */
       if ($('#backupExport')) { closeBackupExport(); return; }
+      /* 备份比对是纯只读：Esc 收起，不碰任何数据 */
+      if ($('#backupCompare')) { closeBackupCompare(); return; }
       /* 导入前卷单：Esc = 先不导入，零写入，解析缓存也一并丢掉 */
       if ($('#importPreview')) { answerImportPreview(false); return; }
       /* 导入回执同理：账早已落盘，这里只是交代哪几卷没进来 */
@@ -15252,10 +15395,12 @@ MJ.sources.register({
   });
   $('#backupFileInput').addEventListener('change', (e) => {
     const f = e.target.files && e.target.files[0];
-    const mode = e.target.dataset.mode === 'merge' ? 'merge' : 'replace';
-    if (f) {
+    const mode = e.target.dataset.mode;
+    if (f && (mode === 'compare-a' || mode === 'compare-b')) {
+      readBackupCompare(mode === 'compare-a' ? 'a' : 'b', f);
+    } else if (f) {
       const fr = new FileReader();
-      fr.onload = () => restoreBackup(fr.result, mode);
+      fr.onload = () => restoreBackup(fr.result, mode === 'merge' ? 'merge' : 'replace');
       fr.onerror = () => toast('备份文件读取失败');
       fr.readAsText(f, 'utf-8');
     }
