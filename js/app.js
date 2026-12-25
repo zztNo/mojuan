@@ -3239,12 +3239,42 @@ MJ.sources.register({
         <label>账号（可选）<input id="wdUser" value="${esc(w.user || '')}" autocomplete="off"></label>
         <label>密码（可选）<input id="wdPass" type="password" value="${esc(w.pass || '')}" autocomplete="off"></label>
         <p class="mm-hint">账号密码只存本机浏览器，请勿在公用设备使用。目标服务需允许跨域访问，否则会失败；这不是墨卷能绕过的限制。</p>
+        <div class="bk-warn" id="wdWarn" hidden></div>
       </div>
       <div class="ce-foot"><div></div>
         <button class="btn btn-ghost" data-action="wd-download">覆盖恢复</button>
         <button class="btn btn-ghost" data-action="wd-merge" title="只补上本机没有的卷与更新的进度">合并</button>
         <button class="btn btn-primary" data-action="wd-save">保存并上传</button></div></div>`;
     a11ySweep(root);
+  }
+  function webdavFields() {
+    return {
+      url: (($('#wdUrl') || {}).value || '').trim(),
+      user: (($('#wdUser') || {}).value || '').trim(),
+      pass: ($('#wdPass') || {}).value || ''
+    };
+  }
+  function webdavWarn(html) {
+    const box = $('#wdWarn');
+    if (!box) return;
+    if (html) { box.innerHTML = html; box.hidden = false; }
+    else { box.textContent = ''; box.hidden = true; }
+  }
+  /* 三条 WebDAV 入口先落盘配置再发请求：主名册没写进去时配置根本没记住，
+     这时既不上传也不恢复，内存回滚但表单原样留着，让人改完或留底后再试。 */
+  function webdavCommit() {
+    const before = Object.assign({}, state.webdav || {});
+    state.webdav = webdavFields();
+    const d = saveDetailed();
+    if (d.mainOK) { webdavWarn(''); return true; }
+    state.webdav = before;
+    const text = d.mainLocked
+      ? '<b>读坏的本机数据还没留底</b>：WebDAV 地址、账号和密码没能存下，这次没有上传或恢复；先在回执里点「下载原始内容」收好，再重试。'
+      : '<b>本机空间不足</b>：WebDAV 地址、账号和密码没能存下，这次没有上传或恢复；可到「墨斋 · 卷档管理」导出备份并清理封面图，再重试。';
+    webdavWarn(text);
+    toast(d.mainLocked ? 'WebDAV 配置没能存下：读坏的本机数据还没留底'
+      : 'WebDAV 配置没能存下：本机空间不足');
+    return false;
   }
 
   /* ---------- 合并恢复：只补不删 ----------
@@ -13534,33 +13564,9 @@ MJ.sources.register({
         break;
       }
       case 'webdav-config': openWebdavForm(); break;
-      case 'wd-save': {
-        state.webdav = {
-          url: (($('#wdUrl') || {}).value || '').trim(),
-          user: (($('#wdUser') || {}).value || '').trim(),
-          pass: ($('#wdPass') || {}).value || ''
-        };
-        save(); webdavUpload();
-        break;
-      }
-      case 'wd-download': {
-        state.webdav = Object.assign({}, state.webdav, {
-          url: (($('#wdUrl') || {}).value || '').trim(),
-          user: (($('#wdUser') || {}).value || '').trim(),
-          pass: ($('#wdPass') || {}).value || ''
-        });
-        save(); webdavDownload('replace');
-        break;
-      }
-      case 'wd-merge': {
-        state.webdav = Object.assign({}, state.webdav, {
-          url: (($('#wdUrl') || {}).value || '').trim(),
-          user: (($('#wdUser') || {}).value || '').trim(),
-          pass: ($('#wdPass') || {}).value || ''
-        });
-        save(); webdavDownload('merge');
-        break;
-      }
+      case 'wd-save': if (webdavCommit()) webdavUpload(); break;
+      case 'wd-download': if (webdavCommit()) webdavDownload('replace'); break;
+      case 'wd-merge': if (webdavCommit()) webdavDownload('merge'); break;
       case 'list-add': openListEditor('add'); break;
       case 'list-rename': openListEditor('rename', id); break;
       case 'list-pick': openListEditor('pick', id); break;
