@@ -1567,6 +1567,10 @@
     return mb >= 0.1 ? mb.toFixed(1) + ' MB' : Math.max(1, Math.round(bytes / 1024)) + ' KB';
   }
   let saveWarned = false, saveWarnAt = 0;
+  /* v229：主名册最近一次没写进去时，别让紧跟其后的「已保存 / 已置顶」把真话盖掉。
+     记在这里，不靠 warnSave 的冷却提示，所以冷却期内连着失败也照样拦。 */
+  let lastSaveFail = null;
+  const SAVE_FAIL_WORDS = /没能|失败|不足|留底|没存下|未保存|空间|已满|收好/;
   /* 封面只在被改动时才写自己的键；写失败冷却 30 秒再试，别让每次翻页都
      白序列化几 MB。改动封面的入口统一调 markCoversDirty()。 */
   let coversDirty = false, coverRetryAt = 0;
@@ -1611,6 +1615,7 @@
       /* 失败必须留着标记：靠 coverRetryAt 节流，冷却过后的下一次存档自动补写。
          早先无条件清掉，结果内存里是新封面、磁盘上永远旧值，重启就丢。 */
     }
+    lastSaveFail = mainOK ? null : { at: Date.now(), locked: !!mainLocked };
     return { mainOK, coverOK, mainLocked, coverLocked };
   }
   function save() {
@@ -1740,6 +1745,12 @@
   function yesterday() { return ymd(new Date(Date.now() - 86400000)); }
   let toastTimer;
   function toast(msg) {
+    if (lastSaveFail && Date.now() - lastSaveFail.at < 1200 && !SAVE_FAIL_WORDS.test(msg)) {
+      msg = lastSaveFail.locked
+        ? '读坏的本机数据还没留底：这次改动没能保存，先下载原始内容收好'
+        : '本机空间不足：这次改动没能保存，先导出备份并清理封面图';
+      lastSaveFail = null;
+    }
     const t = $('#toast'); t.textContent = msg; t.classList.add('show');
     clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 1900);
   }
