@@ -1109,6 +1109,9 @@
       /* 卷都不要了，按卷记的听时也别留着：同一 id 再导入一卷，
          旧卷的听时会被当成新卷的账印在详情页上 */
       if (state.listenBooks) delete state.listenBooks[x];
+      if (state.listenBookDays) Object.keys(state.listenBookDays).forEach((d) => {
+        if (state.listenBookDays[d]) delete state.listenBookDays[d][x];
+      });
       delete state.covers[x]; markCoversDirty();
       delete state.bookmarks[x];
       delete state.annotations[x];
@@ -1231,6 +1234,10 @@
        说不清「哪几卷听得最多、这一卷搭进去多少工夫」——书架上那枚「听」印、
        书肆「接着听」行想说的是后面这件事。只记听书的秒数，不掺读。 */
     listenBooks: {},
+    /* 听墨按卷按日账：{ 'YYYY-MM-DD': { [id]: 秒 } }。listenBooks 只说每卷一共听了多久、
+       listenLog 只说每天听了多久，谁也说不出「这天听了哪几卷」。这笔账与两者每秒同记，
+       老备份没有就不编；最多留 400 天。 */
+    listenBookDays: {},
     /* 阅读事件流：每次翻章记一条 {t, id, ch}，用于时间轴。最多留 500 条。 */
     readEvents: [],
     /* 读速样本：{[id]: {sec, n}}，n 为「读完/离开某章」的次数，sec 为累计秒数。
@@ -1516,6 +1523,34 @@
           if (keys.length <= 200) return out;
           const keep = {};
           keys.sort((a, b) => out[b] - out[a]).slice(0, 200).forEach((k) => { keep[k] = out[k]; });
+          return keep;
+        })(),
+        /* 听墨按卷按日账：只留真正日期键与正数秒数，脏卷 id 与零头丢掉；
+           日子涨过 400 天留最近 400 天，免得长期备份越滚越大。 */
+        listenBookDays: (function () {
+          const src = (raw || {}).listenBookDays, out = {};
+          if (!src || typeof src !== 'object' || Array.isArray(src)) return out;
+          Object.keys(src).slice(0, 800).forEach((d) => {
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return;
+            const dt = new Date(d + 'T00:00:00');
+            if (isNaN(dt.getTime())
+              || dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0')
+                + '-' + String(dt.getDate()).padStart(2, '0') !== d) return;
+            const m = src[d];
+            if (!m || typeof m !== 'object' || Array.isArray(m)) return;
+            const day = {};
+            Object.keys(m).forEach((id) => {
+              if (!id || id === 'undefined' || id === 'null') return;
+              const v = Number(m[id]);
+              if (!Number.isFinite(v) || v <= 0) return;
+              day[id] = Math.round(v);
+            });
+            if (Object.keys(day).length) out[d] = day;
+          });
+          const ds = Object.keys(out).sort();
+          if (ds.length <= 400) return out;
+          const keep = {};
+          ds.slice(-400).forEach((d) => { keep[d] = out[d]; });
           return keep;
         })(),
         pace: Object.assign({}, DEFAULTS.pace, (raw || {}).pace || {}),
@@ -2985,6 +3020,7 @@ MJ.sources.register({
     add('读墨与听墨的账', '读墨按日账', keys(s.readLog), 'cinnabar');
     add('读墨与听墨的账', '听墨按日账', keys(s.listenLog), 'jade');
     add('读墨与听墨的账', '按卷听时', keys(s.listenBooks), 'jade');
+    add('读墨与听墨的账', '听墨按卷按日账', listenBookDayEntries(s), 'jade');
     add('读墨与听墨的账', '开卷打卡', ((s.checkin || {}).hist || []).length);
     return rows;
   }
@@ -3075,6 +3111,7 @@ MJ.sources.register({
     ['读墨按日账', (o, s) => cKeys(s.readLog)],
     ['听墨按日账', (o, s) => cKeys(s.listenLog)],
     ['按卷听时', (o, s) => cKeys(s.listenBooks)],
+    ['听墨按卷按日账', (o, s) => listenBookDayEntries(s)],
     ['开卷打卡', (o, s) => ((s.checkin || {}).hist || []).length],
     ['独立配置', (o) => cKeys(o.extras)],
     ['读坏原文留底', (o) => cKeys(o.brokenCopies)]
@@ -3375,6 +3412,16 @@ MJ.sources.register({
     Object.keys(inc.listenBooks || {}).forEach((id) => {
       out.listenBooks[id] = Math.max(Number(out.listenBooks[id]) || 0, Number(inc.listenBooks[id]) || 0);
     });
+    /* 按日 × 按卷那笔账同样逐日逐卷取大：两边同一天听同一卷，不相加 */
+    out.listenBookDays = out.listenBookDays || {};
+    Object.keys(inc.listenBookDays || {}).forEach((d) => {
+      const im = inc.listenBookDays[d];
+      if (!im || typeof im !== 'object') return;
+      const om = out.listenBookDays[d] || (out.listenBookDays[d] = {});
+      Object.keys(im).forEach((id) => {
+        om[id] = Math.max(Number(om[id]) || 0, Number(im[id]) || 0);
+      });
+    });
     if (Array.isArray(inc.readEvents) && inc.readEvents.length) {
       const seen = new Set((out.readEvents || []).map((e) => e.t + '|' + e.id + '|' + e.ch));
       (inc.readEvents || []).forEach((e) => {
@@ -3451,6 +3498,7 @@ MJ.sources.register({
     add('读墨与听墨的账', '补上读墨按日账', changedKeys(A.readLog, B.readLog), 'cinnabar');
     add('读墨与听墨的账', '补上听墨按日账', changedKeys(A.listenLog, B.listenLog), 'jade');
     add('读墨与听墨的账', '补上按卷听时', changedKeys(A.listenBooks, B.listenBooks), 'jade');
+    add('读墨与听墨的账', '补上听墨按卷按日账', changedKeys(A.listenBookDays, B.listenBookDays), 'jade');
     add('读墨与听墨的账', '补上翻章记录', arrGrown(A.readEvents, B.readEvents));
     add('读墨与听墨的账', '补上开卷打卡', arrGrown((A.checkin || {}).hist, (B.checkin || {}).hist));
     return rows;
@@ -3489,12 +3537,14 @@ MJ.sources.register({
     lose('读墨按日账', missing(A.readLog, B.readLog));
     lose('听墨按日账', missing(A.listenLog, B.listenLog), 'jade');
     lose('按卷听时', missing(A.listenBooks, B.listenBooks), 'jade');
+    lose('听墨按卷按日账', missing(A.listenBookDays, B.listenBookDays), 'jade');
     lose('翻章记录 · 打卡', shrunk(A.readEvents, B.readEvents) + shrunk((A.checkin || {}).hist, (B.checkin || {}).hist));
 
     /* 覆盖不取大、不相加：同一天两边都记过，直接按备份那份，可能比本机短 */
     swap('同名卷的读墨进度', changed(A.progress, B.progress));
     swap('重合那几天的读墨账', changed(A.readLog, B.readLog), 'cinnabar');
     swap('重合那几天的听墨账', changed(A.listenLog, B.listenLog), 'jade');
+    swap('重合那几天的按卷听墨账', changed(A.listenBookDays, B.listenBookDays), 'jade');
     swap('累计读墨 / 听墨总账', ((Number(A.seconds) || 0) !== (Number(B.seconds) || 0)
       || (Number(A.listenSeconds) || 0) !== (Number(B.listenSeconds) || 0)) ? 1 : 0);
     swap('当前阅读设置', JSON.stringify(A.settings || {}) !== JSON.stringify(B.settings || {}) ? 1 : 0);
@@ -3716,6 +3766,8 @@ MJ.sources.register({
     dRow(rows, '这几卷连同', '读墨进度', cnt((id) => s.progress[id]), 'cinnabar');
     dRow(rows, '这几卷连同', '听书位置', cnt((id) => s.listenPos[id]), 'jade');
     dRow(rows, '这几卷连同', '按卷听时', cnt((id) => s.listenBooks && s.listenBooks[id]), 'jade');
+    dRow(rows, '这几卷连同', '听墨按卷按日账', cnt((id) =>
+      Object.keys(s.listenBookDays || {}).some((d) => s.listenBookDays[d] && s.listenBookDays[d][id])), 'jade');
     dRow(rows, '这几卷连同', '卷签与划线批注', ids.reduce((n, id) =>
       n + ((s.bookmarks[id] || []).length) + ((s.annotations[id] || []).length), 0));
     dRow(rows, '这几卷连同', '整卷备注与封面', cnt((id) => (s.bookNotes && s.bookNotes[id]) || s.covers[id]));
@@ -3765,6 +3817,7 @@ MJ.sources.register({
     dRow(rows, '读墨与听墨的账', '读墨按日账', dKeys(s.readLog), 'cinnabar');
     dRow(rows, '读墨与听墨的账', '听墨按日账', dKeys(s.listenLog), 'jade');
     dRow(rows, '读墨与听墨的账', '按卷听时', dKeys(s.listenBooks), 'jade');
+    dRow(rows, '读墨与听墨的账', '听墨按卷按日账', listenBookDayEntries(s), 'jade');
     dRow(rows, '读墨与听墨的账', '开卷打卡', ((s.checkin || {}).hist || []).length);
     dRow(rows, '独立配置与缓存', '要清掉的存储键', del.length);
     dRow(rows, '独立配置与缓存', '读坏原文留底', bkN, 'cinnabar');
@@ -5889,13 +5942,24 @@ MJ.sources.register({
           }).join('')}</div>`;
       }).join('');
     }
+    /* 按卷听墨的按日账：有真账才列书名与时长；老备份没有这笔账就一行不多说，
+       绝不拿累计的 listenBooks 倒推「这天听了哪卷」。 */
+    const heardBooks = listenBookDayOf(day);
+    const heardHtml = heardBooks.length
+      ? `<div class="dd-book">
+          <div class="dd-book-head"><span class="dd-book-name">这天听了哪几卷</span>
+            <span class="dd-book-n">${heardBooks.length} 卷</span></div>
+          ${heardBooks.map((x) => `<div class="dd-ch"><i>听</i><span class="dd-ch-no">《${esc(x.b.title)}》</span>
+            <span class="dd-ch-ttl">${esc(durText(x.sec))}</span></div>`).join('')}
+        </div>`
+      : '';
     root.innerHTML = `<div class="sh-backdrop" data-action="close-day-detail"></div>
       <div class="sh-card dd-card" role="dialog" aria-label="${dayTxt}读墨细节">
         <div class="sh-head"><b>${dayTxt} · 周${dayWk}</b>
           <button class="icon-btn" data-action="close-day-detail" title="关闭">${icon('close', 'ic-sm')}</button></div>
         <div class="sh-body">
           <div class="dd-sum"><b>${min || 0}</b> 分钟${hMin ? `<i class="dd-heard">${rMin ? '读 ' + rMin + ' · 听 ' + hMin : '都是听的'}</i>` : ''}${evs.length ? ` · 翻了 <b>${evs.length}</b> 次章` : ''}</div>
-          ${body}
+          ${body}${heardHtml}
         </div>
       </div>`;
     syncModalInert();
@@ -7190,7 +7254,7 @@ MJ.sources.register({
   /* ---------- 听墨：顺着一根月柱走进那个月 ----------
      半年那六根柱子只说「这个月一共听了多久」，答不出「哪几天戴过耳机」。
      这里把同一笔 listenLog 按天摊开：一行一天、一根青竹条、点某天回到当天细节。
-     按卷的账（listenBooks）从来不记日子，所以这里绝不列书名——列了就是编的。 */
+     按卷按日账（listenBookDays）有真账时悬停与当天明细点名书名，老账没有就不列。 */
   function listenMonthDays(ym) {
     const log = state.listenLog || {};
     const rlog = state.readLog || {};
@@ -7207,7 +7271,8 @@ MJ.sources.register({
       if (sec < 1) continue;
       out.push({
         key, d, wk: '日一二三四五六'[new Date(y, m - 1, d).getDay()],
-        sec, rsec: Math.max(0, Number(rlog[key]) || 0)
+        sec, rsec: Math.max(0, Number(rlog[key]) || 0),
+        books: listenBookDayOf(key)
       });
     }
     return out;
@@ -7266,13 +7331,18 @@ MJ.sources.register({
           <div class="im-sum">${sum}</div>
           <div class="im-list">${rows.length ? rows.map((r) => {
             const dt = durText(r.sec);
+            const heard = r.books.length
+              ? ' · 听了 ' + r.books.map((x) => '《' + esc(x.b.title) + '》' + esc(durText(x.sec))).join('、')
+              : '';
             return `<button type="button" class="im-row${r.key === tkey ? ' is-today' : ''}" data-action="ink-day" data-val="${r.key}"
-            title="${m} 月 ${r.d} 日 · ${esc(dt)}${r.rsec ? ' · 这天也读过书' : ''} · 点开看这天的细节">
+            title="${m} 月 ${r.d} 日 · ${esc(dt)}${heard}${r.rsec ? ' · 这天也读过书' : ''} · 点开看这天的细节">
             <span class="im-day">${m} 月 ${r.d} 日 <i>周${r.wk}</i></span>
             <span class="im-bar"><i style="width:${Math.max(4, Math.round(r.sec / max * 100))}%"></i></span>
             <span class="im-side"><b>${esc(dt)}</b>${r.rsec ? '<em>也读了</em>' : ''}</span></button>`;
           }).join('') : '<div class="im-empty">那一笔没记下是哪天听的。</div>'}</div>
-          <div class="im-foot">点某一天看那天的细节 · 按卷的账不记日子，这里只列时长</div>
+          <div class="im-foot">${rows.some((r) => r.books.length)
+            ? '点某一天看那天的细节 · 按卷听墨记着哪卷听了多久（老账没有就不列）'
+            : '点某一天看那天的细节 · 按卷的账不记日子，这里只列时长'}</div>
         </div>
       </div>`;
   }
@@ -7285,8 +7355,8 @@ MJ.sources.register({
      半年六根柱子说「哪个月听得多」，当月明细说「那个月的哪几天」，再往上一层就没了。
      读墨年历铺的是近半年、按「读+听」合起来上色；这里是听墨自己的一年：
      只认 listenLog 那一笔耳朵的账，一年一张、可翻年、点一格回到当天明细。
-     年份也从账里来——没听过的年不留一整片空图。listenBooks 从不记日子，
-     所以这里一列书名都不写，写了就是编的。 */
+     年份也从账里来——没听过的年不留一整片空图。格子本身不写书名；
+     点开那天后，listenBookDays 有账才列「这天听了哪几卷」，老账绝不倒推。 */
   function listenYearKeys() {
     const log = state.listenLog || {};
     const tkey = today();
@@ -12204,7 +12274,28 @@ MJ.sources.register({
        这里仍守一道，免得脏状态下往 listenBooks['undefined'] 上记 */
     state.listenBooks = state.listenBooks || {};
     const bid = listen.bookId;
-    if (bid) state.listenBooks[bid] = (Number(state.listenBooks[bid]) || 0) + 1;
+    if (bid) {
+      state.listenBooks[bid] = (Number(state.listenBooks[bid]) || 0) + 1;
+      /* 与 listenLog[d]、listenBooks[bid] 同一秒同一笔：往后「这天听了哪几卷」
+         有真账可说，老账没有就照旧不列书名，不倒推、不编。 */
+      state.listenBookDays = state.listenBookDays || {};
+      const dm = state.listenBookDays[d] || (state.listenBookDays[d] = {});
+      dm[bid] = (Number(dm[bid]) || 0) + 1;
+    }
+  }
+  /* 某一天按卷听墨：不足一分钟不摆，与按卷听时、日明细同一条线。 */
+  function listenBookDayOf(day) {
+    const m = (state.listenBookDays || {})[day];
+    if (!m || typeof m !== 'object') return [];
+    return Object.keys(m)
+      .map((id) => ({ b: getBook(id), sec: Math.max(0, Number(m[id]) || 0) }))
+      .filter((x) => x.b && x.sec >= 60)
+      .sort((a, b) => b.sec - a.sec);
+  }
+  function listenBookDayEntries(s) {
+    const src = (s || state).listenBookDays || {};
+    return Object.keys(src).reduce((n, d) =>
+      n + (src[d] && typeof src[d] === 'object' ? Object.keys(src[d]).length : 0), 0);
   }
   function startReadClock(id, ch) {
     stopReadClock();
