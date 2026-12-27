@@ -4287,7 +4287,7 @@ MJ.sources.register({
       `<button class="chip ${ui.shelfFilter === k ? 'active' : ''}" data-action="set-shelf-filter" data-val="${k}" ${k !== 'all' && !tagN(k) ? 'disabled' : ''}>${l} ${tagN(k)}</button>`).join('')}</div>`;
     html += `<div class="chip-row shelf-autogroup"><span class="ag-label">自动</span>${[['new', '未读'], ['reading', '在读'], ['read', '已读']].map(([k, l]) =>
       `<button class="chip chip-sm ${ui.shelfFilter === 'auto:' + k ? 'active' : ''}" data-action="set-shelf-filter" data-val="auto:${k}" ${!tagN('auto:' + k) ? 'disabled' : ''}>${l} ${tagN('auto:' + k)}</button>`).join('')}</div>`;
-    html += `<div class="chip-row shelf-sorts">${[['recent', '最近阅读'], ['manual', '自定义'], ['name', '书名'], ['added', '添加顺序']].map(([k, l]) =>
+    html += `<div class="chip-row shelf-sorts">${[['recent', '最近阅读'], ['manual', '自定义'], ['name', '书名'], ['added', '添加顺序'], ['readpct', '读成数'], ['listenpct', '听成数']].map(([k, l]) =>
       `<button class="chip ${ui.shelfSort === k ? 'active' : ''}" data-action="set-shelf-sort" data-val="${k}">${l}</button>`).join('')}</div>`;
     /* 过滤器挂着的时候得写明白「现在只看哪一批」，否则少了几卷会以为被删了 */
     const finPick = finKeep
@@ -4316,11 +4316,15 @@ MJ.sources.register({
     const shelfPos = new Map((state.shelf || []).map((id, i) => [id, i]));
     const sortMeta = new Map(shelf.map((it) => {
       const g = getBook(it.id) || it;
+      const rp = bookPct(g);
+      const lp = listenPctNumOf(g) / 100;
       return [it.id, {
         title: g.title || it.title || '',
         pinned: state.pinned.includes(it.id) ? 1 : 0,
         pos: shelfPos.has(it.id) ? shelfPos.get(it.id) : 0,
-        updated: (state.progress[it.id] || {}).updated || 0
+        updated: (state.progress[it.id] || {}).updated || 0,
+        readPct: rp, readHas: rp > 0 ? 1 : 0,
+        listenPct: lp, listenHas: lp > 0 ? 1 : 0
       }];
     }));
     let order = shelf.slice().sort((a, b) => {
@@ -4329,6 +4333,15 @@ MJ.sources.register({
       if (ui.shelfSort === 'name') return x.title < y.title ? -1 : 1;
       if (ui.shelfSort === 'added') return x.pos - y.pos;
       if (ui.shelfSort === 'manual') return x.pos - y.pos;
+      /* 按成数排只用「算得清」的那把尺子：读墨看 bookPct、听墨看 listenPctNumOf，
+         与卡片、卷详情、墨斋同源；没开卷 / 没听位 / 算不清的排在后面，不替用户估数。 */
+      if (ui.shelfSort === 'readpct' || ui.shelfSort === 'listenpct') {
+        const key = ui.shelfSort === 'readpct' ? 'readPct' : 'listenPct';
+        const has = ui.shelfSort === 'readpct' ? 'readHas' : 'listenHas';
+        if (x[has] !== y[has]) return y[has] - x[has];
+        if (x[has] && x[key] !== y[key]) return y[key] - x[key];
+        return y.updated - x.updated;
+      }
       return y.updated - x.updated;
     });
     if (ui.shelfFilter === 'all') { /* 不过滤 */ }
@@ -4349,6 +4362,11 @@ MJ.sources.register({
       html += `<div class="shelf-drag-hint">${canDrag
         ? '拖住封面左上角的把手换位置 · 置顶的卷始终排在最前'
         : '把筛选切回「全部」、清掉搜索，才能拖动排序'}</div>`;
+    }
+    if (ui.shelfSort === 'readpct' || ui.shelfSort === 'listenpct') {
+      html += `<div class="shelf-drag-hint">${ui.shelfSort === 'readpct'
+        ? '按读墨成数从高到低排，置顶的卷仍排最前；没开卷或算不清的排在后面，不替你估。'
+        : '按听墨成数从高到低排，置顶的卷仍排最前；没听过或算不清的排在后面，不替你估。'}</div>`;
     }
     if (!order.length) {
       /* 筛着某一月却一卷都没有：是那一月读完的卷都下架了，不是「分组空着」 */
@@ -13837,7 +13855,17 @@ MJ.sources.register({
         toast(val ? '已标记为「' + TAG_LABEL[val] + '」' : '已清除标记');
         break;
       }
-      case 'set-shelf-sort': ui.shelfSort = val; rerender(); break;
+      case 'set-shelf-sort': {
+        ui.shelfSort = val; rerender();
+        /* 排序行窄屏可横滑：重绘会丢掉原来的 scrollLeft，把刚选中的那枚滚回可见，
+           别让用户点了「读成数 / 听成数」却看不见高亮在哪。只动横向，不牵动页面竖向滚动。 */
+        const row = $('.shelf-sorts'), chip = row && row.querySelector('.chip.active');
+        if (row && chip) {
+          const cr = chip.getBoundingClientRect(), rr = row.getBoundingClientRect();
+          if (cr.left < rr.left || cr.right > rr.right) row.scrollLeft += cr.left - rr.left - 12;
+        }
+        break;
+      }
       case 'open-shortcut-help': openShortcutHelp(); break;
       case 'close-shortcut-help': closeShortcutHelp(); break;
       case 'hm-day': openDayDetail(val); break;
