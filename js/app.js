@@ -7282,6 +7282,37 @@ MJ.sources.register({
   function listenMonthKeys() {
     return listenMonths().filter((m) => m.sec >= 60).map((m) => m.key);
   }
+  /* 某个月按卷听墨：只把 listenBookDays 里那一个月的真账按卷加起来，
+     绝不拿累计的 listenBooks 按占比倒推。rows 是架上还能对上号且满一分钟的卷，
+     gone 是满一分钟但卷已不在架上，booked 是当月按卷记下的总秒数，
+     unattributed 是当月总账里没记下是哪卷的那部分，照实说、不猜。 */
+  function listenMonthBooks(ym) {
+    const src = state.listenBookDays || {};
+    const log = state.listenLog || {};
+    const last = new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), 0).getDate();
+    const tkey = today();
+    const sum = {};
+    let booked = 0, total = 0;
+    for (let d = 1; d <= last; d += 1) {
+      const key = ym + '-' + String(d).padStart(2, '0');
+      if (key > tkey) continue;
+      total += Math.max(0, Number(log[key]) || 0);
+      const m = src[key];
+      if (!m || typeof m !== 'object') continue;
+      Object.keys(m).forEach((id) => {
+        const s = Math.max(0, Number(m[id]) || 0);
+        if (!s) return;
+        booked += s;
+        sum[id] = (sum[id] || 0) + s;
+      });
+    }
+    const all = Object.keys(sum).map((id) => ({ b: getBook(id), sec: sum[id] }));
+    return {
+      rows: all.filter((x) => x.b && x.sec >= 60).sort((a, b) => b.sec - a.sec),
+      gone: all.filter((x) => !x.b && x.sec >= 60).length,
+      booked, total
+    };
+  }
   function openListenMonth(ym) {
     const keys = listenMonthKeys();
     if (keys.indexOf(String(ym)) < 0) return;
@@ -7313,10 +7344,22 @@ MJ.sources.register({
     });
     const tkey = today();
     const isCur = ym === tkey.slice(0, 7);
+    const mb = listenMonthBooks(ym);
+    const rest = Math.max(0, mb.total - mb.booked);
     const sum = rows.length
       ? `共 <b>${esc(durText(total))}</b> · 听过 <b>${rows.length}</b> 天`
         + (best > 1 ? ` · 最长连听 <b>${best}</b> 天` : '')
       : '这笔总账没记下是哪一天，摆不出日子';
+    /* 「这月听了哪几卷」只认这个月按卷按日账里的真账；老账没有就整段不摆，
+       哪部分没记下是哪卷也照实点一句，不拿累计 listenBooks 补白。 */
+    const booksBlock = mb.rows.length ? `<div class="im-books">
+        <div class="im-books-title">这月听了哪几卷</div>
+        <div class="im-books-list">${mb.rows.map((r) => `<div class="im-book-row">
+          <span class="im-book-name">《${esc(r.b.title)}》</span>
+          <span class="im-book-n">${esc(durText(r.sec))}</span></div>`).join('')}</div>
+        ${rest >= 60 ? `<div class="im-book-note">另有 ${esc(durText(rest))}没记下是哪卷</div>` : ''}
+        ${mb.gone ? `<div class="im-book-note">另有 ${mb.gone} 卷已不在架上</div>` : ''}
+      </div>` : '';
     root.innerHTML = `<div class="sh-backdrop" data-action="close-ink-month"></div>
       <div class="sh-card im-card" role="dialog" aria-label="${y} 年 ${m} 月听墨明细">
         <div class="sh-head im-head">
@@ -7329,6 +7372,7 @@ MJ.sources.register({
         </div>
         <div class="sh-body im-body">
           <div class="im-sum">${sum}</div>
+          ${booksBlock}
           <div class="im-list">${rows.length ? rows.map((r) => {
             const dt = durText(r.sec);
             const heard = r.books.length
@@ -7340,7 +7384,7 @@ MJ.sources.register({
             <span class="im-bar"><i style="width:${Math.max(4, Math.round(r.sec / max * 100))}%"></i></span>
             <span class="im-side"><b>${esc(dt)}</b>${r.rsec ? '<em>也读了</em>' : ''}</span></button>`;
           }).join('') : '<div class="im-empty">那一笔没记下是哪天听的。</div>'}</div>
-          <div class="im-foot">${rows.some((r) => r.books.length)
+          <div class="im-foot">${mb.rows.length
             ? '点某一天看那天的细节 · 按卷听墨记着哪卷听了多久（老账没有就不列）'
             : '点某一天看那天的细节 · 按卷的账不记日子，这里只列时长'}</div>
         </div>
