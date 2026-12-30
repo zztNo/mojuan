@@ -1197,7 +1197,14 @@ button.mc-day:focus-visible { outline: 2px solid var(--cinnabar); outline-offset
 .yr-books-title { margin-bottom: 8px; font-size: 11.5px; color: var(--ink-3); letter-spacing: .04em; }
 .yr-book-row { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; font-size: 12.5px; }
 .yr-book-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-serif); }
-.yr-book-n { flex: none; font-size: 11px; color: var(--ink-3); }
+.yr-book-n { flex: none; font-size: 11px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.yr-book-row.is-act {
+  width: 100%; padding: 4px 0; border: 0; background: transparent; font: inherit; font-size: 12.5px;
+  color: inherit; text-align: left; cursor: pointer;
+}
+.yr-book-row.is-act:hover .yr-book-name { color: color-mix(in srgb, var(--jade) 92%, var(--ink)); }
+.yr-book-row.is-act:focus-visible { outline: 2px solid color-mix(in srgb, var(--jade) 65%, transparent); outline-offset: 2px; }
+.yr-book-note { padding-top: 5px; font-size: 10.5px; color: var(--ink-3); line-height: 1.6; }
 .yr-foot { margin-top: 16px; font-size: 10.5px; line-height: 1.7; color: var(--ink-3); }
 .yr-acts { margin-top: 16px; display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
 .yr-acts-c { justify-content: center; }

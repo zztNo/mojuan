@@ -6058,7 +6058,8 @@ MJ.sources.register({
       sec, days: keys.length, byMonth, best, evs,
       topSlot, slotPct: evs.length ? Math.round(slots[topSlot] / evs.length * 100) : 0,
       topByBook, topByDay, slots,
-      lSec, lDays: Object.keys(lDay).length, lBest, lByMonth, lPeak
+      lSec, lDays: Object.keys(lDay).length, lBest, lByMonth, lPeak,
+      lBooks: listenRangeBooks(y)
     };
   }
   /* 分钟数写成「3 小时 20 分」，不足一分钟也老实说 0 分钟 */
@@ -6113,6 +6114,21 @@ MJ.sources.register({
     const books = st.topByBook.length ? `<div class="yr-books"><div class="yr-books-title">今年翻得最多的几卷</div>
       ${st.topByBook.map((r) => `<div class="yr-book-row"><span class="yr-book-name">《${esc(r.b.title)}》</span>
         <span class="yr-book-n">${r.n} 章</span></div>`).join('')}</div>` : '';
+    /* 「今年听了哪几卷」只认这一年的 listenBookDays 真账，与当天明细、月报同一条线；
+       老备份没有这笔账就整段不摆，绝不拿累计 listenBooks 按占比倒推。 */
+    const lb = st.lBooks;
+    const lRest = Math.max(0, lb.total - lb.booked);
+    const hearBooks = lb.rows.length ? `<div class="yr-books yr-lbooks">
+        <div class="yr-books-title">今年听了哪几卷</div>
+        ${lb.rows.map((r) => {
+          const g = listenBookGoAttr(r.b);
+          return `<button type="button" class="yr-book-row is-act" data-action="ink-book-listen" data-val="${esc(r.b.id)}|${g.ch}"
+            title="${esc(g.title)}"><span class="yr-book-name">《${esc(r.b.title)}》</span>
+            <span class="yr-book-n">${esc(durText(r.sec))}</span></button>`;
+        }).join('')}
+        ${lRest >= 60 ? `<div class="yr-book-note">另有 ${esc(durText(lRest))}没记下是哪卷</div>` : ''}
+        ${lb.gone ? `<div class="yr-book-note">另有 ${lb.gone} 卷已不在架上</div>` : ''}
+      </div>` : '';
     const body = empty
       ? `<div class="yr-empty">${icon('clock')}<p>${esc(cur)} 年还没有翻过一页。<br><small>读上几页，这里会自己攒出成绩。</small></p></div>
         ${years.length > 1 ? `<div class="yr-acts yr-acts-c"><button class="btn btn-sm" data-action="year-compare">${icon('clock', 'ic-sm')} 往年的账还在 · 逐年对照</button></div>` : ''}`
@@ -6128,6 +6144,7 @@ MJ.sources.register({
         ${rows.length ? `<div class="yr-rows">${rows.map(([k, v]) =>
           `<div class="yr-row"><i>${esc(k)}</i><span>${esc(v)}</span></div>`).join('')}</div>` : ''}
         ${books}
+        ${hearBooks}
         <div class="yr-foot">按本机的读墨记录统计${st.evs.length >= 480 ? '；翻章只留最近 500 条，次数会偏少' : ''}${
           st.lSec ? '；听书的时长另记一笔，不算进读墨' : ''}，不上传任何数据。</div>
         <div class="yr-acts">${years.length > 1 ? `<button class="btn btn-sm" data-action="year-compare">${icon('clock', 'ic-sm')} 逐年对照</button>` : ''}<button class="btn btn-primary btn-sm" data-action="year-card">${icon('brush', 'ic-sm')} 存成图片</button></div>`;
@@ -6139,9 +6156,11 @@ MJ.sources.register({
       </div>`;
     syncModalInert();
   }
-  function closeYearReport() {
+  function closeYearReport(now) {
     const r = $('#yearReport');
-    if (r) mjExitDo(r, 'mj-fade-out', () => r.remove());
+    if (!r) return;
+    if (now) { mjExitCancel(r); r.remove(); syncModalInert(); }
+    else mjExitDo(r, 'mj-fade-out', () => r.remove());
   }
   /* 逐年对照：把有记录的年份排成一张年表。
      柱形只比总量，行里才给同比；同比只跟上一年算，断年就老实留白，
@@ -6236,10 +6255,14 @@ MJ.sources.register({
       }
     }
     const books = st.topByBook;
+    const lb = st.lBooks;
+    const lRest = Math.max(0, lb.total - lb.booked);
+    const lNotes = (lRest >= 60 ? 1 : 0) + (lb.gone ? 1 : 0);
     /* 高度按内容预算出来再开画布：canvas 一旦画上去改尺寸就全白 */
     const H = 150 + 130 + 150 + 170 + 300
       + (rows.length ? rows.length * 62 + 14 : 0)
       + (books.length ? 58 + books.length * 56 : 0)
+      + (lb.rows.length ? 76 + lb.rows.length * 56 + lNotes * 34 : 0)
       + 230;
     canvas.width = W; canvas.height = H;
     const ctx = canvas.getContext('2d');
@@ -6342,6 +6365,33 @@ MJ.sources.register({
         ctx.textAlign = 'left';
         y += 56;
       });
+    }
+
+    /* 听墨按卷清单与弹窗同源：只认这一年的 listenBookDays 真账 */
+    if (lb.rows.length) {
+      y += 26;
+      ctx.fillStyle = C.sub; ctx.font = '24px ' + serif;
+      ctx.fillText('今年听了哪几卷', padX, y);
+      y += 50;
+      lb.rows.forEach((r) => {
+        ctx.fillStyle = C.ink; ctx.font = '30px ' + serif;
+        ctx.fillText(quoteFit(ctx, '《' + r.b.title + '》', innerW - 180), padX, y);
+        ctx.textAlign = 'right';
+        ctx.fillStyle = C.jade; ctx.font = '24px ' + serif;
+        ctx.fillText(durText(r.sec), padX + innerW, y);
+        ctx.textAlign = 'left';
+        y += 56;
+      });
+      if (lRest >= 60) {
+        ctx.fillStyle = C.sub; ctx.font = '22px ' + serif;
+        ctx.fillText('另有 ' + durText(lRest) + '没记下是哪卷', padX, y + 8);
+        y += 34;
+      }
+      if (lb.gone) {
+        ctx.fillStyle = C.sub; ctx.font = '22px ' + serif;
+        ctx.fillText('另有 ' + lb.gone + ' 卷已不在架上', padX, y + 8);
+        y += 34;
+      }
     }
 
     /* 落款：短横线 + 朱印 + 一行小字 */
@@ -7286,30 +7336,31 @@ MJ.sources.register({
   function listenMonthKeys() {
     return listenMonths().filter((m) => m.sec >= 60).map((m) => m.key);
   }
-  /* 某个月按卷听墨：只把 listenBookDays 里那一个月的真账按卷加起来，
-     绝不拿累计的 listenBooks 按占比倒推。rows 是架上还能对上号且满一分钟的卷，
-     gone 是满一分钟但卷已不在架上，booked 是当月按卷记下的总秒数，
-     unattributed 是当月总账里没记下是哪卷的那部分，照实说、不猜。 */
-  function listenMonthBooks(ym) {
+  /* 某月 / 某年按卷听墨：只把 listenBookDays 里这段时间（'YYYY-MM' 或 'YYYY'）
+     的真账按卷加起来，绝不拿累计的 listenBooks 按占比倒推。
+     rows 是架上还能对上号且满一分钟的卷，gone 是满一分钟但卷已不在架上，
+     booked 是按卷记下的总秒数，total 是这段时间的听墨总账，
+     两者之差就是没记下是哪卷的部分，照实说、不猜。 */
+  function listenRangeBooks(prefix) {
+    const p = String(prefix || '');
     const src = state.listenBookDays || {};
     const log = state.listenLog || {};
-    const last = new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), 0).getDate();
     const tkey = today();
     const sum = {};
     let booked = 0, total = 0;
-    for (let d = 1; d <= last; d += 1) {
-      const key = ym + '-' + String(d).padStart(2, '0');
-      if (key > tkey) continue;
+    const days = new Set(Object.keys(log).concat(Object.keys(src)));
+    days.forEach((key) => {
+      if (String(key).slice(0, p.length) !== p || key > tkey) return;
       total += Math.max(0, Number(log[key]) || 0);
       const m = src[key];
-      if (!m || typeof m !== 'object') continue;
+      if (!m || typeof m !== 'object') return;
       Object.keys(m).forEach((id) => {
         const s = Math.max(0, Number(m[id]) || 0);
         if (!s) return;
         booked += s;
         sum[id] = (sum[id] || 0) + s;
       });
-    }
+    });
     const all = Object.keys(sum).map((id) => ({ b: getBook(id), sec: sum[id] }));
     return {
       rows: all.filter((x) => x.b && x.sec >= 60).sort((a, b) => b.sec - a.sec),
@@ -7317,6 +7368,8 @@ MJ.sources.register({
       booked, total
     };
   }
+  function listenMonthBooks(ym) { return listenRangeBooks(ym); }
+  function listenYearBooks(y) { return listenRangeBooks(String(y)); }
   function openListenMonth(ym) {
     const keys = listenMonthKeys();
     if (keys.indexOf(String(ym)) < 0) return;
@@ -14047,6 +14100,7 @@ MJ.sources.register({
         if (!bid || !getBook(bid)) break;
         closeListenMonth(true);
         closeDayDetail(true);
+        closeYearReport(true);
         openListen(bid, Number(bch) || 1);
         break;
       }
