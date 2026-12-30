@@ -6084,9 +6084,11 @@ MJ.sources.register({
     const monthMax = Math.max(1, ...st.byMonth);
     const monthNow = Number(cur) === new Date().getFullYear() ? new Date().getMonth() : -1;
     const idx = years.indexOf(cur);
+    /* 年份表新的在前：-1（左箭头 / 上一年）往更早翻、1（右箭头 / 下一年）往更近翻，
+       与听墨月报、听墨年历的翻页方向一致 */
     const nav = years.length > 1 ? `<div class="yr-nav">
-      <button class="icon-btn" data-action="year-step" data-val="-1" title="上一年" ${idx <= 0 ? 'disabled' : ''}>${icon('left', 'ic-sm')}</button>
-      <button class="icon-btn" data-action="year-step" data-val="1" title="下一年" ${idx < 0 || idx >= years.length - 1 ? 'disabled' : ''}>${icon('right', 'ic-sm')}</button>
+      <button class="icon-btn" data-action="year-step" data-val="-1" title="上一年" ${idx < 0 || idx >= years.length - 1 ? 'disabled' : ''}>${icon('left', 'ic-sm')}</button>
+      <button class="icon-btn" data-action="year-step" data-val="1" title="下一年" ${idx <= 0 ? 'disabled' : ''}>${icon('right', 'ic-sm')}</button>
     </div>` : '';
     const empty = !st.sec && !st.evs.length && !st.lSec;
     const bars = `<div class="yr-months" role="img" aria-label="${esc(cur)} 年每月读墨时长">
@@ -14197,9 +14199,11 @@ MJ.sources.register({
         paintFinishCard($('#finishCanvas'), getBook(ui.finishBook || state.lastRead));
         break;
       case 'year-step': {
+        /* yearList() 新的在前：-1 取 i+1（更早一年），1 取 i-1（更近一年） */
         const ys = yearList();
         const i = ys.indexOf(String(ui.yearReport || ys[0] || ''));
-        const nx = ys[i + Number(val)];
+        if (i < 0) break;
+        const nx = ys[i - Number(val)];
         if (nx) openYearReport(nx);
         break;
       }

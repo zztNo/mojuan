@@ -143,8 +143,8 @@ const readReport = (p) => p.evaluate(() => {
     await p.evaluate(() => document.querySelector('[data-action="open-year-report"]').click());
     await p.waitForSelector('#yearReport .yr-card');
     await p.waitForTimeout(250);
-    /* 年份表是「新的在前」，val=1 才是往回翻一年（旧行为，未动） */
-    await p.evaluate(() => document.querySelector('[data-action="year-step"][data-val="1"]').click());
+    /* 年份表是「新的在前」，val=-1（左箭头 / 上一年）往回翻一年 */
+    await p.evaluate(() => document.querySelector('[data-action="year-step"][data-val="-1"]').click());
     await p.waitForTimeout(300);
     const r = await readReport(p);
     ok('C1 抬头换到去年', r && r.title.indexOf((Y - 1) + ' · 岁末回望') >= 0, r && r.title);

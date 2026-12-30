@@ -167,7 +167,7 @@ const seed = {
         && notes.some((n) => /另有 1 卷已不在架上/.test(n)), JSON.stringify(notes));
     ok('B3 去年听的乙卷两小时没算进今年',
       !rows.some((r) => /乙卷/.test(r.name)) && !notes.some((n) => /乙卷/.test(n)), JSON.stringify({ rows, notes }));
-    await fireAction(p, 'year-step', '1');
+    await fireAction(p, 'year-step', '-1');
     await p.waitForTimeout(160);
     const prevRows = await readRows(p);
     ok('B4 翻到去年只列乙卷 2 小时（跨年各算各的）',

@@ -138,8 +138,8 @@ const seed = () => {
     nextDisabled: document.querySelector('[data-action="year-step"][data-val="1"]').disabled
   }));
   ok('Y17 有前一年 / 后一年两个按钮', nav.prev && nav.next, JSON.stringify(nav));
-  ok('Y18 第一年时「上一年」不可点、「下一年」可点', nav.prevDisabled && !nav.nextDisabled, JSON.stringify(nav));
-  await p.click('[data-action="year-step"][data-val="1"]');
+  ok('Y18 最新一年时「下一年」不可点、「上一年」可点', !nav.prevDisabled && nav.nextDisabled, JSON.stringify(nav));
+  await p.click('[data-action="year-step"][data-val="-1"]');
   await p.waitForTimeout(350);
   const last = await p.evaluate(() => ({
     title: (document.querySelector('#yearReport .sh-head b') || {}).textContent || '',
@@ -148,14 +148,14 @@ const seed = () => {
     rows: document.querySelectorAll('.yr-row').length,
     books: document.querySelectorAll('.yr-book-row').length,
     evs: (document.querySelectorAll('.yr-grid b')[2] || {}).textContent || '',
-    nextDisabled: document.querySelector('[data-action="year-step"][data-val="1"]').disabled
+    prevDisabled: document.querySelector('[data-action="year-step"][data-val="-1"]').disabled
   }));
   ok('Y19 抬头换成去年', last.title.indexOf((s.Y - 1) + ' · 岁末回望') >= 0, last.title);
   /* 去年只有 300 + 120 = 420 秒 = 7 分钟 */
   ok('Y20 去年不足一小时时按分钟报（7 分钟）', last.n === '7' && /分钟/.test(last.unit), JSON.stringify({ n: last.n, u: last.unit }));
   ok('Y21 去年的翻章不串今年的账（只算去年那 1 次）', last.evs === '1', last.evs);
   ok('Y22 去年只翻过一本，排行只有一行', last.rows === 2 && last.books === 1, JSON.stringify(last));
-  ok('Y23 到最早一年后「下一年」不可点', last.nextDisabled === true, String(last.nextDisabled));
+  ok('Y23 到最早一年后「上一年」不可点', last.prevDisabled === true, String(last.prevDisabled));
 
   console.log('\n[六] 关闭与遮挡');
   const inert = await p.evaluate(() => {
