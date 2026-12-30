@@ -5649,7 +5649,7 @@ MJ.sources.register({
         const future = cur > endDay;
         const lv = future ? -1 : (min <= 0 ? 0 : (min < 15 ? 1 : (min < 40 ? 2 : (min < 90 ? 3 : 4))));
         cells.push({
-          key, min, rMin, hMin, lv, future, today: key === today(),
+          key, min, rMin, hMin, hSec, lv, future, today: key === today(),
           heardOnly: !rSec && hSec > 0, both: rSec > 0 && hSec > 0
         });
       }
@@ -5686,6 +5686,7 @@ MJ.sources.register({
       .sort((a, b) => b.n - a.n)
       .slice(0, 5);
     const rankMax = rank.length ? rank[0].n : 1;
+    const bookDay = listenBookDayEntries() > 0;
     return `<div class="section">${sectionHead('读墨年历', '回望', 'open-year-report')}
       <div class="read-log heat">
         <div class="hm-top">
@@ -5707,15 +5708,18 @@ MJ.sources.register({
             const cls = `hm-cell lv${c.lv < 0 ? 0 : c.lv}${c.heardOnly ? ' heard' : ''}${c.both ? ' both' : ''}`
               + `${c.future ? ' future' : ''}${c.today ? ' today' : ''}${on ? ' on' : ''}`;
             const bits = [c.rMin ? '读 ' + c.rMin + ' 分钟' : '', c.hMin ? '听 ' + c.hMin + ' 分钟' : ''].filter(Boolean);
-            const tip = c.key + (c.future ? '' : ' · ' + (bits.length ? bits.join(' · ') : '未读也没听'))
-              + (on ? ' · 点击看细节' : '');
+            /* 与听墨一年、听墨月报同一套按卷点名：这天有真账才写书名与时长，老账不补白 */
+            const tip = c.key + (c.future ? '' : ' · ' + (bits.length ? bits.join(' · ') : '未读也没听')
+              + (c.hSec ? esc(heardTipOf(c.key)) : '')) + (on ? ' · 点击看细节' : '');
             return on
               ? `<button class="${cls}" data-action="hm-day" data-val="${c.key}" title="${tip}" aria-label="${tip}"></button>`
               : `<i class="${cls}" title="${tip}"></i>`;
           }).join('')}</div>`).join('')}
         </div>
         <div class="hm-foot">
-          ${evDays.size ? '<span class="hm-hint">点任一格，看那天翻过的章节</span>' : '<span class="hm-hint">半年的格子太挤，按月看更清楚</span>'}
+          ${readDays || heardDays || evDays.size
+            ? `<span class="hm-hint">点任一格，看那天${bookDay && (readDays || heardDays) ? '读 / 听的细节' : '翻过的章节'}</span>`
+            : '<span class="hm-hint">半年的格子太挤，按月看更清楚</span>'}
           <button class="hm-month-btn" data-action="open-month-cal">按月看 ${icon('right', 'ic-sm')}</button>
         </div>
         ${rank.length ? `<div class="hm-rank"><div class="hm-rank-title">翻得最多的几卷</div>
@@ -5807,14 +5811,16 @@ MJ.sources.register({
       const kind = (rSec && hSec) ? ' both' : (!rSec && hSec ? ' heard' : '');
       const cls = 'mc-day lv' + lv + kind + (key === tkey ? ' today' : '') + (key > tkey ? ' future' : '');
       const bits = [rMin ? '读 ' + rMin + ' 分钟' : '', hMin ? '听 ' + hMin + ' 分钟' : ''].filter(Boolean);
+      /* 与读墨年历、听墨一年、听墨月报同一套按卷点名，老账没有就不添字 */
       const label = m + ' 月 ' + d + ' 日 · ' + (bits.length ? bits.join(' · ') : (key > tkey ? '还没到' : '未读也没听'))
-        + (on ? ' · 点击看细节' : '');
+        + (key <= tkey && hSec ? esc(heardTipOf(key)) : '') + (on ? ' · 点击看细节' : '');
       const span = rSec ? rMin + ' 分' : (hSec ? '听' + hMin : '');
       const inner = '<i>' + d + '</i><span>' + span + '</span>';
       cells.push(on
         ? '<button type="button" class="' + cls + '" data-action="hm-day" data-val="' + key + '" title="' + label + '" aria-label="' + label + '">' + inner + '</button>'
         : '<div class="' + cls + '" title="' + label + '">' + inner + '</div>');
     }
+    const bookDay = listenBookDayEntries() > 0;
     const st = monthStats(ym);
     const sum = st.readDays
       ? '本月读过 <b>' + st.readDays + '</b> 天 · 共 <b>' + esc(fmtDur(st.sec)) + '</b>'
@@ -5838,7 +5844,7 @@ MJ.sources.register({
           <div class="mc-sum">${sum}</div>
           <div class="mc-week" aria-hidden="true">${'日一二三四五六'.split('').map((w) => `<span>${w}</span>`).join('')}</div>
           <div class="mc-grid">${cells.join('')}</div>
-          <div class="mc-hint">${(st.readDays || st.hDays) ? '点有记录的日子，看那天翻过的章节' : (ym === range.last ? '读一会儿再回来看' : '')}</div>
+          <div class="mc-hint">${(st.readDays || st.hDays) ? '点有记录的日子，看那天' + (bookDay && st.hDays ? '读 / 听的细节' : '翻过的章节') : (ym === range.last ? '读一会儿再回来看' : '')}</div>
         </div>
       </div>`;
   }
@@ -7437,11 +7443,8 @@ MJ.sources.register({
           ${booksBlock}
           <div class="im-list">${rows.length ? rows.map((r) => {
             const dt = durText(r.sec);
-            const heard = r.books.length
-              ? ' · 听了 ' + r.books.map((x) => '《' + esc(x.b.title) + '》' + esc(durText(x.sec))).join('、')
-              : '';
             return `<button type="button" class="im-row${r.key === tkey ? ' is-today' : ''}" data-action="ink-day" data-val="${r.key}"
-            title="${m} 月 ${r.d} 日 · ${esc(dt)}${heard}${r.rsec ? ' · 这天也读过书' : ''} · 点开看这天的细节">
+            title="${m} 月 ${r.d} 日 · ${esc(dt)}${esc(heardTipOf(r.key))}${r.rsec ? ' · 这天也读过书' : ''} · 点开看这天的细节">
             <span class="im-day">${m} 月 ${r.d} 日 <i>周${r.wk}</i></span>
             <span class="im-bar"><i style="width:${Math.max(4, Math.round(r.sec / max * 100))}%"></i></span>
             <span class="im-side"><b>${esc(dt)}</b>${r.rsec ? '<em>也读了</em>' : ''}</span></button>`;
@@ -7570,13 +7573,9 @@ MJ.sources.register({
       }
       const cls = `iy-cell lv${c.lv}${c.rs ? ' is-both' : ''}${c.today ? ' is-today' : ''}`;
       const bits = [c.s ? '听 ' + durText(c.s) : '', c.rs ? '也读了 ' + durText(c.rs) : ''].filter(Boolean);
-      /* 与月报日行同一套按卷点名：这天有真账才写书名与时长，老账不补白 */
-      const heard = c.s ? listenBookDayOf(c.key) : [];
-      const heardTip = heard.length
-        ? ' · 听了 ' + heard.map((x) => '《' + x.b.title + '》' + durText(x.sec)).join('、')
-        : '';
+      /* 与月报日行、读墨年历 / 月历共用一套按卷点名：这天有真账才写书名与时长，老账不补白 */
       const tip = c.key + ' · ' + (bits.length ? bits.join(' · ') : '一分没听')
-        + heardTip + (c.s ? ' · 点开看这天的细节' : '');
+        + (c.s ? heardTipOf(c.key) : '') + (c.s ? ' · 点开看这天的细节' : '');
       return c.s
         ? `<button type="button" class="${cls} is-act" data-action="ink-year-day" data-val="${c.key}"
             title="${esc(tip)}" aria-label="${esc(tip)}"></button>`
@@ -12430,6 +12429,14 @@ MJ.sources.register({
       .map((id) => ({ b: getBook(id), sec: Math.max(0, Number(m[id]) || 0) }))
       .filter((x) => x.b && x.sec >= 60)
       .sort((a, b) => b.sec - a.sec);
+  }
+  /* 某天按卷听墨的悬停点名：读墨年历、读墨月历、听墨月报、听墨一年共用这一句。
+     有真账才添字，老账没有就不列，绝不拿累计 listenBooks 倒推。 */
+  function heardTipOf(day) {
+    const heard = listenBookDayOf(day);
+    return heard.length
+      ? ' · 听了 ' + heard.map((x) => '《' + x.b.title + '》' + durText(x.sec)).join('、')
+      : '';
   }
   function listenBookDayEntries(s) {
     const src = (s || state).listenBookDays || {};
