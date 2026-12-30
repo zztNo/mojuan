@@ -5412,6 +5412,16 @@ MJ.sources.register({
            title="接着听《${esc(b.title)}》${lCh ? '第 ' + lCh + ' 章' : ''}${lSpan ? ' · 本卷听了 ' + esc(lSpan) : ''}${lPct ? ' · ' + esc(lPct) : ''}">${icon('volume', 'ic-sm')}
            <span class="dl-txt">${lTxt}</span>${lPct ? `<i class="dl-pct">${esc(lPct)}</i>` : ''}<span class="dl-go"><i>接着听</i>${icon('right', 'ic-sm')}</span></button>`
       : '';
+    /* 这一卷哪几天听过：与「这天听了哪几卷」互为反面，只认 listenBookDays 真账。
+       不足一分钟不摆、老账整行不摆；点某天看那天的读 / 听细节。 */
+    const lDays = lSpan ? listenBookDaysOf(b.id) : [];
+    const lDayLine = lDays.length
+      ? `<div class="detail-listen-days"><span>听过的日子</span>${lDays.slice(0, 4).map((x) => {
+          const label = Number(x.day.slice(5, 7)) + ' 月 ' + Number(x.day.slice(8, 10)) + ' 日 ' + durText(x.sec);
+          const tip = x.day + ' · 《' + b.title + '》' + durText(x.sec) + ' · 点开看那天的细节';
+          return `<button type="button" data-action="ink-day" data-val="${esc(x.day)}" title="${esc(tip)}">${esc(label)}</button>`;
+        }).join('')}${lDays.length > 4 ? `<span>等 ${lDays.length} 天</span>` : ''}</div>`
+      : '';
     let html = `<button class="btn btn-ghost btn-sm" style="margin-bottom:18px" data-action="history-back">${icon('back', 'ic-sm')} 返回</button>`;
     html += `<div class="detail-hero">
       <div class="detail-cover">${coverHtml(b)}
@@ -5428,6 +5438,7 @@ MJ.sources.register({
           <div class="stat"><b>${bp > 0 ? Math.max(1, Math.round(bp * 100)) + '%' : '—'}</b><span>已读</span></div>
         </div>
         ${lLine}
+        ${lDayLine}
         <p class="detail-desc ${ui.descOpen ? '' : 'clamp'}" id="bookDesc">${esc(b.desc || '')}</p>
         <button class="link-more" style="align-self:flex-start;margin-bottom:14px" data-action="toggle-desc">${ui.descOpen ? '收起' : '展开简介'} ${icon('right', 'ic-sm')}</button>
         <div class="detail-tags">${(b.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>
@@ -7283,8 +7294,10 @@ MJ.sources.register({
         <div class="ink-m-grid">
           ${months.map((m) => {
             const can = m.sec >= 60;
+            /* 有按卷按日账时说清「哪几天听了哪几卷」，老账仍只说「哪几天在听」 */
+            const mDayBooks = can && listenRangeBooks(m.key).booked >= 60;
             const tip = m.m + ' 月 · ' + (m.sec ? durText(m.sec) : '一分没听')
-              + (can ? ' · 点开看这个月哪几天在听' : (m.sec ? ' · 不足一分钟' : ''));
+              + (can ? (mDayBooks ? ' · 点开看这个月哪几天听了哪几卷' : ' · 点开看这个月哪几天在听') : (m.sec ? ' · 不足一分钟' : ''));
             const open = can ? 'button type="button"' : 'div';
             const close = can ? 'button' : 'div';
             const act = can ? ` data-action="ink-month" data-val="${m.key}" aria-label="${esc(tip)}"` : '';
@@ -7293,7 +7306,9 @@ MJ.sources.register({
             <span>${m.m}月</span></${close}>`;
           }).join('')}
         </div></div>` : '';
-    if (monthBlock) notes.push('点一根柱子看那个月哪几天在听');
+    if (monthBlock) notes.push('点一根柱子看那个月哪几天在听'
+      + (months.some((m) => m.sec >= 60 && listenRangeBooks(m.key).booked >= 60)
+        ? '、哪几卷（老账没有就不列）' : ''));
     return `<div class="section"><div class="section-head">
       <h2 class="section-title">听墨</h2>
       <span class="ink-head">
@@ -7451,7 +7466,9 @@ MJ.sources.register({
           }).join('') : '<div class="im-empty">那一笔没记下是哪天听的。</div>'}</div>
           <div class="im-foot">${mb.rows.length
             ? '点某一天看那天的细节，点一卷接着听 · 按卷听墨记着哪卷听了多久（老账没有就不列）'
-            : '点某一天看那天的细节 · 按卷的账不记日子，这里只列时长'}</div>
+            : (listenBookDayEntries() > 0
+              ? '点某一天看那天的细节 · 这个月没有满一分钟的按卷听墨，这里只列时长'
+              : '点某一天看那天的细节 · 按卷的账不记日子，这里只列时长')}</div>
         </div>
       </div>`;
   }
@@ -12438,6 +12455,17 @@ MJ.sources.register({
       ? ' · 听了 ' + heard.map((x) => '《' + x.b.title + '》' + durText(x.sec)).join('、')
       : '';
   }
+  /* 这一卷哪几天听过：listenBookDays 的按卷反查，按日子从近到远，
+     不足一分钟不摆、未来日不摆；老备份没有这笔账就返回空，不拿累计 listenBooks 倒推。 */
+  function listenBookDaysOf(id) {
+    const tkey = today();
+    const src = state.listenBookDays || {};
+    return Object.keys(src)
+      .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && d <= tkey)
+      .map((d) => ({ day: d, sec: Math.max(0, Number((src[d] || {})[id]) || 0) }))
+      .filter((x) => x.sec >= 60)
+      .sort((a, b) => b.day.localeCompare(a.day));
+  }
   function listenBookDayEntries(s) {
     const src = (s || state).listenBookDays || {};
     return Object.keys(src).reduce((n, d) =>
@@ -14121,7 +14149,8 @@ MJ.sources.register({
       }
       case 'ink-day': {
         if (!/^\d{4}-\d{2}-\d{2}$/.test(String(val || ''))) break;
-        closeListenMonth();
+        closeListenMonth(true);
+        closeDayDetail(true);
         openDayDetail(val);
         break;
       }

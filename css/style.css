@@ -601,6 +601,25 @@ body[data-theme="night"] .dl-pct {
 .detail-listen:hover { background: color-mix(in srgb, var(--jade) 15%, transparent); }
 .detail-listen:focus-visible { outline: 2px solid color-mix(in srgb, var(--jade) 60%, transparent); outline-offset: 2px; }
 body[data-theme="night"] .detail-listen { border-color: color-mix(in srgb, var(--jade) 44%, transparent); }
+/* 卷详情「听过的日子」：与「这天听了哪几卷」互为反面，只认按卷按日账，
+   老账整行不摆。点某天看那天的读 / 听细节。 */
+.detail-listen-days {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  margin: -8px 0 14px; font-size: 11.5px; color: var(--ink-3);
+}
+.detail-listen-days > span { flex: none; }
+.detail-listen-days button {
+  flex: none; padding: 2px 8px; border-radius: 999px; font: inherit; cursor: pointer;
+  border: 1px solid color-mix(in srgb, var(--jade) 26%, transparent);
+  background: color-mix(in srgb, var(--jade) 7%, transparent);
+  color: color-mix(in srgb, var(--jade) 94%, transparent);
+}
+.detail-listen-days button:hover { background: color-mix(in srgb, var(--jade) 14%, transparent); }
+.detail-listen-days button:focus-visible { outline: 2px solid color-mix(in srgb, var(--jade) 60%, transparent); outline-offset: 2px; }
+body[data-theme="night"] .detail-listen-days button {
+  border-color: color-mix(in srgb, var(--jade) 44%, transparent);
+  color: color-mix(in srgb, var(--jade) 62%, #fff);
+}
 .detail-desc { font-size: 13.5px; line-height: 2; color: var(--ink-2); max-width: 640px; margin: 0 0 16px; }
 .detail-desc.clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .detail-tags { display: flex; gap: 7px; flex-wrap: wrap; margin-bottom: 20px; }
