@@ -217,8 +217,8 @@ const pageOver = (p) => p.evaluate(() =>
     ok('A13 未来日留虚框、头尾补白不染色', a && a.future > 0 && a.out > 0,
       a && [a.future, a.out].join(' / '));
     ok('A14 图例五档青竹 + 「也读了」说明', a && a.legend.includes('少') && a.legend.includes('多') && a.legend.includes('也读了'), a && a.legend);
-    ok('A15 页脚说清按卷的账不记日子、与读墨年历口径不同',
-      a && a.foot.includes('按卷的账不记日子') && a.foot.includes('读墨年历'), a && a.foot);
+    ok('A15 页脚说清点一卷接着听、格子悬停点名与读墨年历口径不同',
+      a && a.foot.includes('点一卷接着听') && a.foot.includes('格子悬停点名') && a.foot.includes('读墨年历'), a && a.foot);
     ok('A16 浮层里一列书名都不编', a && !a.text.includes('S1卷') && !a.text.includes('S2卷'), a && a.text.slice(0, 120));
     ok('A17 每格 title 写明那天听了多久、可点开', a && a.btns.every((b) => /听 /.test(b.title) && b.title.includes('点开看这天的细节')),
       a && JSON.stringify(a.btns.slice(0, 2).map((b) => b.title)));

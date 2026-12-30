@@ -7547,6 +7547,21 @@ MJ.sources.register({
       ? `共 <b>${esc(durText(data.sec))}</b> · 听过 <b>${data.days}</b> 天`
         + (data.best > 1 ? ` · 最长连听 <b>${data.best}</b> 天` : '')
       : '这笔总账没记下是哪一天听的，画不出格子';
+    /* 「这一年听了哪几卷」只认这一年的 listenBookDays 真账，与月报、岁末回望同源；
+       老备份没有就整段不摆，绝不拿累计 listenBooks 倒推。 */
+    const lb = listenRangeBooks(String(y));
+    const lRest = Math.max(0, lb.total - lb.booked);
+    const hearBooks = lb.rows.length ? `<div class="im-books">
+        <div class="im-books-title">这一年听了哪几卷</div>
+        <div class="im-books-list">${lb.rows.map((r) => {
+          const g = listenBookGoAttr(r.b);
+          return `<button type="button" class="im-book-row" data-action="ink-book-listen" data-val="${esc(r.b.id)}|${g.ch}"
+            title="${esc(g.title)}"><span class="im-book-name">《${esc(r.b.title)}》</span>
+            <span class="im-book-n">${esc(durText(r.sec))}</span></button>`;
+        }).join('')}</div>
+        ${lRest >= 60 ? `<div class="im-book-note">另有 ${esc(durText(lRest))}没记下是哪卷</div>` : ''}
+        ${lb.gone ? `<div class="im-book-note">另有 ${lb.gone} 卷已不在架上</div>` : ''}
+      </div>` : '';
     const cellHtml = (c) => {
       if (!c.inYear || c.future) {
         const cls = 'iy-cell ' + (c.inYear ? 'is-future' : 'is-out');
@@ -7555,8 +7570,13 @@ MJ.sources.register({
       }
       const cls = `iy-cell lv${c.lv}${c.rs ? ' is-both' : ''}${c.today ? ' is-today' : ''}`;
       const bits = [c.s ? '听 ' + durText(c.s) : '', c.rs ? '也读了 ' + durText(c.rs) : ''].filter(Boolean);
+      /* 与月报日行同一套按卷点名：这天有真账才写书名与时长，老账不补白 */
+      const heard = c.s ? listenBookDayOf(c.key) : [];
+      const heardTip = heard.length
+        ? ' · 听了 ' + heard.map((x) => '《' + x.b.title + '》' + durText(x.sec)).join('、')
+        : '';
       const tip = c.key + ' · ' + (bits.length ? bits.join(' · ') : '一分没听')
-        + (c.s ? ' · 点开看这天的细节' : '');
+        + heardTip + (c.s ? ' · 点开看这天的细节' : '');
       return c.s
         ? `<button type="button" class="${cls} is-act" data-action="ink-year-day" data-val="${c.key}"
             title="${esc(tip)}" aria-label="${esc(tip)}"></button>`
@@ -7574,6 +7594,7 @@ MJ.sources.register({
         </div>
         <div class="sh-body iy-body">
           <div class="iy-sum">${sum}</div>
+          ${hearBooks}
           <div class="iy-legend"><span>少</span>${[0, 1, 2, 3, 4].map((l) =>
             `<i class="iy-cell lv${l}"></i>`).join('')}<span>多</span>
             <span class="iy-key"><i class="iy-cell lv2 is-both"></i>也读了</span></div>
@@ -7583,13 +7604,15 @@ MJ.sources.register({
               ${data.cols.map((cells) => `<div class="iy-col">${cells.map(cellHtml).join('')}</div>`).join('')}
             </div>
           </div>
-          <div class="iy-foot">点一格看那天读 / 听的细节 · 按卷的账不记日子，这里只按天列时长；读墨年历那边是读与听合起来算的。<span class="iy-swipe">窄屏可左右滑动看全年。</span></div>
+          <div class="iy-foot">点一格看那天读 / 听的细节，点一卷接着听 · 格子悬停点名那天听了哪几卷（老账没有就不列）；读墨年历那边是读与听合起来算的。<span class="iy-swipe">窄屏可左右滑动看全年。</span></div>
         </div>
       </div>`;
   }
-  function closeListenYear() {
+  function closeListenYear(now) {
     const r = $('#inkYear');
-    if (r) mjExitDo(r, 'mj-fade-out', () => r.remove());
+    if (!r) return;
+    if (now) { mjExitCancel(r); r.remove(); syncModalInert(); }
+    else mjExitDo(r, 'mj-fade-out', () => r.remove());
   }
   function pageMe() {
     /* 开卷 = 有阅读记录的书（打开过就算）；读过篇目 = 每本读过的章数累加 */
@@ -14103,6 +14126,7 @@ MJ.sources.register({
         closeListenMonth(true);
         closeDayDetail(true);
         closeYearReport(true);
+        closeListenYear(true);
         openListen(bid, Number(bch) || 1);
         break;
       }
