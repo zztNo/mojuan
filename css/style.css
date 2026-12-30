@@ -808,7 +808,13 @@ button.ink-m-col span { font-weight: 600; }
 .im-books { padding-top: 10px; border-top: 1px solid var(--line); }
 .im-books-title { margin-bottom: 4px; font-size: 11.5px; color: var(--ink-3); letter-spacing: .04em; }
 .im-books-list { max-height: 132px; overflow: auto; }
-.im-book-row { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; font-size: 12.5px; }
+.im-book-row {
+  display: flex; justify-content: space-between; gap: 10px; width: 100%; padding: 4px 0;
+  border: 0; background: transparent; font: inherit; font-size: 12.5px; color: inherit;
+  text-align: left; cursor: pointer;
+}
+.im-book-row:hover .im-book-name { color: color-mix(in srgb, var(--jade) 92%, var(--ink)); }
+.im-book-row:focus-visible { outline: 2px solid color-mix(in srgb, var(--jade) 65%, transparent); outline-offset: 2px; }
 .im-book-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-serif); }
 .im-book-n { flex: none; font-size: 11px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .im-book-note { padding-top: 5px; font-size: 10.5px; color: var(--ink-3); line-height: 1.6; }
@@ -834,6 +840,10 @@ body[data-theme="night"] .im-side em { color: color-mix(in srgb, var(--cinnabar)
 .im-empty { padding: 20px 0; text-align: center; font-size: 12px; color: var(--ink-3); }
 .im-foot { padding-top: 11px; font-size: 11px; color: var(--ink-3); line-height: 1.6; }
 @media (max-width: 380px) {
+  .im-head { gap: 6px; }
+  .im-title { flex: none; }
+  .im-title b { font-size: 14px; }
+  .im-title i { padding: 1px 4px; }
   .im-row { grid-template-columns: 88px minmax(28px, 1fr) 62px; gap: 6px; }
   .im-day { font-size: 11.5px; }
 }

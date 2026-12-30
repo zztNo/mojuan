@@ -5943,14 +5943,18 @@ MJ.sources.register({
       }).join('');
     }
     /* 按卷听墨的按日账：有真账才列书名与时长；老备份没有这笔账就一行不多说，
-       绝不拿累计的 listenBooks 倒推「这天听了哪卷」。 */
+       绝不拿累计的 listenBooks 倒推「这天听了哪卷」。与「听墨」总榜一样点一行接着听。 */
     const heardBooks = listenBookDayOf(day);
     const heardHtml = heardBooks.length
       ? `<div class="dd-book">
           <div class="dd-book-head"><span class="dd-book-name">这天听了哪几卷</span>
             <span class="dd-book-n">${heardBooks.length} 卷</span></div>
-          ${heardBooks.map((x) => `<div class="dd-ch"><i>听</i><span class="dd-ch-no">《${esc(x.b.title)}》</span>
-            <span class="dd-ch-ttl">${esc(durText(x.sec))}</span></div>`).join('')}
+          ${heardBooks.map((x) => {
+            const g = listenBookGoAttr(x.b);
+            return `<button type="button" class="dd-ch" data-action="ink-book-listen" data-val="${esc(x.b.id)}|${g.ch}"
+              title="${esc(g.title)}"><i>听</i><span class="dd-ch-no">《${esc(x.b.title)}》</span>
+              <span class="dd-ch-ttl">${esc(durText(x.sec))}</span><em class="dd-ch-go">接着听</em></button>`;
+          }).join('')}
         </div>`
       : '';
     root.innerHTML = `<div class="sh-backdrop" data-action="close-day-detail"></div>
@@ -5964,9 +5968,11 @@ MJ.sources.register({
       </div>`;
     syncModalInert();
   }
-  function closeDayDetail() {
+  function closeDayDetail(now) {
     const r = $('#dayDetail');
-    if (r) mjExitDo(r, 'mj-fade-out', () => r.remove());
+    if (!r) return;
+    if (now) { mjExitCancel(r); r.remove(); syncModalInert(); }
+    else mjExitDo(r, 'mj-fade-out', () => r.remove());
   }
 
   /* 岁末回望：用已有的 readLog（每日秒数）与 readEvents（翻章事件）算一年的读墨账。
@@ -7187,16 +7193,14 @@ MJ.sources.register({
        当天一分钟都没听就整段不写，不留一个「今天 0 分钟」占地方 */
     if (todaySec >= 60) stat.push('今天 <b>' + durText(todaySec) + '</b>');
     const rowHtml = (r) => {
-      const p = (state.listenPos || {})[r.b.id] || {};
-      const ch = Math.max(1, Math.round(Number(p.ch) || 1));
       /* 「已听约 X%」放在时长后面，与书肆「接着听」行同一个算法、同一句话。
          没有听位的卷（换机并来的账、听位清过）只写时长，不编一个成数。 */
-      const pct = listenPctOf(r.b);
-      return `<button class="hm-rank-row is-act" data-action="shelf-listen" data-id="${esc(r.b.id)}" data-val="${ch}"
-        title="接着听《${esc(r.b.title)}》· 第 ${ch} 章${pct ? ' · ' + esc(pct) : ''}">
+      const g = listenBookGoAttr(r.b);
+      return `<button class="hm-rank-row is-act" data-action="shelf-listen" data-id="${esc(r.b.id)}" data-val="${g.ch}"
+        title="${esc(g.title)}">
         <span class="hm-rank-name">《${esc(r.b.title)}》</span>
         <span class="hm-rank-bar"><i style="width:${Math.max(6, Math.round(r.sec / max * 100))}%"></i></span>
-        <span class="hm-rank-n">${esc(durText(r.sec))}</span>${pct ? `<i class="hm-rank-pct">${esc(pct)}</i>` : ''}</button>`;
+        <span class="hm-rank-n">${esc(durText(r.sec))}</span>${g.pct ? `<i class="hm-rank-pct">${esc(g.pct)}</i>` : ''}</button>`;
     };
     const rankMore = rows.length > TOP
       ? `<button class="ink-rank-more${allOn ? ' is-open' : ''}" data-action="ink-rank-toggle"
@@ -7354,9 +7358,12 @@ MJ.sources.register({
        哪部分没记下是哪卷也照实点一句，不拿累计 listenBooks 补白。 */
     const booksBlock = mb.rows.length ? `<div class="im-books">
         <div class="im-books-title">这月听了哪几卷</div>
-        <div class="im-books-list">${mb.rows.map((r) => `<div class="im-book-row">
-          <span class="im-book-name">《${esc(r.b.title)}》</span>
-          <span class="im-book-n">${esc(durText(r.sec))}</span></div>`).join('')}</div>
+        <div class="im-books-list">${mb.rows.map((r) => {
+          const g = listenBookGoAttr(r.b);
+          return `<button type="button" class="im-book-row" data-action="ink-book-listen" data-val="${esc(r.b.id)}|${g.ch}"
+            title="${esc(g.title)}"><span class="im-book-name">《${esc(r.b.title)}》</span>
+            <span class="im-book-n">${esc(durText(r.sec))}</span></button>`;
+        }).join('')}</div>
         ${rest >= 60 ? `<div class="im-book-note">另有 ${esc(durText(rest))}没记下是哪卷</div>` : ''}
         ${mb.gone ? `<div class="im-book-note">另有 ${mb.gone} 卷已不在架上</div>` : ''}
       </div>` : '';
@@ -7385,14 +7392,16 @@ MJ.sources.register({
             <span class="im-side"><b>${esc(dt)}</b>${r.rsec ? '<em>也读了</em>' : ''}</span></button>`;
           }).join('') : '<div class="im-empty">那一笔没记下是哪天听的。</div>'}</div>
           <div class="im-foot">${mb.rows.length
-            ? '点某一天看那天的细节 · 按卷听墨记着哪卷听了多久（老账没有就不列）'
+            ? '点某一天看那天的细节，点一卷接着听 · 按卷听墨记着哪卷听了多久（老账没有就不列）'
             : '点某一天看那天的细节 · 按卷的账不记日子，这里只列时长'}</div>
         </div>
       </div>`;
   }
-  function closeListenMonth() {
+  function closeListenMonth(now) {
     const r = $('#inkMonth');
-    if (r) mjExitDo(r, 'mj-fade-out', () => r.remove());
+    if (!r) return;
+    if (now) { mjExitCancel(r); r.remove(); syncModalInert(); }
+    else mjExitDo(r, 'mj-fade-out', () => r.remove());
   }
 
   /* ---------- 听墨：把一整年按天铺开 ----------
@@ -12327,6 +12336,14 @@ MJ.sources.register({
       dm[bid] = (Number(dm[bid]) || 0) + 1;
     }
   }
+  /* 听墨各处的按卷行共用一个「接着听」口径：章号取听位，成数算不清就不写。
+     日明细、月报与「听墨」总榜都从这里取，不各写一套。 */
+  function listenBookGoAttr(b) {
+    const p = (state.listenPos || {})[b.id] || {};
+    const ch = Math.max(1, Math.round(Number(p.ch) || 1));
+    const pct = listenPctOf(b);
+    return { ch, pct, title: '接着听《' + b.title + '》· 第 ' + ch + ' 章' + (pct ? ' · ' + pct : '') };
+  }
   /* 某一天按卷听墨：不足一分钟不摆，与按卷听时、日明细同一条线。 */
   function listenBookDayOf(day) {
     const m = (state.listenBookDays || {})[day];
@@ -14021,6 +14038,16 @@ MJ.sources.register({
         if (!/^\d{4}-\d{2}-\d{2}$/.test(String(val || ''))) break;
         closeListenMonth();
         openDayDetail(val);
+        break;
+      }
+      /* 听墨的日明细 / 月报点某卷接着听：与「听墨」总榜同一套章号与成数口径，
+         先立刻收掉弹层，别让 inert 挡住听卷页 */
+      case 'ink-book-listen': {
+        const [bid, bch] = String(val || '').split('|');
+        if (!bid || !getBook(bid)) break;
+        closeListenMonth(true);
+        closeDayDetail(true);
+        openListen(bid, Number(bch) || 1);
         break;
       }
       /* 听墨「一年」：一张图 → 某一天，与月账走同一条回到当天明细的路 */
