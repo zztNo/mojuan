@@ -1786,6 +1786,25 @@
     if (!/^\d{4}-\d{2}-\d{2}$/.test(key) || key > today()) return 0;
     return Math.max(0, Number((state.listenLog || {})[key]) || 0);
   }
+  /* 读墨按日账与翻章事件的唯一读法：与听墨同一道闸，只认合法日期键且不超过今天。
+     备份里混进未来日（钟点走快、换机时区），读墨记、年历、月历、时间轴、岁末回望
+     与读竟卡全都走这里，免得同一份账在不同页各说一套。 */
+  function readDaySec(k) {
+    const key = String(k || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(key) || key > today()) return 0;
+    const v = Number((state.readLog || {})[key]) || 0;
+    return Number.isFinite(v) ? Math.max(0, v) : 0;
+  }
+  function readEventOK(e) {
+    if (!e) return false;
+    const t = Number(e.t);
+    if (!Number.isFinite(t) || t <= 0) return false;
+    const d = new Date(t);
+    if (isNaN(d.getTime())) return false;
+    const k = ymd(d);
+    return /^\d{4}-\d{2}-\d{2}$/.test(k) && k <= today();
+  }
+  function readEventsOK() { return (state.readEvents || []).filter(readEventOK); }
   let toastTimer;
   function toast(msg) {
     if (lastSaveFail && Date.now() - lastSaveFail.at < 1200 && !SAVE_FAIL_WORDS.test(msg)) {
@@ -5577,8 +5596,10 @@ MJ.sources.register({
     const goal = Math.max(1, Number(state.dailyGoal) || 30);
     const log = state.readLog || {};
     const hlog = state.listenLog || {};
+    const anyRead = Object.keys(log).some((k) => readDaySec(k) > 0);
+    const anyHeard = Object.keys(hlog).some((k) => listenDaySec(k) > 0);
     /* 一次都没读过、也没听过的时候，不摆一排零高度的柱子，那看着像加载失败 */
-    if (!Object.keys(log).length && !Object.keys(hlog).length) {
+    if (!anyRead && !anyHeard) {
       return `<div class="section">${sectionHead('读墨记', '', '')}
         <div class="read-log rl-empty">
           <p>还没有读墨记录。翻开任意一卷，这里会按日留下痕迹。</p>
@@ -5591,7 +5612,7 @@ MJ.sources.register({
       const k = ymd(d);
       days.push({
         key: k, label: i === 0 ? '今' : '日一二三四五六'[d.getDay()],
-        min: Math.round((log[k] || 0) / 60), heard: Math.round((hlog[k] || 0) / 60)
+        min: Math.round(readDaySec(k) / 60), heard: Math.round(listenDaySec(k) / 60)
       });
     }
     const todayMin = days[6].min;
@@ -5601,7 +5622,6 @@ MJ.sources.register({
     const max = Math.max(goal, ...days.map((d) => d.min + d.heard), 1);
     const hasHeard = days.some((d) => d.heard > 0);
     const hasRead = days.some((d) => d.min > 0);
-    const anyRead = Object.keys(log).length > 0;
     return `<div class="section">${sectionHead('读墨记', '', '')}
       <div class="read-log">
         <div class="rl-top">
@@ -5643,7 +5663,8 @@ MJ.sources.register({
   function readHeatmapHtml() {
     const log = state.readLog || {};
     const hlog = state.listenLog || {};
-    if (!Object.keys(log).length && !Object.keys(hlog).length) return '';
+    if (!Object.keys(log).some((k) => readDaySec(k) > 0)
+      && !Object.keys(hlog).some((k) => listenDaySec(k) > 0)) return '';
     const dayMs = 86400000;
     const now = new Date();
     const endDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -5657,7 +5678,7 @@ MJ.sources.register({
       for (let d = 0; d < 7; d++) {
         const cur = new Date(start.getTime() + (w * 7 + d) * dayMs);
         const key = ymd(cur);
-        const rSec = Math.max(0, Number(log[key]) || 0);
+        const rSec = readDaySec(key);
         const hSec = listenDaySec(key);
         const rMin = Math.round(rSec / 60), hMin = Math.round(hSec / 60);
         /* 深浅按总时长分档：同一张图上两天的深浅要能横着比，就不能一天一种尺子 */
@@ -5675,7 +5696,7 @@ MJ.sources.register({
       cols.push(cells);
     }
     /* 最长连续开卷：按日期排序，逐日比对是否相差一天 */
-    const sorted = Object.keys(log).filter((k) => log[k] > 0).sort();
+    const sorted = Object.keys(log).filter((k) => readDaySec(k) > 0).sort();
     let best = 0, run = 0, prev = '';
     sorted.forEach((k) => {
       const t = new Date(k + 'T00:00:00').getTime();
@@ -5694,10 +5715,10 @@ MJ.sources.register({
     /* 按卷排行：拿翻章事件数当「读得多」的粗略指标，够了，也不额外记账 */
     const byBook = new Map();
     const evDays = new Set();
-    (state.readEvents || []).forEach((e) => {
-      if (!e || !e.id) return;
+    readEventsOK().forEach((e) => {
+      if (!e.id) return;
       byBook.set(e.id, (byBook.get(e.id) || 0) + 1);
-      if (e.t) evDays.add(ymd(new Date(e.t)));
+      evDays.add(ymd(new Date(e.t)));
     });
     const rank = Array.from(byBook.entries())
       .map(([id, n]) => ({ b: getBook(id), n }))
@@ -5756,10 +5777,10 @@ MJ.sources.register({
      翻过去是一片空白 —— 那本身就是「那个月没读」的信息，比跳过更诚实。 */
   function calMonthRange() {
     const set = new Set();
-    Object.keys(state.readLog || {}).forEach((k) => { if (/^\d{4}-\d{2}/.test(k)) set.add(k.slice(0, 7)); });
+    Object.keys(state.readLog || {}).forEach((k) => { if (readDaySec(k) > 0) set.add(k.slice(0, 7)); });
     /* 只听不读的月份也得能翻到：否则月历的第一页就是「没读过」的月份，往前一页全灰 */
-    Object.keys(state.listenLog || {}).forEach((k) => { if (/^\d{4}-\d{2}/.test(k)) set.add(k.slice(0, 7)); });
-    (state.readEvents || []).forEach((e) => { if (e && e.t) set.add(ymOf(new Date(e.t))); });
+    Object.keys(state.listenLog || {}).forEach((k) => { if (listenDaySec(k) > 0) set.add(k.slice(0, 7)); });
+    readEventsOK().forEach((e) => set.add(ymOf(new Date(e.t))));
     const cur = ymOf(new Date());
     set.add(cur);
     const all = Array.from(set).filter((k) => /^\d{4}-\d{2}$/.test(k)).sort();
@@ -5771,13 +5792,12 @@ MJ.sources.register({
     return ymOf(t);
   }
   function monthStats(ym) {
-    const log = state.readLog || {};
     const y = Number(ym.slice(0, 4)), m = Number(ym.slice(5, 7));
     const days = new Date(y, m, 0).getDate();
     let sec = 0, readDays = 0, hSec = 0, hDays = 0, best = 0, run = 0, prevT = 0;
     for (let d = 1; d <= days; d += 1) {
       const k = ym + '-' + String(d).padStart(2, '0');
-      const s = Math.max(0, Number(log[k]) || 0);
+      const s = readDaySec(k);
       const hs = listenDaySec(k);
       if (hs) { hSec += hs; hDays += 1; }
       if (!s) { run = 0; prevT = 0; continue; }
@@ -5808,9 +5828,8 @@ MJ.sources.register({
     const ym = ui.calYm || ymOf(new Date());
     const y = Number(ym.slice(0, 4)), m = Number(ym.slice(5, 7));
     const range = calMonthRange();
-    const log = state.readLog || {};
     const evDays = new Set();
-    (state.readEvents || []).forEach((e) => { if (e && e.t) evDays.add(ymd(new Date(e.t))); });
+    readEventsOK().forEach((e) => evDays.add(ymd(new Date(e.t))));
     const days = new Date(y, m, 0).getDate();
     const lead = new Date(y, m - 1, 1).getDay();
     const tkey = today();
@@ -5818,7 +5837,7 @@ MJ.sources.register({
     for (let i = 0; i < lead; i += 1) cells.push('<i class="mc-day blank" aria-hidden="true"></i>');
     for (let d = 1; d <= days; d += 1) {
       const key = ym + '-' + String(d).padStart(2, '0');
-      const rSec = Math.max(0, Number(log[key]) || 0);
+      const rSec = readDaySec(key);
       const hSec = listenDaySec(key);
       const rMin = Math.round(rSec / 60), hMin = Math.round(hSec / 60);
       const min = rMin + hMin;
@@ -5924,10 +5943,10 @@ MJ.sources.register({
        不靠后插入就会被压住，点出明细却看不见 */
     document.body.appendChild(root);
     mjExitCancel(root);
-    const rMin = Math.round(((state.readLog || {})[day] || 0) / 60);
+    const rMin = Math.round(readDaySec(day) / 60);
     const hMin = Math.round(listenDaySec(day) / 60);
     const min = rMin + hMin;
-    const evs = (state.readEvents || []).filter((e) => e && e.t && ymd(new Date(e.t)) === day);
+    const evs = readEventsOK().filter((e) => ymd(new Date(e.t)) === day);
     const byBook = new Map();
     evs.forEach((e) => {
       if (!e.id) return;
@@ -6013,9 +6032,7 @@ MJ.sources.register({
     Object.keys(state.readLog || {}).forEach((k) => {
       if (/^\d{4}-\d{2}-\d{2}$/.test(k) && k <= tkey && (Number(state.readLog[k]) || 0) > 0) ys.add(k.slice(0, 4));
     });
-    (state.readEvents || []).forEach((e) => {
-      if (e && e.t) { const k = ymd(new Date(e.t)); if (k <= tkey) ys.add(k.slice(0, 4)); }
-    });
+    readEventsOK().forEach((e) => ys.add(ymd(new Date(e.t)).slice(0, 4)));
     /* 只听没读的那一年也算一年：不然「去年我一页没读、但听完了三卷」在回望里
        连一格都没有，往前翻也翻不到。未来日走 listenDaySec 同一道闸，不凭空多出一年。 */
     Object.keys(state.listenLog || {}).forEach((k) => { if (listenDaySec(k) > 0) ys.add(k.slice(0, 4)); });
@@ -6029,7 +6046,7 @@ MJ.sources.register({
     let sec = 0;
     Object.keys(log).forEach((k) => {
       if (k.slice(0, 4) !== y) return;
-      const s = Math.max(0, Number(log[k]) || 0);
+      const s = readDaySec(k);
       if (!s) return;
       sec += s; daySec[k] = s;
       const m = Number(k.slice(5, 7));
@@ -6067,7 +6084,7 @@ MJ.sources.register({
       if (lrun > lBest) lBest = lrun;
     });
     const lPeak = lByMonth.reduce((a, n, i) => (n > lByMonth[a] ? i : a), 0);
-    const evs = (state.readEvents || []).filter((e) => e && e.t && new Date(e.t).getFullYear() === Number(y));
+    const evs = readEventsOK().filter((e) => new Date(e.t).getFullYear() === Number(y));
     const byBook = new Map(), byDay = new Map(), slots = new Array(YEAR_SLOTS.length).fill(0);
     evs.forEach((e) => {
       const d = new Date(e.t);
@@ -6495,7 +6512,7 @@ MJ.sources.register({
     if (!b) return null;
     const mark = (state.finished || {})[b.id] || null;
     const total = Math.max(1, chapterList(b).length);
-    const evs = (state.readEvents || []).filter((e) => e && e.id === b.id && Number(e.t) > 0);
+    const evs = readEventsOK().filter((e) => e.id === b.id);
     const daySet = new Set(evs.map((e) => ymd(new Date(Number(e.t)))));
     let firstAt = 0;
     evs.forEach((e) => { const t = Number(e.t); if (t > 0 && (!firstAt || t < firstAt)) firstAt = t; });
@@ -6851,9 +6868,8 @@ MJ.sources.register({
   /* 阅读记录时间轴：按天聚合读墨时长与翻章事件，展示最近有记录的 7 天。
      数据来自已有的 state.readLog（每日秒数）与 state.readEvents（翻章事件）。 */
   function readTimelineHtml() {
-    const evs = state.readEvents || [];
-    const log = state.readLog || {};
-    if (!evs.length && !Object.keys(log).length) return '';
+    const evs = readEventsOK();
+    if (!evs.length && !Object.keys(state.readLog || {}).some((k) => readDaySec(k) > 0)) return '';
     /* 把事件按「日期」分组 */
     const byDay = new Map();
     evs.forEach((e) => {
@@ -6866,7 +6882,7 @@ MJ.sources.register({
     const fmt = (ts) => new Date(ts).toTimeString().slice(0, 5);
     return `<div class="section">${sectionHead('读墨时间轴', '', '')}
       <div class="timeline">${days.map((d) => {
-        const min = Math.round((log[d] || 0) / 60);
+        const min = Math.round(readDaySec(d) / 60);
         const list = (byDay.get(d) || []).slice(-6).reverse();
         const label = d === today() ? '今天' : (d === ymd(new Date(Date.now() - 86400000)) ? '昨天' : d.slice(5));
         return `<div class="tl-day"><div class="tl-head"><b>${label}</b>
@@ -7344,7 +7360,6 @@ MJ.sources.register({
      这里把同一笔 listenLog 按天摊开：一行一天、一根青竹条、点某天回到当天细节。
      按卷按日账（listenBookDays）有真账时悬停与当天明细点名书名，老账没有就不列。 */
   function listenMonthDays(ym) {
-    const rlog = state.readLog || {};
     const y = Number(ym.slice(0, 4)), m = Number(ym.slice(5, 7));
     if (!(y >= 1970 && m >= 1 && m <= 12)) return [];
     const last = new Date(y, m, 0).getDate();
@@ -7358,7 +7373,7 @@ MJ.sources.register({
       if (sec < 1) continue;
       out.push({
         key, d, wk: '日一二三四五六'[new Date(y, m - 1, d).getDay()],
-        sec, rsec: Math.max(0, Number(rlog[key]) || 0),
+        sec, rsec: readDaySec(key),
         books: listenBookDayOf(key)
       });
     }
@@ -7506,7 +7521,6 @@ MJ.sources.register({
     return Array.from(set).sort();
   }
   function listenYearData(y) {
-    const rlog = state.readLog || {};
     const tkey = today();
     const dayMs = 86400000;
     const jan1 = new Date(y, 0, 1), dec31 = new Date(y, 11, 31);
@@ -7524,7 +7538,7 @@ MJ.sources.register({
         const inYear = cur.getFullYear() === y;
         const future = key > tkey;
         const s = inYear && !future ? listenDaySec(key) : 0;
-        const rs = inYear && !future ? Math.max(0, Number(rlog[key]) || 0) : 0;
+        const rs = readDaySec(key);
         const min = Math.round(s / 60);
         /* 一年的深浅只用一把尺子，横着才比得了；与读墨年历那四档同一个门槛 */
         const lv = !inYear || future ? -1
