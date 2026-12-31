@@ -1778,6 +1778,14 @@
   function ymd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
   function today() { return ymd(new Date()); }
   function yesterday() { return ymd(new Date(Date.now() - 86400000)); }
+  /* 听墨按日账的唯一读法：只认合法日期键且不超过今天。
+     备份里混进未来日（钟点走快、换机时区），总榜、年历、月报、回望、格子 tooltip
+     全都走这一道闸，免得同一份账在不同页各说一套。 */
+  function listenDaySec(k) {
+    const key = String(k || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(key) || key > today()) return 0;
+    return Math.max(0, Number((state.listenLog || {})[key]) || 0);
+  }
   let toastTimer;
   function toast(msg) {
     if (lastSaveFail && Date.now() - lastSaveFail.at < 1200 && !SAVE_FAIL_WORDS.test(msg)) {
@@ -5650,7 +5658,7 @@ MJ.sources.register({
         const cur = new Date(start.getTime() + (w * 7 + d) * dayMs);
         const key = ymd(cur);
         const rSec = Math.max(0, Number(log[key]) || 0);
-        const hSec = Math.max(0, Number(hlog[key]) || 0);
+        const hSec = listenDaySec(key);
         const rMin = Math.round(rSec / 60), hMin = Math.round(hSec / 60);
         /* 深浅按总时长分档：同一张图上两天的深浅要能横着比，就不能一天一种尺子 */
         const min = rMin + hMin;
@@ -5764,14 +5772,13 @@ MJ.sources.register({
   }
   function monthStats(ym) {
     const log = state.readLog || {};
-    const hlog = state.listenLog || {};
     const y = Number(ym.slice(0, 4)), m = Number(ym.slice(5, 7));
     const days = new Date(y, m, 0).getDate();
     let sec = 0, readDays = 0, hSec = 0, hDays = 0, best = 0, run = 0, prevT = 0;
     for (let d = 1; d <= days; d += 1) {
       const k = ym + '-' + String(d).padStart(2, '0');
       const s = Math.max(0, Number(log[k]) || 0);
-      const hs = Math.max(0, Number(hlog[k]) || 0);
+      const hs = listenDaySec(k);
       if (hs) { hSec += hs; hDays += 1; }
       if (!s) { run = 0; prevT = 0; continue; }
       sec += s; readDays += 1;
@@ -5802,7 +5809,6 @@ MJ.sources.register({
     const y = Number(ym.slice(0, 4)), m = Number(ym.slice(5, 7));
     const range = calMonthRange();
     const log = state.readLog || {};
-    const hlog = state.listenLog || {};
     const evDays = new Set();
     (state.readEvents || []).forEach((e) => { if (e && e.t) evDays.add(ymd(new Date(e.t))); });
     const days = new Date(y, m, 0).getDate();
@@ -5813,7 +5819,7 @@ MJ.sources.register({
     for (let d = 1; d <= days; d += 1) {
       const key = ym + '-' + String(d).padStart(2, '0');
       const rSec = Math.max(0, Number(log[key]) || 0);
-      const hSec = Math.max(0, Number(hlog[key]) || 0);
+      const hSec = listenDaySec(key);
       const rMin = Math.round(rSec / 60), hMin = Math.round(hSec / 60);
       const min = rMin + hMin;
       const on = !(key > tkey) && (min > 0 || evDays.has(key));
@@ -5919,7 +5925,7 @@ MJ.sources.register({
     document.body.appendChild(root);
     mjExitCancel(root);
     const rMin = Math.round(((state.readLog || {})[day] || 0) / 60);
-    const hMin = Math.round(((state.listenLog || {})[day] || 0) / 60);
+    const hMin = Math.round(listenDaySec(day) / 60);
     const min = rMin + hMin;
     const evs = (state.readEvents || []).filter((e) => e && e.t && ymd(new Date(e.t)) === day);
     const byBook = new Map();
@@ -6002,12 +6008,17 @@ MJ.sources.register({
     ['夜里 18–23 点', (h) => h >= 18 && h < 23]
   ];
   function yearList() {
+    const tkey = today();
     const ys = new Set();
-    Object.keys(state.readLog || {}).forEach((k) => { if (/^\d{4}-/.test(k)) ys.add(k.slice(0, 4)); });
-    (state.readEvents || []).forEach((e) => { if (e && e.t) ys.add(String(new Date(e.t).getFullYear())); });
+    Object.keys(state.readLog || {}).forEach((k) => {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(k) && k <= tkey && (Number(state.readLog[k]) || 0) > 0) ys.add(k.slice(0, 4));
+    });
+    (state.readEvents || []).forEach((e) => {
+      if (e && e.t) { const k = ymd(new Date(e.t)); if (k <= tkey) ys.add(k.slice(0, 4)); }
+    });
     /* 只听没读的那一年也算一年：不然「去年我一页没读、但听完了三卷」在回望里
-       连一格都没有，往前翻也翻不到 */
-    Object.keys(state.listenLog || {}).forEach((k) => { if (/^\d{4}-/.test(k)) ys.add(String(k).slice(0, 4)); });
+       连一格都没有，往前翻也翻不到。未来日走 listenDaySec 同一道闸，不凭空多出一年。 */
+    Object.keys(state.listenLog || {}).forEach((k) => { if (listenDaySec(k) > 0) ys.add(k.slice(0, 4)); });
     return Array.from(ys).sort().reverse();
   }
   function yearStats(year) {
@@ -6042,7 +6053,7 @@ MJ.sources.register({
     let lSec = 0;
     Object.keys(llog).forEach((k) => {
       if (String(k).slice(0, 4) !== y) return;
-      const s = Math.max(0, Number(llog[k]) || 0);
+      const s = listenDaySec(k);
       if (!s) return;
       lSec += s; lDay[k] = s;
       const m = Number(String(k).slice(5, 7));
@@ -7233,7 +7244,7 @@ MJ.sources.register({
     const total = Math.max(0, Number(state.listenSeconds) || 0);
     if (total < 60) return '';
     const log = state.listenLog || {};
-    const days = Object.keys(log).filter((k) => Number(log[k]) > 0).sort();
+    const days = Object.keys(log).filter((k) => listenDaySec(k) > 0).sort();
     /* 最长连听：与读墨年历那边同一套算法（逐日比对是否相差一天），只是数据换成听 */
     let best = 0, run = 0, prev = '';
     days.forEach((k) => {
@@ -7254,7 +7265,7 @@ MJ.sources.register({
     const allOn = !!ui.inkRankAll && rows.length > TOP;
     const top = allOn ? rows : rows.slice(0, TOP);
     const max = rows.length ? rows[0].sec : 1;
-    const todaySec = Math.max(0, Number(log[today()]) || 0);
+    const todaySec = listenDaySec(today());
     const stat = [];
     if (days.length) stat.push('听过 <b>' + days.length + '</b> 天');
     if (best > 1) stat.push('最长连听 <b>' + best + '</b> 天');
@@ -7333,7 +7344,6 @@ MJ.sources.register({
      这里把同一笔 listenLog 按天摊开：一行一天、一根青竹条、点某天回到当天细节。
      按卷按日账（listenBookDays）有真账时悬停与当天明细点名书名，老账没有就不列。 */
   function listenMonthDays(ym) {
-    const log = state.listenLog || {};
     const rlog = state.readLog || {};
     const y = Number(ym.slice(0, 4)), m = Number(ym.slice(5, 7));
     if (!(y >= 1970 && m >= 1 && m <= 12)) return [];
@@ -7344,7 +7354,7 @@ MJ.sources.register({
       const key = ym + '-' + String(d).padStart(2, '0');
       /* 钟点走快、或备份里混进未来的日子：不摆。负数与脏值由 normalizeState 洗过，这里再夹一道 */
       if (key > tkey) continue;
-      const sec = Math.max(0, Number(log[key]) || 0);
+      const sec = listenDaySec(key);
       if (sec < 1) continue;
       out.push({
         key, d, wk: '日一二三四五六'[new Date(y, m - 1, d).getDay()],
@@ -7374,7 +7384,7 @@ MJ.sources.register({
     const days = new Set(Object.keys(log).concat(Object.keys(src)));
     days.forEach((key) => {
       if (String(key).slice(0, p.length) !== p || key > tkey) return;
-      total += Math.max(0, Number(log[key]) || 0);
+      total += listenDaySec(key);
       const m = src[key];
       if (!m || typeof m !== 'object') return;
       Object.keys(m).forEach((id) => {
@@ -7487,17 +7497,15 @@ MJ.sources.register({
      点开那天后，listenBookDays 有账才列「这天听了哪几卷」，老账绝不倒推。 */
   function listenYearKeys() {
     const log = state.listenLog || {};
-    const tkey = today();
     const set = new Set([String(new Date().getFullYear())]);
     Object.keys(log).forEach((k) => {
       /* 未来日、非法键、零账：与月柱同一道闸，别让备份里的脏数据凭空多出一年 */
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(k) || k > tkey || !(Number(log[k]) > 0)) return;
+      if (listenDaySec(k) <= 0) return;
       set.add(k.slice(0, 4));
     });
     return Array.from(set).sort();
   }
   function listenYearData(y) {
-    const log = state.listenLog || {};
     const rlog = state.readLog || {};
     const tkey = today();
     const dayMs = 86400000;
@@ -7515,7 +7523,7 @@ MJ.sources.register({
         const key = ymd(cur);
         const inYear = cur.getFullYear() === y;
         const future = key > tkey;
-        const s = inYear && !future ? Math.max(0, Number(log[key]) || 0) : 0;
+        const s = inYear && !future ? listenDaySec(key) : 0;
         const rs = inYear && !future ? Math.max(0, Number(rlog[key]) || 0) : 0;
         const min = Math.round(s / 60);
         /* 一年的深浅只用一把尺子，横着才比得了；与读墨年历那四档同一个门槛 */
@@ -12438,9 +12446,11 @@ MJ.sources.register({
     const pct = listenPctOf(b);
     return { ch, pct, title: '接着听《' + b.title + '》· 第 ' + ch + ' 章' + (pct ? ' · ' + pct : '') };
   }
-  /* 某一天按卷听墨：不足一分钟不摆，与按卷听时、日明细同一条线。 */
+  /* 某一天按卷听墨：不足一分钟不摆，未来日不摆，与按卷听时、日明细同一条线。 */
   function listenBookDayOf(day) {
-    const m = (state.listenBookDays || {})[day];
+    const key = String(day || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(key) || key > today()) return [];
+    const m = (state.listenBookDays || {})[key];
     if (!m || typeof m !== 'object') return [];
     return Object.keys(m)
       .map((id) => ({ b: getBook(id), sec: Math.max(0, Number(m[id]) || 0) }))

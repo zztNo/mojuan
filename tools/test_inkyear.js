@@ -214,8 +214,13 @@ const pageOver = (p) => p.evaluate(() =>
       && a.btns.filter((b) => b.cls.includes('is-both')).map((b) => b.val).sort().join(',')
         === [K.lv3, K.lv2b].sort().join(','), a && JSON.stringify(a.btns.filter((b) => b.cls.includes('is-both')).map((b) => b.val)));
     ok('A12 今天那一格描了边', a && a.today === 1, a && a.today);
-    ok('A13 未来日留虚框、头尾补白不染色', a && a.future > 0 && a.out > 0,
-      a && [a.future, a.out].join(' / '));
+    /* 年末最后一天时今年内已无 future 格，只有跨年的 is-out 补白；两类都不染色、不立按钮 */
+    const futureOK = await p.evaluate(() => {
+      const cells = Array.from(document.querySelectorAll(
+        '#inkYear .iy-grid .iy-cell.is-future, #inkYear .iy-grid .iy-cell.is-out'));
+      return cells.length > 0 && cells.every((c) => !c.matches('button') && !/\blv\d\b/.test(c.className));
+    });
+    ok('A13 未来日留虚框、头尾补白不染色', futureOK, a && [a.future, a.out].join(' / '));
     ok('A14 图例五档青竹 + 「也读了」说明', a && a.legend.includes('少') && a.legend.includes('多') && a.legend.includes('也读了'), a && a.legend);
     ok('A15 页脚说清点一卷接着听、格子悬停点名与读墨年历口径不同',
       a && a.foot.includes('点一卷接着听') && a.foot.includes('格子悬停点名') && a.foot.includes('读墨年历'), a && a.foot);
