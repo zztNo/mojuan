@@ -1778,12 +1778,18 @@
   function ymd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
   function today() { return ymd(new Date()); }
   function yesterday() { return ymd(new Date(Date.now() - 86400000)); }
+  /* 四本账共用的日期闸：合法日期键且不超过今天。
+     备份里混进未来日（钟点走快、换机时区），读墨、听墨、读竟与打卡都不认。 */
+  function dayValid(k) {
+    const key = String(k || '');
+    return /^\d{4}-\d{2}-\d{2}$/.test(key) && key <= today();
+  }
   /* 听墨按日账的唯一读法：只认合法日期键且不超过今天。
      备份里混进未来日（钟点走快、换机时区），总榜、年历、月报、回望、格子 tooltip
      全都走这一道闸，免得同一份账在不同页各说一套。 */
   function listenDaySec(k) {
     const key = String(k || '');
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(key) || key > today()) return 0;
+    if (!dayValid(key)) return 0;
     return Math.max(0, Number((state.listenLog || {})[key]) || 0);
   }
   /* 读墨按日账与翻章事件的唯一读法：与听墨同一道闸，只认合法日期键且不超过今天。
@@ -1791,7 +1797,7 @@
      与读竟卡全都走这里，免得同一份账在不同页各说一套。 */
   function readDaySec(k) {
     const key = String(k || '');
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(key) || key > today()) return 0;
+    if (!dayValid(key)) return 0;
     const v = Number((state.readLog || {})[key]) || 0;
     return Number.isFinite(v) ? Math.max(0, v) : 0;
   }
@@ -1805,6 +1811,12 @@
     return /^\d{4}-\d{2}-\d{2}$/.test(k) && k <= today();
   }
   function readEventsOK() { return (state.readEvents || []).filter(readEventOK); }
+  /* 打卡账里的未来日不算：备份里钟点走快带进来的「明天已开卷」不冒充今天的连续天数，
+     也不在下次打卡时把未来那天接上。原键留着不动，只是不认。 */
+  function checkinFuture(ck) {
+    const last = String((ck || {}).last || '');
+    return /^\d{4}-\d{2}-\d{2}$/.test(last) && last > today();
+  }
   let toastTimer;
   function toast(msg) {
     if (lastSaveFail && Date.now() - lastSaveFail.at < 1200 && !SAVE_FAIL_WORDS.test(msg)) {
@@ -6504,8 +6516,19 @@ MJ.sources.register({
      「读了几天」用的是读墨记录里真有这一卷的日子，不是从开卷到合卷的自然日——
      六月开卷、十二月才读完的书，说「读了两百天」是假话。 */
   const FINISH_CARD_W = 1080;
+  /* 读完的日子与坏日子同一条退路：空值、字符串、负数或钟点走快带进来的未来日，
+     一律落回今天零点——不印未来年月日、不造出未来年格与未来月柱，
+     也不让未来读完的卷凭空抢走「今天刚读完」的排位。原键一字不动。 */
+  function doneDateOf(ts) {
+    const n = Number(ts);
+    const d = Number.isFinite(n) && n > 0 ? new Date(n) : null;
+    if (!d || isNaN(d.getTime()) || !dayValid(ymd(d))) {
+      const t = new Date(); t.setHours(0, 0, 0, 0); return t;
+    }
+    return d;
+  }
   function cnDay(ts) {
-    const d = new Date(Number(ts) || Date.now());
+    const d = doneDateOf(ts);
     return d.getFullYear() + ' 年 ' + (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日';
   }
   function finishStats(b) {
@@ -6516,7 +6539,8 @@ MJ.sources.register({
     const daySet = new Set(evs.map((e) => ymd(new Date(Number(e.t)))));
     let firstAt = 0;
     evs.forEach((e) => { const t = Number(e.t); if (t > 0 && (!firstAt || t < firstAt)) firstAt = t; });
-    const at = mark ? Number(mark.at) || 0 : 0;
+    const rawAt = mark ? Number(mark.at) || 0 : 0;
+    const at = rawAt > 0 && dayValid(ymd(new Date(rawAt))) ? rawAt : 0;
     /* 老用户可能没有 readEvents（事件流是后来才有的）：退回用完卷那一刻，不编日期 */
     const startAt = firstAt || at || Date.now();
     const d0 = new Date(startAt); d0.setHours(0, 0, 0, 0);
@@ -6902,12 +6926,9 @@ MJ.sources.register({
 
   /* 一年一格。读完的日子会横跨好几年：一年一年收着，
      翻起来才看得出「哪年合上的卷多」，也免得每行都重复一个年份。 */
-  /* 日子坏了（早年备份里可能是空值、字符串、负数）一律落回今天。
-     年份与月份都从这一个口取，否则年份算今年、月份却算成 1970 年 1 月。 */
-  function finDateOf(ts) {
-    const n = Number(ts);
-    return new Date(Number.isFinite(n) && n > 0 ? n : Date.now());
-  }
+  /* 日子坏了、或钟点走快带进未来日，一律落回今天零点（与 doneDateOf 同一道闸）。
+     年份与月份都从这一个口取，否则年份算今年、月份却算成 1970 年 1 月或明年。 */
+  function finDateOf(ts) { return doneDateOf(ts); }
   function finYearOf(ts) { return finDateOf(ts).getFullYear(); }
   /* 只写月日：年份已经升到年格上去了 */
   function finMD(ts) {
@@ -6970,9 +6991,11 @@ MJ.sources.register({
       const b = getBook(id), m = fin[id];
       if (!b || !m) return null;
       const at = Number(m.at) || 0;
-      /* 坏日子与 45 天前的旧账都不收：这一格说的是「刚读完的」 */
-      if (!(at > 0) || at < since) return null;
-      return { b, at };
+      /* 坏日子、未来日与 45 天前的旧账都不按原时刻摆：
+         前两者落回今天零点，不冒充「近期」里刚读完的那一卷 */
+      const day = at > 0 ? doneDateOf(at).getTime() : 0;
+      if (!(at > 0) || day < since) return null;
+      return { b, at: day };
     }).filter(Boolean).sort((x, y) => y.at - x.at);
     if (!rows.length) return '';
     /* 同类那个小胶囊是卡片之外的兄弟按钮：卡片本身已经是 button，
@@ -7062,7 +7085,7 @@ MJ.sources.register({
       if (!b || !m) return null;
       const st = finishStats(b);
       return {
-        b, at: Number(m.at) || 0,
+        b, at: doneDateOf(Number(m.at) || 0).getTime(),
         total: st ? st.total : Math.max(1, Math.round(Number(m.ch) || 1)),
         quotes: st ? st.quotes : 0,
         noted: st ? st.noted : 0
@@ -7657,8 +7680,9 @@ MJ.sources.register({
     const opened = Object.keys(state.progress || {}).length;
     const chapterCount = Object.values(state.progress || {}).reduce((a, p) =>
       a + Math.max(0, (Number(p.ch) || 1) - 1 + ((Number(p.pct) || 0) > 0 ? 1 : 0)), 0);
-    const done = state.checkin.last === today();
-    const streak = state.checkin.streak || 0;
+    const ckFuture = checkinFuture(state.checkin);
+    const done = !ckFuture && state.checkin.last === today();
+    const streak = ckFuture ? 0 : (state.checkin.streak || 0);
     const hist = Array.isArray(state.checkin.hist) ? state.checkin.hist : [];
     /* 听墨单列：读墨只算用眼睛读的那一段，听的那几个小时另记一笔。
        没听过就不摆这一行——空着一个「另听 0 分钟」只是噪声。
@@ -14496,10 +14520,12 @@ MJ.sources.register({
         const ck = state.checkin;
         const t = today();
         if (ck.last === t) break;
-        /* 老版本没有 streak，就用 days（当时记的也是连续天数）接上 */
-        const prev = ck.streak || ck.days || 0;
-        ck.streak = ck.last === yesterday() ? prev + 1 : 1;
-        ck.days = (ck.days || 0) + 1;
+        /* 老版本没有 streak，就用 days（当时记的也是连续天数）接上；
+           备份里混进的未来「已开卷」既不接连续天数，也不算进累计天数 */
+        const fut = checkinFuture(ck);
+        const prev = fut ? 0 : (ck.streak || ck.days || 0);
+        ck.streak = (!fut && ck.last === yesterday()) ? prev + 1 : 1;
+        ck.days = (ck.days || 0) + (fut ? 0 : 1);
         ck.last = t;
         ck.hist = (Array.isArray(ck.hist) ? ck.hist : []).concat(t).slice(-30);
         save(); rerender();
