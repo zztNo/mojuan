@@ -5,6 +5,8 @@
    360 横滑、夜墨、会话态不进 storage、既有页面无页面错误。 */
 const path = require('path');
 const { chromium } = require(path.resolve(__dirname, '..', '.tmp/pw/node_modules/playwright'));
+const { freezeNodeDate, freezePageDate } = require(path.resolve(__dirname, '../.tmp/freeze_date.js'));
+freezeNodeDate('2026-10-15T10:00:00+08:00');
 
 const ROOT = path.resolve(__dirname, '..');
 const FILE = 'file:///' + path.join(ROOT, 'index.html').replace(/\\/g, '/');
@@ -62,6 +64,7 @@ const newPage = async (browser, arg, errs, width) => {
   const p = await ctx.newPage();
   p.on('pageerror', (e) => errs.push('PAGEERROR ' + e.message));
   p.on('console', (m) => { if (m.type() === 'error') errs.push('CONSOLE ' + m.text()); });
+  await p.addInitScript(freezePageDate, '2026-10-15T10:00:00+08:00');
   await p.addInitScript(TTS_MOCK);
   await p.addInitScript(seed, arg.seed);
   await p.goto(FILE, { waitUntil: 'load' });

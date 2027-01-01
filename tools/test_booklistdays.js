@@ -6,6 +6,8 @@
    三路关闭逐键零写入、360 与夜墨。 */
 const path = require('path');
 const { chromium } = require(path.resolve(__dirname, '../.tmp/pw/node_modules/playwright'));
+const { freezeNodeDate, freezePageDate } = require(path.resolve(__dirname, '../.tmp/freeze_date.js'));
+freezeNodeDate('2026-10-15T10:00:00+08:00');
 
 const ROOT = path.resolve(__dirname, '..');
 const FILE = 'file:///' + path.join(ROOT, 'index.html').replace(/\\/g, '/');
@@ -79,6 +81,7 @@ async function scene(browser, arg) {
   const errs = [];
   p.on('pageerror', (e) => { errs.push('PAGEERROR ' + e.message); ALL_ERRS.push('PAGEERROR ' + e.message); });
   p.on('console', (m) => { if (m.type() === 'error') { errs.push('CONSOLE ' + m.text()); ALL_ERRS.push('CONSOLE ' + m.text()); } });
+  await p.addInitScript(freezePageDate, '2026-10-15T10:00:00+08:00');
   await p.addInitScript(seedState, arg);
   await p.goto(FILE, { waitUntil: 'load' });
   await p.evaluate(seedSource);

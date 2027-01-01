@@ -3060,6 +3060,7 @@ MJ.sources.register({
     add('读墨与听墨的账', '听墨按日账', keys(s.listenLog), 'jade');
     add('读墨与听墨的账', '按卷听时', keys(s.listenBooks), 'jade');
     add('读墨与听墨的账', '听墨按卷按日账', listenBookDayEntries(s), 'jade');
+    add('读墨与听墨的账', '连卷听记', (s.listenRuns || []).length, 'jade');
     add('读墨与听墨的账', '开卷打卡', ((s.checkin || {}).hist || []).length);
     return rows;
   }
@@ -3151,6 +3152,7 @@ MJ.sources.register({
     ['听墨按日账', (o, s) => cKeys(s.listenLog)],
     ['按卷听时', (o, s) => cKeys(s.listenBooks)],
     ['听墨按卷按日账', (o, s) => listenBookDayEntries(s)],
+    ['连卷听记', (o, s) => (s.listenRuns || []).length],
     ['开卷打卡', (o, s) => ((s.checkin || {}).hist || []).length],
     ['独立配置', (o) => cKeys(o.extras)],
     ['读坏原文留底', (o) => cKeys(o.brokenCopies)]
@@ -3179,8 +3181,9 @@ MJ.sources.register({
     if (!root || !backupCompare) return;
     const a = backupCompare.a, b = backupCompare.b;
     const sizeText = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+    const statN = (x, label) => { const row = (x.stat || []).find((r) => r.label === label); return row ? row.n : 0; };
     const card = (tag, x) => `<div class="bk-group"><h4>${tag} · ${x ? esc(x.name) : '还没选'}</h4>`
-      + (x ? `<div class="bk-meta">${esc(x.when)} · ${sizeText(x.size)} · 藏卷 <b>${x.stat[0].n}</b> · 本地卷正文 <b>${x.stat[2].n}</b> · 独立配置 <b>${x.stat[15].n}</b></div>` : '')
+      + (x ? `<div class="bk-meta">${esc(x.when)} · ${sizeText(x.size)} · 藏卷 <b>${statN(x, '藏卷')}</b> · 本地卷正文 <b>${statN(x, '本地卷正文')}</b> · 独立配置 <b>${statN(x, '独立配置')}</b></div>` : '')
       + '</div>';
     const rows = [];
     let aMore = 0, bMore = 0;
@@ -3473,6 +3476,19 @@ MJ.sources.register({
       out.readEvents = out.readEvents.slice(-500);
     }
 
+    /* 连卷听记：按「时刻 + 卷名」去重并集，按归一时刻倒序留最近 20 程。
+       过去合并整段漏掉这一笔账，换机并来的连卷程在墨斋里一程都不见。 */
+    out.listenRuns = Array.isArray(out.listenRuns) ? out.listenRuns : [];
+    const runSeen = new Set(out.listenRuns.map(runKey));
+    (Array.isArray(inc.listenRuns) ? inc.listenRuns : []).forEach((r) => {
+      if (!r || typeof r !== 'object' || !Array.isArray(r.names) || r.names.length < 2) return;
+      const k = runKey(r);
+      if (runSeen.has(k)) return;
+      runSeen.add(k); out.listenRuns.push(r);
+    });
+    out.listenRuns.sort((a, b) => runDateOf(b) - runDateOf(a));
+    out.listenRuns = out.listenRuns.slice(0, 20);
+
     /* 打卡：日期并集，天数与连续天数取较大者 */
     const ck = inc.checkin || {};
     out.checkin.hist = Array.from(new Set([].concat(out.checkin.hist || [], ck.hist || []))).sort();
@@ -3539,6 +3555,7 @@ MJ.sources.register({
     add('读墨与听墨的账', '补上按卷听时', changedKeys(A.listenBooks, B.listenBooks), 'jade');
     add('读墨与听墨的账', '补上听墨按卷按日账', changedKeys(A.listenBookDays, B.listenBookDays), 'jade');
     add('读墨与听墨的账', '补上翻章记录', arrGrown(A.readEvents, B.readEvents));
+    add('读墨与听墨的账', '补上连卷听记', arrGrown(A.listenRuns, B.listenRuns), 'jade');
     add('读墨与听墨的账', '补上开卷打卡', arrGrown((A.checkin || {}).hist, (B.checkin || {}).hist));
     return rows;
   }
@@ -3558,6 +3575,7 @@ MJ.sources.register({
     const contents = obj.contents || {};
     const localIds = new Set((A.localBooks || []).map((b) => b && b.id).filter(Boolean));
     const inShelf = new Set((B.shelf || []).map(String));
+    const bRuns = new Set((B.listenRuns || []).map(runKey));
     const lose = (label, n, tone) => add('会丢在本机', label, n, tone || 'cinnabar', '−');
     const swap = (label, n, tone) => add('会一并换掉', label, n, tone || '', '⇄');
 
@@ -3577,6 +3595,7 @@ MJ.sources.register({
     lose('听墨按日账', missing(A.listenLog, B.listenLog), 'jade');
     lose('按卷听时', missing(A.listenBooks, B.listenBooks), 'jade');
     lose('听墨按卷按日账', missing(A.listenBookDays, B.listenBookDays), 'jade');
+    lose('连卷听记', (A.listenRuns || []).filter((r) => !bRuns.has(runKey(r))).length, 'jade');
     lose('翻章记录 · 打卡', shrunk(A.readEvents, B.readEvents) + shrunk((A.checkin || {}).hist, (B.checkin || {}).hist));
 
     /* 覆盖不取大、不相加：同一天两边都记过，直接按备份那份，可能比本机短 */
@@ -3857,6 +3876,7 @@ MJ.sources.register({
     dRow(rows, '读墨与听墨的账', '听墨按日账', dKeys(s.listenLog), 'jade');
     dRow(rows, '读墨与听墨的账', '按卷听时', dKeys(s.listenBooks), 'jade');
     dRow(rows, '读墨与听墨的账', '听墨按卷按日账', listenBookDayEntries(s), 'jade');
+    dRow(rows, '读墨与听墨的账', '连卷听记', (s.listenRuns || []).length, 'jade');
     dRow(rows, '读墨与听墨的账', '开卷打卡', ((s.checkin || {}).hist || []).length);
     dRow(rows, '独立配置与缓存', '要清掉的存储键', del.length);
     dRow(rows, '独立配置与缓存', '读坏原文留底', bkN, 'cinnabar');
@@ -7157,6 +7177,25 @@ MJ.sources.register({
     const h = Math.floor(m / 60), mm = m % 60;
     return h + ' 小时' + (mm ? ' ' + mm + ' 分' : '');
   }
+  /* 连卷听记的去重键：时刻 + 卷名，合并两份备份时认同一程，不重复摆 */
+  function runKey(r) {
+    return (Number(r && r.at) || 0) + '|' + (Array.isArray(r && r.names) ? r.names.join('|') : '');
+  }
+  /* 连卷听记的唯一读法：与读竟 doneDateOf 同一道闸，未来程与坏日子落回今天零点。
+     不印未来年月日、不造未来年格、不抢今天已有程的排位，也不让一程听账凭空消失；
+     排序与分组都从这一处取，原键一字不动。 */
+  function runOK(r) {
+    if (!r || typeof r !== 'object') return false;
+    if (!(Number(r.n) >= 2) || !Array.isArray(r.names) || r.names.length < 2) return false;
+    const t = Number(r.at);
+    return Number.isFinite(t) && t > 0 && !isNaN(new Date(t).getTime());
+  }
+  function runDateOf(r) { return doneDateOf(r.at).getTime(); }
+  function runsOK() {
+    return (Array.isArray(state.listenRuns) ? state.listenRuns : [])
+      .filter(runOK)
+      .sort((a, b) => runDateOf(b) - runDateOf(a));
+  }
   function runCost(r) {
     const bits = [];
     if (r.ch > 0) bits.push(r.ch + ' 章');
@@ -7196,8 +7235,7 @@ MJ.sources.register({
     return lastId && getBook(lastId) ? lastId : '';
   }
   function listenRunsHtml() {
-    const runs = (Array.isArray(state.listenRuns) ? state.listenRuns : [])
-      .filter((r) => r && r.n >= 2 && Array.isArray(r.names) && r.names.length >= 2);
+    const runs = runsOK();
     if (!runs.length) return '';
     /* 格头右边挂总账：每一行说一趟，格头说这些年一共。字小、不抢标题 */
     const tot = runsTotal(runs);

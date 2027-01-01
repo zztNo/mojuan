@@ -3,6 +3,8 @@
    同月两卷与单卷不出谱、各月各一卷的说明、坏日子落今年不造 1970 格、读屏念得全、夜墨可见。 */
 const path = require('path');
 const { chromium } = require(path.resolve(__dirname, '..', '.tmp/pw/node_modules/playwright'));
+const { freezeNodeDate, freezePageDate } = require(path.resolve(__dirname, '../.tmp/freeze_date.js'));
+freezeNodeDate('2026-10-15T10:00:00+08:00');
 
 const ROOT = path.resolve(__dirname, '..');
 const FILE = 'file:///' + path.join(ROOT, 'index.html').replace(/\\/g, '/');
@@ -134,6 +136,7 @@ const monthsOf = (p) => p.evaluate(() => {
   const p = await ctx.newPage();
   p.on('pageerror', (e) => errs.push('PAGEERROR ' + e.message));
   p.on('console', (m) => { if (m.type() === 'error') errs.push('CONSOLE ' + m.text()); });
+  await p.addInitScript(freezePageDate, '2026-10-15T10:00:00+08:00');
   await p.addInitScript(seed, { mode: 'year' });
   await openMe(p, {}, ['a1', 'a2', 'a3', 'a4', 'a5', 'b1', 'b2', 'c1']);
   const a = await monthsOf(p);
@@ -170,6 +173,7 @@ const monthsOf = (p) => p.evaluate(() => {
   const ctx2 = await browser.newContext({ viewport: { width: 430, height: 940 } });
   const p2 = await ctx2.newPage();
   p2.on('pageerror', (e) => errs.push('PAGEERROR ' + e.message));
+  await p2.addInitScript(freezePageDate, '2026-10-15T10:00:00+08:00');
   await p2.addInitScript(seed, { mode: 'even' });
   await openMe(p2, {}, ['e1', 'e2', 'e3']);
   const c = await monthsOf(p2);
@@ -183,6 +187,7 @@ const monthsOf = (p) => p.evaluate(() => {
   const ctx4 = await browser.newContext({ viewport: { width: 430, height: 940 } });
   const p4 = await ctx4.newPage();
   p4.on('pageerror', (e) => errs.push('PAGEERROR ' + e.message));
+  await p4.addInitScript(freezePageDate, '2026-10-15T10:00:00+08:00');
   await p4.addInitScript(seed, { mode: 'bad' });
   await openMe(p4, {}, ['bad1', 'bad2', 'bad3', 'c1']);
   const d = await monthsOf(p4);
@@ -195,6 +200,7 @@ const monthsOf = (p) => p.evaluate(() => {
   const ctx3 = await browser.newContext({ viewport: { width: 430, height: 940 } });
   const p3 = await ctx3.newPage();
   p3.on('pageerror', (e) => errs.push('PAGEERROR ' + e.message));
+  await p3.addInitScript(freezePageDate, '2026-10-15T10:00:00+08:00');
   await p3.addInitScript(seed, { mode: 'year', theme: 'night' });
   await openMe(p3, {}, ['a1', 'a2', 'a3', 'a4', 'a5', 'b1', 'b2', 'c1']);
   const e = await monthsOf(p3);

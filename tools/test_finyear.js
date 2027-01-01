@@ -3,6 +3,8 @@
    跨年时卷仍按读完日倒序、单一年份只一格、点行仍开读竟卡且不动账、夜墨下仍在。 */
 const path = require('path');
 const { chromium } = require(path.resolve(__dirname, '..', '.tmp/pw/node_modules/playwright'));
+const { freezeNodeDate, freezePageDate } = require(path.resolve(__dirname, '../.tmp/freeze_date.js'));
+freezeNodeDate('2026-10-15T10:00:00+08:00');
 
 const ROOT = path.resolve(__dirname, '..');
 const FILE = 'file:///' + path.join(ROOT, 'index.html').replace(/\\/g, '/');
@@ -96,6 +98,7 @@ const rowsOf = (p) => p.evaluate(() => {
   const p = await ctx.newPage();
   p.on('pageerror', (e) => errs.push('PAGEERROR ' + e.message));
   p.on('console', (m) => { if (m.type() === 'error') errs.push('CONSOLE ' + m.text()); });
+  await p.addInitScript(freezePageDate, '2026-10-15T10:00:00+08:00');
   await p.addInitScript(seed, {});
   await openMe(p);
   const a = await rowsOf(p);
@@ -148,6 +151,7 @@ const rowsOf = (p) => p.evaluate(() => {
   const ctx2 = await browser.newContext({ viewport: { width: 430, height: 940 } });
   const p2 = await ctx2.newPage();
   p2.on('pageerror', (e) => errs.push('PAGEERROR ' + e.message));
+  await p2.addInitScript(freezePageDate, '2026-10-15T10:00:00+08:00');
   await p2.addInitScript(seed, { single: true });
   await openMe(p2);
   const c = await rowsOf(p2);
@@ -161,6 +165,7 @@ const rowsOf = (p) => p.evaluate(() => {
   const ctx3 = await browser.newContext({ viewport: { width: 430, height: 940 } });
   const p3 = await ctx3.newPage();
   p3.on('pageerror', (e) => errs.push('PAGEERROR ' + e.message));
+  await p3.addInitScript(freezePageDate, '2026-10-15T10:00:00+08:00');
   await p3.addInitScript(seed, { theme: 'night' });
   await openMe(p3);
   const d = await rowsOf(p3);

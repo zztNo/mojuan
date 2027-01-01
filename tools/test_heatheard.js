@@ -4,6 +4,8 @@
    纯听的人也能看到这张图、月历与当天明细同样认这两件事。 */
 const path = require('path');
 const { chromium } = require(path.resolve(__dirname, '..', '.tmp/pw/node_modules/playwright'));
+const { freezeNodeDate, freezePageDate } = require(path.resolve(__dirname, '../.tmp/freeze_date.js'));
+freezeNodeDate('2026-10-15T10:00:00+08:00');
 
 const ROOT = path.resolve(__dirname, '..');
 const FILE = 'file:///' + path.join(ROOT, 'index.html').replace(/\\/g, '/');
@@ -93,6 +95,7 @@ async function newPage(browser, data, width) {
   const errs = [];
   p.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
   p.on('pageerror', (e) => errs.push('PAGEERROR ' + e.message));
+  await p.addInitScript(freezePageDate, '2026-10-15T10:00:00+08:00');
   await p.addInitScript((st) => {
     if (localStorage.getItem('mojuan.state.v1')) return;
     localStorage.setItem('mojuan.state.v1', JSON.stringify(st));

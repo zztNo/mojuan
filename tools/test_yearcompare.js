@@ -3,6 +3,8 @@
    行里的天数连读翻章卷数、点年份跳年报、Esc 分层关闭、单年不显示入口。 */
 const path = require('path');
 const { chromium } = require(path.resolve(__dirname, '..', '.tmp/pw/node_modules/playwright'));
+const { freezeNodeDate, freezePageDate } = require(path.resolve(__dirname, '../.tmp/freeze_date.js'));
+freezeNodeDate('2026-10-15T10:00:00+08:00');
 
 const ROOT = path.resolve(__dirname, '..');
 const FILE = 'file:///' + path.join(ROOT, 'index.html').replace(/\\/g, '/');
@@ -42,6 +44,7 @@ const seed = () => {
   p.on('pageerror', (e) => errs.push('PAGEERROR ' + e.message));
 
   const s = seed();
+  await p.addInitScript(freezePageDate, '2026-10-15T10:00:00+08:00');
   await p.addInitScript((d) => {
     localStorage.setItem('mojuan.state.v1', JSON.stringify({
       v: 5, shelf: ['shijing', 'lunyu', 'daodejing'],
@@ -49,6 +52,7 @@ const seed = () => {
       readLog: d.log, readEvents: d.evs, pinned: []
     }));
   }, s);
+
 
   await p.goto(FILE + '#/me', { waitUntil: 'load' });
   await p.waitForTimeout(900);
@@ -158,6 +162,7 @@ const seed = () => {
 
   console.log('\n[五] 只有一年记录时不给入口');
   const p2 = await ctx.newPage();
+  await p2.addInitScript(freezePageDate, '2026-10-15T10:00:00+08:00');
   await p2.addInitScript((d) => {
     localStorage.setItem('mojuan.state.v1', JSON.stringify({
       v: 5, shelf: ['shijing'], settings: { pageMode: 'scroll', theme: 'day' },

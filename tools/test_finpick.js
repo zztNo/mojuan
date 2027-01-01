@@ -3,6 +3,8 @@
    换月、看全年、不动账、点行仍开读竟卡、筛选态不写进备份、夜墨可辨、滚动位置不跳。 */
 const path = require('path');
 const { chromium } = require(path.resolve(__dirname, '..', '.tmp/pw/node_modules/playwright'));
+const { freezeNodeDate, freezePageDate } = require(path.resolve(__dirname, '../.tmp/freeze_date.js'));
+freezeNodeDate('2026-10-15T10:00:00+08:00');
 
 const ROOT = path.resolve(__dirname, '..');
 const FILE = 'file:///' + path.join(ROOT, 'index.html').replace(/\\/g, '/');
@@ -114,6 +116,7 @@ const clickBar = async (p, val) => {
   const p = await ctx.newPage();
   p.on('pageerror', (e) => errs.push('PAGEERROR ' + e.message));
   p.on('console', (m) => { if (m.type() === 'error') errs.push('CONSOLE ' + m.text()); });
+  await p.addInitScript(freezePageDate, '2026-10-15T10:00:00+08:00');
   await p.addInitScript(seed, {});
   await openMe(p);
 
@@ -206,6 +209,7 @@ const clickBar = async (p, val) => {
   const ctx2 = await browser.newContext({ viewport: { width: 430, height: 940 } });
   const p2 = await ctx2.newPage();
   p2.on('pageerror', (e) => errs.push('PAGEERROR ' + e.message));
+  await p2.addInitScript(freezePageDate, '2026-10-15T10:00:00+08:00');
   await p2.addInitScript(seed, { theme: 'night' });
   await openMe(p2);
   await clickBar(p2, '2025-1');

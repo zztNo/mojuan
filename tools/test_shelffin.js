@@ -3,6 +3,8 @@
    离开书架就放下、点分组 chip 也放下、那一月的卷都不在架上时的空话、夜墨可见。 */
 const path = require('path');
 const { chromium } = require(path.resolve(__dirname, '..', '.tmp/pw/node_modules/playwright'));
+const { freezeNodeDate, freezePageDate } = require(path.resolve(__dirname, '../.tmp/freeze_date.js'));
+freezeNodeDate('2026-10-15T10:00:00+08:00');
 
 const ROOT = path.resolve(__dirname, '..');
 const FILE = 'file:///' + path.join(ROOT, 'index.html').replace(/\\/g, '/');
@@ -44,6 +46,7 @@ const newPage = async (browser, arg, errs) => {
   const p = await ctx.newPage();
   p.on('pageerror', (e) => errs.push('PAGEERROR ' + e.message));
   p.on('console', (m) => { if (m.type() === 'error') errs.push('CONSOLE ' + m.text()); });
+  await p.addInitScript(freezePageDate, '2026-10-15T10:00:00+08:00');
   await p.addInitScript(seed, arg || {});
   await p.goto(FILE, { waitUntil: 'load' });
   await p.evaluate(seedSource);
@@ -107,7 +110,7 @@ const pickMonth = async (p, y, m) => {
   const now = new Date();
   const THIS = now.getFullYear(), M = now.getMonth() + 1, LAST = THIS - 1;
   const md = (y, m, d) => new Date(y, m - 1, d, 20).getTime();
-  const otherM = M === 12 ? 1 : M + 1;
+  const otherM = M > 1 ? M - 1 : 2;
 
   console.log('\n[一] 已竟筛着某一月，「去书架」把这一月带过去');
   const p = await newPage(browser, {

@@ -4,6 +4,8 @@
    全只听没读时的汇总改口、年报图上画出青竹的听书、360 窄屏不溢出。 */
 const path = require('path');
 const { chromium } = require(path.resolve(__dirname, '..', '.tmp/pw/node_modules/playwright'));
+const { freezeNodeDate, freezePageDate } = require(path.resolve(__dirname, '../.tmp/freeze_date.js'));
+freezeNodeDate('2026-12-15T10:00:00+08:00');
 
 const ROOT = path.resolve(__dirname, '..');
 const FILE = 'file:///' + path.join(ROOT, 'index.html').replace(/\\/g, '/');
@@ -32,6 +34,7 @@ const newPage = async (browser, arg, errs, width) => {
   const p = await ctx.newPage();
   p.on('pageerror', (e) => errs.push('PAGEERROR ' + e.message));
   p.on('console', (m) => { if (m.type() === 'error') errs.push('CONSOLE ' + m.text()); });
+  await p.addInitScript(freezePageDate, '2026-12-15T10:00:00+08:00');
   await p.addInitScript(seed, arg);
   await p.goto(FILE + '#/me', { waitUntil: 'load' });
   await p.waitForTimeout(820);
