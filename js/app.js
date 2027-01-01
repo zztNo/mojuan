@@ -3060,6 +3060,7 @@ MJ.sources.register({
     add('读墨与听墨的账', '听墨按日账', keys(s.listenLog), 'jade');
     add('读墨与听墨的账', '按卷听时', keys(s.listenBooks), 'jade');
     add('读墨与听墨的账', '听墨按卷按日账', listenBookDayEntries(s), 'jade');
+    add('读墨与听墨的账', '翻章记录', (s.readEvents || []).length);
     add('读墨与听墨的账', '连卷听记', (s.listenRuns || []).length, 'jade');
     add('读墨与听墨的账', '开卷打卡', ((s.checkin || {}).hist || []).length);
     return rows;
@@ -3152,6 +3153,7 @@ MJ.sources.register({
     ['听墨按日账', (o, s) => cKeys(s.listenLog)],
     ['按卷听时', (o, s) => cKeys(s.listenBooks)],
     ['听墨按卷按日账', (o, s) => listenBookDayEntries(s)],
+    ['翻章记录', (o, s) => (s.readEvents || []).length],
     ['连卷听记', (o, s) => (s.listenRuns || []).length],
     ['开卷打卡', (o, s) => ((s.checkin || {}).hist || []).length],
     ['独立配置', (o) => cKeys(o.extras)],
@@ -3465,10 +3467,10 @@ MJ.sources.register({
       });
     });
     if (Array.isArray(inc.readEvents) && inc.readEvents.length) {
-      const seen = new Set((out.readEvents || []).map((e) => e.t + '|' + e.id + '|' + e.ch));
+      const seen = new Set((out.readEvents || []).filter(Boolean).map(readEventKey));
       (inc.readEvents || []).forEach((e) => {
         if (!e) return;
-        const k = e.t + '|' + e.id + '|' + e.ch;
+        const k = readEventKey(e);
         if (seen.has(k)) return;
         seen.add(k); out.readEvents.push(e);
       });
@@ -3554,7 +3556,9 @@ MJ.sources.register({
     add('读墨与听墨的账', '补上听墨按日账', changedKeys(A.listenLog, B.listenLog), 'jade');
     add('读墨与听墨的账', '补上按卷听时', changedKeys(A.listenBooks, B.listenBooks), 'jade');
     add('读墨与听墨的账', '补上听墨按卷按日账', changedKeys(A.listenBookDays, B.listenBookDays), 'jade');
-    add('读墨与听墨的账', '补上翻章记录', arrGrown(A.readEvents, B.readEvents));
+    const evKeys = (arr) => new Set((Array.isArray(arr) ? arr : []).filter(Boolean).map(readEventKey));
+    const aEv = evKeys(A.readEvents), bEv = evKeys(B.readEvents);
+    add('读墨与听墨的账', '补上翻章记录', Array.from(bEv).filter((k) => !aEv.has(k)).length);
     add('读墨与听墨的账', '补上连卷听记', arrGrown(A.listenRuns, B.listenRuns), 'jade');
     add('读墨与听墨的账', '补上开卷打卡', arrGrown((A.checkin || {}).hist, (B.checkin || {}).hist));
     return rows;
@@ -3596,7 +3600,13 @@ MJ.sources.register({
     lose('按卷听时', missing(A.listenBooks, B.listenBooks), 'jade');
     lose('听墨按卷按日账', missing(A.listenBookDays, B.listenBookDays), 'jade');
     lose('连卷听记', (A.listenRuns || []).filter((r) => !bRuns.has(runKey(r))).length, 'jade');
-    lose('翻章记录 · 打卡', shrunk(A.readEvents, B.readEvents) + shrunk((A.checkin || {}).hist, (B.checkin || {}).hist));
+    /* 翻章按身份键、打卡按日期求真实差集：两边条数一样但内容不同，也可能整批换掉 */
+    const aEv = new Set((A.readEvents || []).filter(Boolean).map(readEventKey));
+    const bEv = new Set((B.readEvents || []).filter(Boolean).map(readEventKey));
+    const aHist = new Set((A.checkin || {}).hist || []);
+    const bHist = new Set((B.checkin || {}).hist || []);
+    lose('翻章记录', Array.from(aEv).filter((k) => !bEv.has(k)).length);
+    lose('开卷打卡', Array.from(aHist).filter((d) => !bHist.has(d)).length);
 
     /* 覆盖不取大、不相加：同一天两边都记过，直接按备份那份，可能比本机短 */
     swap('同名卷的读墨进度', changed(A.progress, B.progress));
@@ -3876,6 +3886,7 @@ MJ.sources.register({
     dRow(rows, '读墨与听墨的账', '听墨按日账', dKeys(s.listenLog), 'jade');
     dRow(rows, '读墨与听墨的账', '按卷听时', dKeys(s.listenBooks), 'jade');
     dRow(rows, '读墨与听墨的账', '听墨按卷按日账', listenBookDayEntries(s), 'jade');
+    dRow(rows, '读墨与听墨的账', '翻章记录', (s.readEvents || []).length);
     dRow(rows, '读墨与听墨的账', '连卷听记', (s.listenRuns || []).length, 'jade');
     dRow(rows, '读墨与听墨的账', '开卷打卡', ((s.checkin || {}).hist || []).length);
     dRow(rows, '独立配置与缓存', '要清掉的存储键', del.length);
@@ -12556,6 +12567,11 @@ MJ.sources.register({
     const src = (s || state).listenBookDays || {};
     return Object.keys(src).reduce((n, d) =>
       n + (src[d] && typeof src[d] === 'object' ? Object.keys(src[d]).length : 0), 0);
+  }
+  /* 翻章记录的唯一身份键：时刻 + 卷 + 章。合并去重与覆盖对账都用这把键，
+     免得「同样多条却不是同一批」被长度差报成 0 条丢失。 */
+  function readEventKey(e) {
+    return (e && e.t) + '|' + (e && e.id) + '|' + (e && e.ch);
   }
   function startReadClock(id, ch) {
     stopReadClock();
